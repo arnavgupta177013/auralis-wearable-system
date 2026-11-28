@@ -1,0 +1,4 @@
+comparison,n_subjects,median_diff_f1,W,p_raw,n_zero_diffs,n_tied_abs_diffs,scipy_method,p_holm
+rule_personal vs rule_universal,15,-0.009411764705882342,56.0,0.846923828125,0,0,exact,1.0
+rf_personal vs rf_universal,15,0.0,47.0,0.7298909084206947,1,0,normal approximation,1.0
+xgb_personal vs xgb_universal,15,-0.012658227848101222,47.0,0.7298909084206947,1,0,normal approximation,1.0
