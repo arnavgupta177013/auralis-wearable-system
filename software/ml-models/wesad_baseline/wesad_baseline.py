@@ -348,14 +348,15 @@ def wilcoxon_tests(per_subj: pd.DataFrame, methods) -> pd.DataFrame:
     return out
 
 
-def plot_all(raw, per_subj, pooled, importances, methods, task, out: Path):
+def plot_all(raw, per_subj, pooled, importances, methods, task, out: Path, titles: bool = True):
     # 1. resting HR spread across subjects — the argument for personal baselines
     rest = raw[raw.label == 1]
     subs = sorted(rest.subject.unique(), key=lambda s: int(s[1:]))
     fig, ax = plt.subplots(figsize=(9, 4))
     ax.boxplot([rest[rest.subject == s].hr_mean.dropna() for s in subs], tick_labels=subs, showfliers=False)
     ax.set_ylabel("Heart rate at seated rest (bpm)")
-    ax.set_title("Resting heart rate differs between people (WESAD baseline condition, wrist PPG)")
+    if titles:
+        ax.set_title("Resting heart rate differs between people (WESAD baseline condition, wrist PPG)")
     ax.grid(axis="y", alpha=0.3)
     fig.tight_layout(); fig.savefig(out / "resting_hr_by_subject.png", dpi=150); plt.close(fig)
 
@@ -370,7 +371,8 @@ def plot_all(raw, per_subj, pooled, importances, methods, task, out: Path):
     ax.set_ylabel("F1 (stress)" if task == "binary" else "Macro F1")
     ax.set_ylim(0, 1.05); ax.grid(axis="y", alpha=0.3)
     ax.legend(ncol=len(methods), fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.1), frameon=False)
-    ax.set_title("Leave-one-subject-out F1 for each held-out subject")
+    if titles:
+        ax.set_title("Leave-one-subject-out F1 for each held-out subject")
     fig.tight_layout(); fig.savefig(out / "f1_per_subject.png", dpi=150); plt.close(fig)
 
     # 3. confusion matrices
@@ -390,12 +392,23 @@ def plot_all(raw, per_subj, pooled, importances, methods, task, out: Path):
 
     # 4. feature importance (RF, mean across folds)
     fig, axes = plt.subplots(1, 2, figsize=(10, 4.5), sharey=True)
+    plotted_imp = {}
     for ax, variant in zip(axes, ["universal", "personal"]):
         cols = [c for c in importances.columns if c.endswith(variant)]
         imp = importances[cols].mean(axis=1).sort_values()
-        ax.barh(imp.index, imp.values); ax.set_title(f"RF feature importance ({variant})")
+        plotted_imp[variant] = imp
+        ax.barh(imp.index, imp.values)
+        if titles:
+            ax.set_title(f"RF feature importance ({variant})")
+        else:
+            ax.set_xlabel(f"Importance ({variant} features)")
         ax.grid(axis="x", alpha=0.3)
     fig.tight_layout(); fig.savefig(out / "feature_importance.png", dpi=150); plt.close(fig)
+
+    # 5. the exact fold-averaged importances plotted above, rows in FEATURES order
+    (pd.DataFrame({"universal": plotted_imp["universal"], "personal": plotted_imp["personal"]})
+       .reindex(FEATURES).rename_axis("feature")
+       .to_csv(out / f"feature_importance_{task}.csv"))
 
 
 # ----------------------------------------------------------------------------- main
@@ -405,6 +418,8 @@ def main():
     ap.add_argument("--out", default=str(Path(__file__).parent / "out"))
     ap.add_argument("--task", choices=["binary", "three"], default="binary")
     ap.add_argument("--reuse-features", action="store_true", help="skip extraction if features.csv exists")
+    ap.add_argument("--no-titles", action="store_true",
+                    help="omit plot titles (publication figures); confusion-matrix method labels are kept")
     args = ap.parse_args()
 
     out = Path(args.out); out.mkdir(parents=True, exist_ok=True)
@@ -453,7 +468,7 @@ def main():
         "note": "WESAD stress = lab stressor (TSST). Not panic. Wrist signals only.",
     }
     (out / f"results_{args.task}.json").write_text(json.dumps(meta, indent=2, default=float))
-    plot_all(raw_s, per_subj, pooled, imp, methods, args.task, out)
+    plot_all(raw_s, per_subj, pooled, imp, methods, args.task, out, titles=not args.no_titles)
 
     print("\nLOSO results (mean ± SD across held-out subjects)")
     print(summary.to_string())
