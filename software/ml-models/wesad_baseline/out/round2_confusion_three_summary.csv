@@ -1,0 +1,145 @@
+variant,detector,true_class,pred_class,run_type,n_seeds,count_mean,count_sd_across_seeds,row_pct_mean,row_pct_sd_across_seeds,row_total_mean,note
+V0,rf_universal,baseline,baseline,seed42_reference,,647.0,,74.45339470655927,,869.0,observed integer count (single run)
+V0,rf_universal,baseline,baseline,ten_seed,10.0,660.0,12.995725793078618,75.9493670886076,1.4954805285475976,869.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,rf_universal,baseline,stress,seed42_reference,,87.0,,10.01150747986191,,869.0,observed integer count (single run)
+V0,rf_universal,baseline,stress,ten_seed,10.0,81.3,4.110960958218893,9.355581127733027,0.4730680043980313,869.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,rf_universal,baseline,amusement,seed42_reference,,135.0,,15.535097813578826,,869.0,observed integer count (single run)
+V0,rf_universal,baseline,amusement,ten_seed,10.0,127.7,14.126806669119057,14.695051783659377,1.625639432579868,869.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,rf_universal,stress,baseline,seed42_reference,,53.0,,8.631921824104234,,614.0,observed integer count (single run)
+V0,rf_universal,stress,baseline,ten_seed,10.0,52.1,2.6012817353502227,8.485342019543975,0.4236615204153458,614.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,rf_universal,stress,stress,seed42_reference,,544.0,,88.59934853420195,,614.0,observed integer count (single run)
+V0,rf_universal,stress,stress,ten_seed,10.0,540.5,3.5039660069381067,88.02931596091204,0.5706785027586487,614.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,rf_universal,stress,amusement,seed42_reference,,17.0,,2.768729641693811,,614.0,observed integer count (single run)
+V0,rf_universal,stress,amusement,ten_seed,10.0,21.4,1.955050439815357,3.4853420195439737,0.3184121237484295,614.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,rf_universal,amusement,baseline,seed42_reference,,196.0,,60.68111455108359,,323.0,observed integer count (single run)
+V0,rf_universal,amusement,baseline,ten_seed,10.0,187.7,4.191260749066641,58.11145510835913,1.2976039470794556,323.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,rf_universal,amusement,stress,seed42_reference,,11.0,,3.4055727554179565,,323.0,observed integer count (single run)
+V0,rf_universal,amusement,stress,ten_seed,10.0,11.7,1.4944341180973262,3.6222910216718267,0.4626731015781197,323.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,rf_universal,amusement,amusement,seed42_reference,,116.0,,35.913312693498455,,323.0,observed integer count (single run)
+V0,rf_universal,amusement,amusement,ten_seed,10.0,123.6,4.501851470969102,38.26625386996904,1.3937620653155116,323.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,rf_personal,baseline,baseline,seed42_reference,,818.0,,94.13118527042577,,869.0,observed integer count (single run)
+V0,rf_personal,baseline,baseline,ten_seed,10.0,814.0,3.858612300930075,93.67088607594937,0.4440290334787215,869.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,rf_personal,baseline,stress,seed42_reference,,7.0,,0.8055235903337169,,869.0,observed integer count (single run)
+V0,rf_personal,baseline,stress,ten_seed,10.0,8.8,1.1352924243950933,1.0126582278481011,0.13064354711105797,869.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,rf_personal,baseline,amusement,seed42_reference,,44.0,,5.063291139240507,,869.0,observed integer count (single run)
+V0,rf_personal,baseline,amusement,ten_seed,10.0,46.2,3.966526608171604,5.3164556962025316,0.45644725065265884,869.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,rf_personal,stress,baseline,seed42_reference,,10.0,,1.6286644951140066,,614.0,observed integer count (single run)
+V0,rf_personal,stress,baseline,ten_seed,10.0,11.4,1.8973665961010275,1.8566775244299674,0.3090173609285062,614.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,rf_personal,stress,stress,seed42_reference,,533.0,,86.80781758957654,,614.0,observed integer count (single run)
+V0,rf_personal,stress,stress,ten_seed,10.0,531.9,2.330951164939612,86.62866449511401,0.3796337402181799,614.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,rf_personal,stress,amusement,seed42_reference,,71.0,,11.563517915309447,,614.0,observed integer count (single run)
+V0,rf_personal,stress,amusement,ten_seed,10.0,70.7,1.7029386365926402,11.514657980456027,0.2773515694776288,614.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,rf_personal,amusement,baseline,seed42_reference,,153.0,,47.36842105263158,,323.0,observed integer count (single run)
+V0,rf_personal,amusement,baseline,ten_seed,10.0,153.7,1.4944341180973264,47.58513931888545,0.46267310157811964,323.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,rf_personal,amusement,stress,seed42_reference,,61.0,,18.88544891640867,,323.0,observed integer count (single run)
+V0,rf_personal,amusement,stress,ten_seed,10.0,59.4,4.550946177566937,18.39009287925697,1.408961664881405,323.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,rf_personal,amusement,amusement,seed42_reference,,109.0,,33.746130030959755,,323.0,observed integer count (single run)
+V0,rf_personal,amusement,amusement,ten_seed,10.0,109.9,5.087020520675907,34.02476780185759,1.574928953769631,323.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,xgb_universal,baseline,baseline,seed42_reference,,691.0,,79.51668584579977,,869.0,observed integer count (single run)
+V0,xgb_universal,baseline,baseline,ten_seed,10.0,707.8,11.173381065928274,81.44994246260067,1.2857745760561872,869.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,xgb_universal,baseline,stress,seed42_reference,,80.0,,9.205983889528193,,869.0,observed integer count (single run)
+V0,xgb_universal,baseline,stress,ten_seed,10.0,75.5,5.6421036266035856,8.688147295742231,0.6492639386195151,869.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,xgb_universal,baseline,amusement,seed42_reference,,98.0,,11.277330264672036,,869.0,observed integer count (single run)
+V0,xgb_universal,baseline,amusement,ten_seed,10.0,85.7,10.499206319209721,9.861910241657075,1.2081940528434658,869.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,xgb_universal,stress,baseline,seed42_reference,,38.0,,6.188925081433225,,614.0,observed integer count (single run)
+V0,xgb_universal,stress,baseline,ten_seed,10.0,51.7,4.083843505544475,8.420195439739413,0.6651210921082203,614.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,xgb_universal,stress,stress,seed42_reference,,560.0,,91.20521172638436,,614.0,observed integer count (single run)
+V0,xgb_universal,stress,stress,ten_seed,10.0,546.4,4.1952353926806065,88.99022801302932,0.683263093270455,614.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,xgb_universal,stress,amusement,seed42_reference,,16.0,,2.6058631921824102,,614.0,observed integer count (single run)
+V0,xgb_universal,stress,amusement,ten_seed,10.0,15.9,0.7378647873726218,2.58957654723127,0.12017341813886336,614.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,xgb_universal,amusement,baseline,seed42_reference,,195.0,,60.371517027863774,,323.0,observed integer count (single run)
+V0,xgb_universal,amusement,baseline,ten_seed,10.0,192.3,3.888730155490635,59.53560371517027,1.203941224610104,323.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,xgb_universal,amusement,stress,seed42_reference,,27.0,,8.359133126934985,,323.0,observed integer count (single run)
+V0,xgb_universal,amusement,stress,ten_seed,10.0,27.5,1.7159383568311668,8.513931888544892,0.5312502652728073,323.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,xgb_universal,amusement,amusement,seed42_reference,,101.0,,31.269349845201237,,323.0,observed integer count (single run)
+V0,xgb_universal,amusement,amusement,ten_seed,10.0,103.2,3.6147844564602556,31.950464396284826,1.1191283146935793,323.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,xgb_personal,baseline,baseline,seed42_reference,,821.0,,94.47640966628309,,869.0,observed integer count (single run)
+V0,xgb_personal,baseline,baseline,ten_seed,10.0,820.5,1.5811388300841898,94.41887226697352,0.18194923246077985,869.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,xgb_personal,baseline,stress,seed42_reference,,7.0,,0.8055235903337169,,869.0,observed integer count (single run)
+V0,xgb_personal,baseline,stress,ten_seed,10.0,6.4,0.9660917830792959,0.7364787111622555,0.11117281738541955,869.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,xgb_personal,baseline,amusement,seed42_reference,,41.0,,4.718066743383199,,869.0,observed integer count (single run)
+V0,xgb_personal,baseline,amusement,ten_seed,10.0,42.1,1.911950719959998,4.844649021864212,0.22001734406904475,869.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,xgb_personal,stress,baseline,seed42_reference,,27.0,,4.397394136807818,,614.0,observed integer count (single run)
+V0,xgb_personal,stress,baseline,ten_seed,10.0,25.1,0.5676462121975466,4.087947882736156,0.0924505231592096,614.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,xgb_personal,stress,stress,seed42_reference,,518.0,,84.36482084690553,,614.0,observed integer count (single run)
+V0,xgb_personal,stress,stress,ten_seed,10.0,519.8,1.8135294011647258,84.65798045602605,0.29536309465223565,614.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,xgb_personal,stress,amusement,seed42_reference,,69.0,,11.237785016286646,,614.0,observed integer count (single run)
+V0,xgb_personal,stress,amusement,ten_seed,10.0,69.1,1.5238839267549946,11.254071661237786,0.24818956461807742,614.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,xgb_personal,amusement,baseline,seed42_reference,,156.0,,48.297213622291025,,323.0,observed integer count (single run)
+V0,xgb_personal,amusement,baseline,ten_seed,10.0,154.6,1.505545305418162,47.863777089783284,0.4661130976526818,323.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,xgb_personal,amusement,stress,seed42_reference,,88.0,,27.24458204334365,,323.0,observed integer count (single run)
+V0,xgb_personal,amusement,stress,ten_seed,10.0,88.0,0.9428090415820634,27.244582043343648,0.2918913441430537,323.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V0,xgb_personal,amusement,amusement,seed42_reference,,79.0,,24.458204334365327,,323.0,observed integer count (single run)
+V0,xgb_personal,amusement,amusement,ten_seed,10.0,80.4,1.429840705968481,24.891640866873065,0.4426751411667108,323.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,rf_universal,baseline,baseline,seed42_reference,,621.0,,71.46144994246261,,869.0,observed integer count (single run)
+V3,rf_universal,baseline,baseline,ten_seed,10.0,618.4,10.72069649478677,71.16225546605293,1.2336819901941065,869.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,rf_universal,baseline,stress,seed42_reference,,87.0,,10.01150747986191,,869.0,observed integer count (single run)
+V3,rf_universal,baseline,stress,ten_seed,10.0,88.6,3.339993346633426,10.195627157652472,0.3843490617529834,869.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,rf_universal,baseline,amusement,seed42_reference,,161.0,,18.527042577675488,,869.0,observed integer count (single run)
+V3,rf_universal,baseline,amusement,ten_seed,10.0,162.0,11.86029791643813,18.642117376294593,1.3648213942966774,869.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,rf_universal,stress,baseline,seed42_reference,,41.0,,6.677524429967427,,614.0,observed integer count (single run)
+V3,rf_universal,stress,baseline,ten_seed,10.0,45.5,2.273030282830976,7.41042345276873,0.3702003717965759,614.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,rf_universal,stress,stress,seed42_reference,,555.0,,90.39087947882736,,614.0,observed integer count (single run)
+V3,rf_universal,stress,stress,ten_seed,10.0,548.9,3.142893217686178,89.39739413680783,0.511871859558012,614.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,rf_universal,stress,amusement,seed42_reference,,18.0,,2.9315960912052117,,614.0,observed integer count (single run)
+V3,rf_universal,stress,amusement,ten_seed,10.0,19.6,2.590581230363393,3.192182410423453,0.42191876716016175,614.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,rf_universal,amusement,baseline,seed42_reference,,180.0,,55.72755417956656,,323.0,observed integer count (single run)
+V3,rf_universal,amusement,baseline,ten_seed,10.0,172.4,4.141926551202418,53.37461300309597,1.282330201610656,323.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,rf_universal,amusement,stress,seed42_reference,,19.0,,5.882352941176471,,323.0,observed integer count (single run)
+V3,rf_universal,amusement,stress,ten_seed,10.0,16.5,2.8382310609877335,5.108359133126935,0.8787093068073478,323.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,rf_universal,amusement,amusement,seed42_reference,,124.0,,38.39009287925697,,323.0,observed integer count (single run)
+V3,rf_universal,amusement,amusement,ten_seed,10.0,134.1,3.9567101935263786,41.517027863777095,1.224987676014359,323.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,rf_personal,baseline,baseline,seed42_reference,,811.0,,93.32566168009205,,869.0,observed integer count (single run)
+V3,rf_personal,baseline,baseline,ten_seed,10.0,809.9,4.306326095924976,93.19907940161104,0.495549608276752,869.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,rf_personal,baseline,stress,seed42_reference,,10.0,,1.1507479861910241,,869.0,observed integer count (single run)
+V3,rf_personal,baseline,stress,ten_seed,10.0,10.7,1.2516655570345725,1.231300345224396,0.14403516191422008,869.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,rf_personal,baseline,amusement,seed42_reference,,48.0,,5.523590333716916,,869.0,observed integer count (single run)
+V3,rf_personal,baseline,amusement,ten_seed,10.0,48.4,4.427188724235731,5.5696202531645564,0.5094578508901878,869.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,rf_personal,stress,baseline,seed42_reference,,39.0,,6.351791530944626,,614.0,observed integer count (single run)
+V3,rf_personal,stress,baseline,ten_seed,10.0,35.4,1.7126976771553508,5.765472312703583,0.2789409897647152,614.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,rf_personal,stress,stress,seed42_reference,,510.0,,83.06188925081433,,614.0,observed integer count (single run)
+V3,rf_personal,stress,stress,ten_seed,10.0,509.4,2.3190036174568114,82.9641693811075,0.3776878855792873,614.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,rf_personal,stress,amusement,seed42_reference,,65.0,,10.586319218241043,,614.0,observed integer count (single run)
+V3,rf_personal,stress,amusement,ten_seed,10.0,69.2,2.6583202716502514,11.270358306188925,0.4329511843078587,614.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,rf_personal,amusement,baseline,seed42_reference,,104.0,,32.19814241486068,,323.0,observed integer count (single run)
+V3,rf_personal,amusement,baseline,ten_seed,10.0,104.4,5.059644256269407,32.3219814241486,1.566453330114369,323.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,rf_personal,amusement,stress,seed42_reference,,39.0,,12.074303405572756,,323.0,observed integer count (single run)
+V3,rf_personal,amusement,stress,ten_seed,10.0,47.8,8.390470785361213,14.798761609907121,2.5976689737960417,323.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,rf_personal,amusement,amusement,seed42_reference,,180.0,,55.72755417956656,,323.0,observed integer count (single run)
+V3,rf_personal,amusement,amusement,ten_seed,10.0,170.8,9.942054337230532,52.87925696594427,3.0780353985233826,323.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,xgb_universal,baseline,baseline,seed42_reference,,665.0,,76.52474108170311,,869.0,observed integer count (single run)
+V3,xgb_universal,baseline,baseline,ten_seed,10.0,676.2,20.64407367206816,77.81357882623705,2.3756126204911596,869.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,xgb_universal,baseline,stress,seed42_reference,,86.0,,9.896432681242807,,869.0,observed integer count (single run)
+V3,xgb_universal,baseline,stress,ten_seed,10.0,86.2,10.622826575090288,9.919447640966627,1.2224196288941642,869.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,xgb_universal,baseline,amusement,seed42_reference,,118.0,,13.578826237054086,,869.0,observed integer count (single run)
+V3,xgb_universal,baseline,amusement,ten_seed,10.0,106.6,13.508844839174403,12.26697353279632,1.5545275994446954,869.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,xgb_universal,stress,baseline,seed42_reference,,45.0,,7.328990228013029,,614.0,observed integer count (single run)
+V3,xgb_universal,stress,baseline,ten_seed,10.0,45.5,6.7371276438025784,7.41042345276873,1.0972520592512343,614.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,xgb_universal,stress,stress,seed42_reference,,550.0,,89.57654723127035,,614.0,observed integer count (single run)
+V3,xgb_universal,stress,stress,ten_seed,10.0,549.8,6.762642481555071,89.54397394136808,1.1014075702858421,614.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,xgb_universal,stress,amusement,seed42_reference,,19.0,,3.0944625407166124,,614.0,observed integer count (single run)
+V3,xgb_universal,stress,amusement,ten_seed,10.0,18.7,0.674948557710553,3.045602605863192,0.10992647519715851,614.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,xgb_universal,amusement,baseline,seed42_reference,,198.0,,61.30030959752322,,323.0,observed integer count (single run)
+V3,xgb_universal,amusement,baseline,ten_seed,10.0,189.8,5.116422361159971,58.761609907120736,1.5840316907616012,323.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,xgb_universal,amusement,stress,seed42_reference,,29.0,,8.978328173374614,,323.0,observed integer count (single run)
+V3,xgb_universal,amusement,stress,ten_seed,10.0,31.8,2.6997942308422114,9.845201238390093,0.8358496070718922,323.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,xgb_universal,amusement,amusement,seed42_reference,,96.0,,29.721362229102166,,323.0,observed integer count (single run)
+V3,xgb_universal,amusement,amusement,ten_seed,10.0,101.4,3.9496835316263,31.39318885448916,1.222812238893593,323.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,xgb_personal,baseline,baseline,seed42_reference,,825.0,,94.9367088607595,,869.0,observed integer count (single run)
+V3,xgb_personal,baseline,baseline,ten_seed,10.0,823.8,3.73571352696584,94.79861910241657,0.4298864818142482,869.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,xgb_personal,baseline,stress,seed42_reference,,7.0,,0.8055235903337169,,869.0,observed integer count (single run)
+V3,xgb_personal,baseline,stress,ten_seed,10.0,7.7,0.9486832980505138,0.8860759493670887,0.10916953947646882,869.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,xgb_personal,baseline,amusement,seed42_reference,,37.0,,4.25776754890679,,869.0,observed integer count (single run)
+V3,xgb_personal,baseline,amusement,ten_seed,10.0,37.5,3.5978388574871505,4.315304948216341,0.4140205819893153,869.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,xgb_personal,stress,baseline,seed42_reference,,46.0,,7.49185667752443,,614.0,observed integer count (single run)
+V3,xgb_personal,stress,baseline,ten_seed,10.0,46.2,1.5491933384829668,7.52442996742671,0.25231161864543444,614.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,xgb_personal,stress,stress,seed42_reference,,503.0,,81.92182410423453,,614.0,observed integer count (single run)
+V3,xgb_personal,stress,stress,ten_seed,10.0,502.2,1.2292725943057183,81.7915309446254,0.20020726291624222,614.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,xgb_personal,stress,amusement,seed42_reference,,65.0,,10.586319218241043,,614.0,observed integer count (single run)
+V3,xgb_personal,stress,amusement,ten_seed,10.0,65.6,1.429840705968481,10.684039087947884,0.23287307914796102,614.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,xgb_personal,amusement,baseline,seed42_reference,,123.0,,38.080495356037154,,323.0,observed integer count (single run)
+V3,xgb_personal,amusement,baseline,ten_seed,10.0,121.3,2.0027758514399734,37.55417956656347,0.6200544431702705,323.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,xgb_personal,amusement,stress,seed42_reference,,67.0,,20.743034055727556,,323.0,observed integer count (single run)
+V3,xgb_personal,amusement,stress,ten_seed,10.0,69.1,2.960855732160327,21.39318885448916,0.916673601288027,323.0,"mean of 10 per-seed integer counts (an average, not an observed count)"
+V3,xgb_personal,amusement,amusement,seed42_reference,,133.0,,41.1764705882353,,323.0,observed integer count (single run)
+V3,xgb_personal,amusement,amusement,ten_seed,10.0,132.6,2.1186998109427604,41.05263157894738,0.6559442139141674,323.0,"mean of 10 per-seed integer counts (an average, not an observed count)"

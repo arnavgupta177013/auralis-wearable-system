@@ -1,0 +1,12 @@
+variant,variant_group,policy,transform,n_folds,mean_train_rows,mean_train_calib_rows,mean_train_overlap_rows,total_scored_windows,total_scale_fallbacks,total_center_fallbacks,rule_total_prediction_mismatches,rf_total_prediction_mismatches_seed42,xgb_total_prediction_mismatches_seed42
+V0,registered,cal_in,V0,15,1923.6,238.0,284.6666666666667,1806,0.0,0.0,488,203,280
+V1,registered,cal_in,V1,15,1923.6,238.0,284.6666666666667,1806,0.0,0.0,497,215,218
+V2,registered,cal_out,V0,15,1685.6,0.0,46.666666666666664,1806,0.0,0.0,439,205,295
+V3,registered,cal_out,V1,15,1685.6,0.0,46.666666666666664,1806,0.0,0.0,468,189,243
+V4a_cal_in,registered,cal_in,V4a,15,1923.6,238.0,284.6666666666667,1806,0.0,0.0,394,132,187
+V4a_cal_out,registered,cal_out,V4a,15,1685.6,0.0,46.666666666666664,1806,0.0,0.0,414,139,169
+V4b_cal_in,registered,cal_in,V4b,15,1923.6,238.0,284.6666666666667,1806,0.0,0.0,0,1,0
+V4b_cal_out,registered,cal_out,V4b,15,1685.6,0.0,46.666666666666664,1806,0.0,0.0,0,1,0
+V5_cal_in,additional_verified_source,cal_in,V5,15,1923.6,238.0,284.6666666666667,1806,0.0,0.0,0,1,0
+V5_cal_out,additional_verified_source,cal_out,V5,15,1685.6,0.0,46.666666666666664,1806,0.0,0.0,0,0,0
+V3_strict,sensitivity,strict,V1,15,1638.9333333333334,0.0,0.0,1756,0.0,0.0,471,195,231
