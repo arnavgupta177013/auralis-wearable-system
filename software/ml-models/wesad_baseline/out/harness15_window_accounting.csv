@@ -1,0 +1,23 @@
+window_s,step_s,category,n_windows,per_subject_min,per_subject_max,note
+60,15,eligible_baseline,2061,131.0,143.0,"baseline features.csv: 60 s windows, 15 s stride, purity >= 0.90, labels 1/2/3"
+60,15,eligible_causal,2061,131.0,143.0,features_w60.csv restricted to t_start_s % 15 == 0 (same purity / label rule)
+60,15,eligible_both,2061,131.0,143.0,matched on subject + window start; end = start + 60 s in both
+60,15,eligible_only_baseline,0,0.0,0.0,
+60,15,eligible_only_causal,0,0.0,0.0,
+60,15,label_disagreement_shared,0,0.0,0.0,must be 0; binary label = (label == 2)
+60,15,calibration_baseline_definition,255,17.0,17.0,baseline calib: label 1 and t_start <= first baseline WINDOW start + 300 - 60 s; never scored by baseline
+60,15,calibration_causal_fully_inside,240,16.0,16.0,harness calib: fully inside first 300 s after the first baseline SAMPLE; personal mean/SD only
+60,15,excluded_causal_overlap_calibration,305,20.0,21.0,harness: any overlap with the calibration period -> never trained on or scored
+60,15,scored_baseline,1806,114.0,126.0,baseline scoring set (~calib)
+60,15,scored_causal,1756,111.0,122.0,harness scoring set (= training population of the other subjects)
+60,15,scored_both,1756,111.0,122.0,
+60,15,scored_only_baseline_overlap_calibration,50,3.0,4.0,baseline scores these although they partly overlap the first 5 min of baseline (known difference 2)
+60,15,scored_only_baseline_other,0,0.0,0.0,must be 0
+60,15,scored_only_causal,0,0.0,0.0,
+60,15,baseline_calib_not_inside_causal_period,15,1.0,1.0,baseline calibration windows that are not fully inside the harness calibration period
+60,15,training_rows_baseline_total,2061,,,baseline trains on ALL windows of the 14 training subjects incl. calibration windows
+60,15,training_rows_causal_total,1756,,,harness trains on scored windows of the 14 training subjects only
+60,15,nan_hr_mean_scored_baseline,0,0.0,0.0,filled with training median (RF/XGB); rule: no alert
+60,15,nan_hr_mean_scored_causal,0,0.0,0.0,filled with training median (all B detectors); rule A: no alert
+60,15,nan_any_feature_scored_baseline,0,0.0,0.0,"kept, median-filled; not excluded"
+60,15,nan_any_feature_scored_causal,0,0.0,0.0,"kept, median-filled; not excluded"
