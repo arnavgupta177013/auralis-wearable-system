@@ -1,0 +1,7 @@
+decision_rule,window_s,step_s,comparison,n_subjects,median_diff_f1,mean_diff_f1,n_zero_diffs,n_tied_abs_diffs,W,p_raw,scipy_method,p_holm,holm_family
+A_main_pipeline,60,15,rule_personal vs rule_universal,15,0.019224900823924362,0.10109597836299869,0,0,41.0,0.30279541015625,exact,0.90838623046875,3 personal-vs-universal pairs within A_main_pipeline
+A_main_pipeline,60,15,rf_personal vs rf_universal,15,0.0,-0.06123900184115857,2,0,43.0,0.8613042569883052,normal approximation,1.0,3 personal-vs-universal pairs within A_main_pipeline
+A_main_pipeline,60,15,xgb_personal vs xgb_universal,15,0.03285752760570959,-0.054961122433376516,0,0,51.0,0.638671875,exact,1.0,3 personal-vs-universal pairs within A_main_pipeline
+B_harness_inner_f1,60,15,rule_personal vs rule_universal,15,0.02865761689291102,0.0936704352185835,1,0,34.0,0.24549352944751968,normal approximation,0.736480588342559,3 personal-vs-universal pairs within B_harness_inner_f1
+B_harness_inner_f1,60,15,rf_personal vs rf_universal,15,-0.030161328033668444,-0.0833581810506811,2,0,29.0,0.24886387493792206,normal approximation,0.736480588342559,3 personal-vs-universal pairs within B_harness_inner_f1
+B_harness_inner_f1,60,15,xgb_personal vs xgb_universal,15,0.025000000000000022,-0.0007904556331911487,0,0,58.0,0.93408203125,exact,0.93408203125,3 personal-vs-universal pairs within B_harness_inner_f1
