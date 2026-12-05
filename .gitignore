@@ -17,3 +17,46 @@ build/
 data/private/
 data/participant-identifiable/
 secrets/
+
+# ---------------------------------------------------------------- research data: never commit
+# Local data tree. data/raw/WESAD is a junction to a dataset stored outside the repository.
+# Never delete, move or recurse-delete anything under data/. No trailing slash: also matches a symlink.
+/data
+# WESAD dataset files wherever they are copied
+**/WESAD/
+**/WESAD_*.zip
+**/S[0-9]*.pkl
+
+# WESAD-derived window-level tables and caches (per-window features, labels, scores, timestamps)
+software/ml-models/wesad_baseline/out/features.csv
+software/ml-models/wesad_edge_model/models/roundtrip_windows.csv
+# Generated metric tables and run logs. Several hold per-window values. To publish an aggregate table,
+# review it first and add that one file with `git add -f`.
+software/ml-models/wesad_edge_model/results/metrics/*.csv
+software/ml-models/wesad_edge_model/results/metrics/*.log
+software/ml-models/wesad_edge_model/verify_hashes_before.csv
+# Local experiment outputs: unredacted checkpoints, window hashes and fold-level diagnostics.
+# Redacted results-only publications live in software/ml-models/wesad_baseline/out/.
+software/ml-models/wesad_edge_model/results/reviewer_runs/
+**/_partial/
+*.tmp
+
+# Files written by the firmware host parity test
+software/ml-models/wesad_edge_model/bvp.txt
+software/ml-models/wesad_edge_model/eda.txt
+software/ml-models/wesad_edge_model/harness
+*.exe
+*.obj
+*.o
+
+# ---------------------------------------------------------------- private material and secrets
+# docs/ holds private drafts. Public technical documentation belongs in documentation/.
+/docs/
+/private/
+*.bundle
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*.json
+.claude/settings.local.json

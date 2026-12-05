@@ -14,10 +14,10 @@ Rules for this folder: `CLAUDE.md`. Full log of every decision and number: `NOTE
 | C export | `models/stress_lr_D_w30.h`, generated from the model JSON; host-tested in C, ESP32 compile-only |
 
 ## Setup (Windows PowerShell)
-From the repository root (`auralis-wearable-system`):
+From the repository root (details: `documentation/setup-guides/development-setup.md`):
 ```powershell
 py -3.11 -m venv .venv                                  # versions used: Python 3.11.6
-.\.venv\Scripts\python -m pip install -r software\ml-models\wesad_edge_model\requirements.txt
+.\.venv\Scripts\python -m pip install -r software\ml-models\wesad_edge_model\requirements-lock.txt
 # versions used for the committed results: numpy 2.4.6, scipy 1.17.1, pandas 3.1.1, scikit-learn 1.9.1,
 # xgboost 3.2.0, joblib 1.6.0, matplotlib 3.11.2 (recorded in models/metadata.json)
 cd software\ml-models\wesad_edge_model
@@ -27,7 +27,7 @@ Optional: Visual Studio 2022 C++ build tools (the C harness test is SKIPPED with
 
 ## Dataset (read-only)
 WESAD lives OUTSIDE the repository at `C:\datasets\WESAD` (folders `S2` ... `S17`, each with `S<n>.pkl`). The repo has a
-junction `data\raw\WESAD -> C:\datasets\WESAD`; `data\` is gitignored. Nothing in this project writes to the dataset.
+junction `data\raw\WESAD -> C:\datasets\WESAD`; `data` is ignored by the repository's `.gitignore`. Nothing in this project writes to the dataset.
 Never delete, move or recurse-delete anything under `data\`. On a new machine, from the repo root:
 `New-Item -ItemType Junction -Path data\raw\WESAD -Target C:\datasets\WESAD`.
 
@@ -55,7 +55,8 @@ clean re-run on a 12-core PC (indicative only).
 | 16 | PPG gate evaluation (Step F) | `& $py -m src.ppg_gate --data "C:\datasets\WESAD"` | `ppg_gate_*` | ~1 min |
 | 17 | C export, C host test, resources | `& $py -m src.export_esp32 --all` | `models/stress_lr_D_w30.h`, `esp32_*`, `build/` | <1 min |
 | 18 | paper outputs | `& $py -m src.paper_outputs` | `results/paper_numbers.md`, `paper_*` | s |
-| — | all tests | `& $py -m unittest tests.test_leakage tests.test_stepc tests.test_final_model tests.test_predict tests.test_stream_esp32 -v` | nothing | ~4-5 min |
+| — | tests, clean checkout (tracked files + synthetic signals) | `& $py -m tests.run_tests selfcontained` | `build/` | ~2 min |
+| — | all tests (dataset, local derived files, C compiler) | `& $py -m tests.run_tests full` | `build/` | ~5-10 min |
 
 Baseline (frozen, `../wesad_baseline/`): re-run only into a folder OUTSIDE the repo, e.g.
 `& $py ..\wesad_baseline\wesad_baseline.py --data "C:\datasets\WESAD" --out $env:TEMP\baseline_out --task binary`.
@@ -75,11 +76,12 @@ shipped model 196 s (S2). **D's expected performance is its LOSO result above, a
 configuration was chosen after seeing held-out results from 192 candidates (NOTES.md Step C/D). The deployed model
 itself is fitted on all 15 subjects and has no held-out estimate of its own.
 
-## ESP32 feasibility: nothing has run on an ESP32
+## ESP32 feasibility: nothing validated or measured on an ESP32
 Firmware for the bench prototype is in `firmware/esp32/auralis_model_d/` (2026-11-12): a C port of
 `src/stream_ref.py` that matched StreamD on synthetic signals (0 alert differences in 227 windows, float32 and
-float64; host gcc). It has **not** been run on the ESP32 yet, and the model has **not** been validated on ESP32
-hardware or prototype signals. Source:
+float64; host gcc). The model has **not** been validated on ESP32 hardware or prototype signals, and nothing on the
+device has been measured (see `documentation/system-architecture/implementation-status.md`). The confirmed target
+front end, v0.3 (ADS1115), is on branch `eda-ads1115-v0.3` and is not merged. Source:
 `results/metrics/esp32_resources.csv`, `esp32_c_test.json`; write-up `results/metrics/esp32_feasibility.md`.
 
 **MEASURED** (on this PC, or by compiling only):

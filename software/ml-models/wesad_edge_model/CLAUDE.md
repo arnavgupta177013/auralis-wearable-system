@@ -7,7 +7,10 @@ Standing rules for all work in this folder.
   Bench prototype v0.2 (checked on hardware 2026-11-12) differs: see "Hardware and paper alignment".
 - Goal: a stress detection model trained on public WESAD wrist (Empatica E4) data, later deployed on the ESP32.
 - WESAD stress = lab stressor (TSST), NOT panic or anxiety. Every report and plot says "stress detection".
-  (The Vishwakarma deck and IEC proforma use "panic/anxiety" wording; this model does not support that claim.)
+  (External presentation material and the IEC proforma use "panic/anxiety" wording; this model does not support
+  that claim.)
+- Confirmed target hardware baseline (2026-12-05): the v0.3 ADS1115 EDA front end (branch `eda-ads1115-v0.3`,
+  not yet merged).
 
 ## Data and target
 - Dataset at `C:\datasets\WESAD` (outside the repo; also junction `data\raw\WESAD`). Never commit it.
@@ -35,6 +38,8 @@ Standing rules for all work in this folder.
   `src/stream_ref.py`). If a feature definition, filter or model file changes here, update that port and re-run its
   parity test (`firmware/esp32/auralis_model_d/test/`).
 - Keep NOTES.md updated after every stage.
+- `python -m tests.run_tests selfcontained` must pass before a commit. Synthetic tests are never reported as
+  validation on real data or hardware.
 - Baseline code in `../wesad_baseline/` is frozen (only the Wilcoxon addition was allowed).
 
 ## Hardware and paper alignment

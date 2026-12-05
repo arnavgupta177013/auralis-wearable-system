@@ -32,11 +32,10 @@ import pandas as pd
 
 from src import predict as P
 from tests import synthetic_signals as syn
+from tests.prerequisites import WESAD, dataset, local_artifacts
 
 ROOT = P.ROOT
 METRICS = ROOT / "results" / "metrics"
-WESAD = Path(os.environ.get("WESAD_ROOT", str(P.DEFAULT_WESAD)))
-HAVE_WESAD = (WESAD / "S5" / "S5.pkl").exists()
 ORDER = ["hr_mean", "eda_slope_rel", "scr_count_rel"]
 
 
@@ -107,6 +106,7 @@ class Loading(Base):
         self.assertAlmostEqual(lim["hr_mean"][1], 60 / 0.33)
         self.assertEqual(lim["scr_count_rel_max"], 30.0)
 
+    @local_artifacts("results/metrics/features_w30.csv", "results/metrics/features_eda_w30.csv")
     def test_train_range_constants_match_feature_csvs(self):
         f = training_features_w30()
         for c, (lo, hi) in P.TRAIN_RANGE.items():
@@ -116,6 +116,7 @@ class Loading(Base):
 
 # ============================================================================ stored-output agreement
 class StoredOutputs(Base):
+    @local_artifacts("models/roundtrip_windows.csv")
     def test_features_csv_reproduces_roundtrip_p_ref_exactly(self):
         """Fresh process, --features-csv on the 300 real rows of models/roundtrip_windows.csv: score == p_ref
         (tolerance 0) and window alert == alert_op1_ref."""
@@ -132,7 +133,8 @@ class StoredOutputs(Base):
         np.testing.assert_array_equal((got.alert == "stress").astype(int).values, ref.alert_op1_ref.values)
         self.assertTrue(set(got.alert) <= {"stress", "no stress"})
 
-    @unittest.skipUnless(HAVE_WESAD, "WESAD not available")
+    @dataset
+    @local_artifacts("results/metrics/features_w30.csv", "results/metrics/features_eda_w30.csv", "models/roundtrip_windows.csv")
     def test_demo_reproduces_training_features_and_scores(self):
         res = P.run_demo("S5", WESAD, self.M)
         t = res["table"]
@@ -149,7 +151,8 @@ class StoredOutputs(Base):
         # windows withheld for quality inside the scored set = the training flag_ppg windows
         self.assertEqual(int((g.alert == "WITHHELD").sum()), int(ref.flag_ppg.sum()))
 
-    @unittest.skipUnless(HAVE_WESAD, "WESAD not available")
+    @dataset
+    @local_artifacts("results/metrics/features_w30.csv", "results/metrics/features_eda_w30.csv")
     def test_signals_mode_on_exported_wesad_equals_training_features(self):
         """S5 raw E4 signals exported to CSV (calibration file = recording start .. end of the 5-min calibration,
         test file = the rest), then --signals in a fresh process: same features as the training CSVs."""
@@ -537,7 +540,7 @@ class PPGFlatRailed(Base):
     def flagged(self, t: pd.DataFrame) -> np.ndarray:
         return self.notes(t).str.contains("flat/railed/clipped PPG").to_numpy(bool)
 
-    @unittest.skipUnless(HAVE_WESAD, "WESAD not available")
+    @dataset
     def test_no_real_wesad_window_flagged(self):
         """Every 30 s window on the 5 s grid of all 15 complete WESAD recordings (all segments, not only the
         labelled ones): none is flagged by the rule predict.py uses."""
@@ -555,7 +558,7 @@ class PPGFlatRailed(Base):
               f"(limit {P.PPG_RAIL_FRAC_WINDOW})", end=" ... ")
         self.assertGreater(n, 17000)
 
-    @unittest.skipUnless(HAVE_WESAD, "WESAD not available")
+    @dataset
     def test_demo_wesad_no_window_flagged(self):
         res = P.run_demo("S5", WESAD, self.M)
         t = res["table"]
@@ -579,7 +582,7 @@ class Determinism(Base):
         cal, test = syn.write_set(self.tmp / "det_sig", test_hr=110, test_scr_every=6)
         self._twice(["--signals", str(cal), str(test)])
 
-    @unittest.skipUnless(HAVE_WESAD, "WESAD not available")
+    @dataset
     def test_two_fresh_processes_identical_demo(self):
         out = self._twice(["--demo-wesad", "S5", "--data", str(WESAD)])
         self.assertIn("S5 is a TRAINING subject", out)

@@ -1402,3 +1402,387 @@ deterministic** (RF PR-AUC exception above); all LR results, model D and the fea
   linear interpolation (simulated separately: max error 0.07 % of amplitude on a 1.2 Hz sine), the MAX30100 sample
   clock, the GSR conversion, quality gating. Nothing has run on the ESP32.
 - Paper: the bench PPG is a MAX30100, not a MAX30102; the outline and draft must say so if hardware is mentioned.
+
+---
+
+## Reviewer runs — pre-registration
+Written 2026-11-29 BEFORE any reviewer-run experiment was executed; not changed after results (any deviation will be
+recorded in a separate "deviations" subsection with its reason). Branch `suchir/ml-model-integration`, HEAD `baa4593`.
+Code: new files only (`src/reviewer_common.py`, `src/harness15.py`, `src/seed_study.py`, `tests/test_reviewer_runs.py`).
+`../wesad_baseline/` is frozen and only imported in-process (read-only); no existing harness file, assertion or test is
+changed. All outputs go to `results/reviewer_runs/` (intermediate pieces in `results/reviewer_runs/_partial/`).
+No configuration, seed, threshold or subset will be chosen on the basis of the results; every pre-registered row is
+reported.
+
+### Original 5 s stride — documented source (quoted, not interpreted)
+- Stage 2 plan, item 1: "`STEP_S` (open question)". Stage 2 → "Decisions (user, 2026-11-10)": "Window step: fixed
+  5 s for all window lengths." No motivation is written in NOTES.md, CLAUDE.md, README.md, DEMO.md or the `src/`
+  docstrings (searched). The historical MOTIVATION is therefore UNDOCUMENTED; only the decision is documented.
+
+### Part 1 — causal classification harness, 60 s windows, 15 s stride
+- Features: `results/metrics/features_w60.csv` (causal Step B features, 5 s grid) restricted to `t_start_s % 15 == 0`
+  (start times 0, 15, 30, ... s = the baseline's grid). Subset-vs-recompute check BEFORE use: recompute the causal
+  pipeline (`src.features.subject_windows` with `make_windows(..., step_s=15)`, in-process, no file written) for
+  subjects **S2, S3 and S17** (rule fixed now: the first two and the last subject in numeric order) and compare every
+  column on matched (subject, t_start_s). Tolerance: max |diff| <= 1e-12 (identical code on identical samples; window
+  features depend only on the one-pass causal streams, not on the stride). Window sets and NaN patterns must match
+  exactly. Any discrepancy -> STOP and investigate.
+- Window accounting vs `../wesad_baseline/out/features.csv`, matched on (subject, t_start_s) with t_end_s = t_start_s
+  + 60 in both: windows in both / only causal / only baseline; label agreement on shared windows (must be 100 %);
+  calibration windows (both definitions); windows scored by the baseline that overlap the harness calibration period
+  (the "50" is re-counted, not assumed); NaN-hr_mean / any-NaN windows among scored windows; training-row
+  populations. Output contains aggregate counts only (no timestamps, no window-level values).
+- Detectors (6): rule_universal, rule_personal (HR threshold on hr_mean / personal-z hr_mean), rf_universal,
+  rf_personal (harness `rf_paper` = 200 trees, max_depth 8, min_samples_leaf 3, class_weight balanced, random_state 42,
+  n_jobs 1; asserted equal to `wesad_baseline.make_model("rf")` apart from n_jobs), xgb_universal, xgb_personal (new
+  `xgb_paper` spec = exactly `wesad_baseline.make_model("xgb", 2)` params: 200 trees, max_depth 4, lr 0.1, subsample
+  0.9, colsample_bytree 0.9, eval_metric logloss, random_state 42; n_jobs 1; no scale_pos_weight, as in the baseline;
+  asserted). Features: the 14 causal equivalents of the baseline's 14 (`PAPER_FEATURES`; scl_std -> eda_std,
+  scl_slope -> eda_slope). Harness protocol unchanged: LOSO, training AND scoring on scored windows only, training-only
+  SD floor, calibration windows only for personal mean/SD, all `checks.py` assertions, `run_loso_ext`.
+- Decision rules (column `decision_rule`), reported separately for all 6 detectors:
+  - `A_main_pipeline`: rules = `wesad_baseline.fit_threshold` (91-quantile grid, max F1) on the fold's TRAINING rows,
+    missing HR -> no alert (as the baseline); RF/XGB = probability > 0.5 (= sklearn/xgboost `predict`).
+  - `B_harness_inner_f1`: harness OP1 = max F1 on pooled inner GroupKFold(7) out-of-fold scores (all 6 detectors).
+  RF/XGB use the same fitted model under A and B (only the threshold differs).
+- Statistics: per-subject F1, accuracy, n_windows (+ harness metric set); mean and sample SD (ddof 1) across 15
+  subjects; paired Wilcoxon personal vs universal (rule, rf, xgb) with the baseline's `wilcoxon_tests` convention,
+  Holm across those 3 pairs WITHIN each decision rule (2 families of 3). All-zero differences -> p = 1, W = NaN,
+  reported as degenerate.
+- Cross-check: B for rules/RF must equal the existing N15 rung in `stepc_paper_ladder.csv` (same code path).
+- Outputs: `harness15_summary_binary.csv` (12 rows = 6 detectors x 2 rules), `harness15_per_subject_binary.csv`
+  (180 rows), `harness15_wilcoxon_binary.csv` (6 rows), `harness15_window_accounting.csv` (aggregate rows).
+
+### Part 2 — ten-seed robustness of the main (frozen) binary pipeline
+- Data: `../wesad_baseline/out/features.csv` (2061 windows, the validated cache; no re-extraction).
+  `wesad_baseline.personalise` (its documented transductive 10 % whole-session SD floor) and its scoring set
+  (`~calib`, 1806 windows) are kept unchanged: this reproduces the published pipeline INCLUDING its known limitations
+  (transductive floor, scored windows overlapping calibration, training on calibration windows, filtfilt / centred
+  moving average). These are not fixed here.
+- `src/seed_study.py` mirrors `wesad_baseline.loso` for one (model, variant, seed): same folds (subjects sorted by
+  number), training rows = all windows of the other subjects, median fill from training rows, `make_model(kind, 2)`
+  with only `random_state` and `n_jobs` changed (`set_params`). Rules are run once via the same code as the baseline
+  (deterministic).
+- Seed-42 checkpoint (before seeds 0-9): (1) run the UNMODIFIED `wesad_baseline.loso` in-process (n_jobs -1);
+  (2) run the mirror with seed 42 and n_jobs 1 (the settings used for the experiment); require identical predictions
+  for all 6 detectors and per-subject F1 / accuracy / n_windows equal to `per_subject_binary.csv` (max |diff| <=
+  1e-12), summary equal to `summary_binary.csv` at its 3 dp, Wilcoxon equal to `wilcoxon_binary.csv`. Any prediction
+  difference -> STOP. Seed 42 is a reference only, never part of the ten-seed statistics.
+- Seeds: **0, 1, 2, 3, 4, 5, 6, 7, 8, 9** for rf_universal, rf_personal, xgb_universal, xgb_personal (all 15 subjects).
+- Per detector x seed: per-subject F1 / accuracy / n_windows; unweighted mean and sample SD (ddof 1) across subjects.
+  Per detector: mean and sample SD (ddof 1) of the 10 seed-level means (= ACROSS-SEED variability, model randomness);
+  mean of the 10 within-seed subject SDs (descriptive ACROSS-SUBJECT variability; not the same quantity as the
+  published Table II SD, which is the across-subject SD of the single seed-42 run). The 150 subject-seed values are
+  never pooled into one SD.
+- Wilcoxon: subjects are the paired units (n = 15). Per detector, per-subject F1 averaged over the 10 seeds, then
+  paired two-sided Wilcoxon (baseline convention). Families and Holm correction:
+  F1 `main_personal_vs_universal` (2 tests: rf, xgb; Holm over 2);
+  F2 `time_personal_vs_universal` (2 tests: rf_personal_time vs rf_universal_time, xgb likewise; Holm over 2);
+  F3 `time_vs_physiology` (8 tests; Holm over 8): for kind in rf, xgb: {kind}_universal_time vs {kind}_universal,
+  {kind}_personal_time vs {kind}_personal, {kind}_time_only vs {kind}_universal, {kind}_time_only vs {kind}_personal.
+  For every test also the min / max raw p over the 10 single-seed tests. Reference rows (`family = reference_seed42`):
+  the baseline's 3 published tests recomputed on the seed-42 reproduction. Ties / zero differences handled as scipy
+  `method="auto"` (normal approximation when zeros or tied |d|); all-zero -> degenerate (p = 1).
+
+### Part 3 — temporal-confounding / shortcut diagnostics (NOT candidate deployment models)
+- `time_s = t_start_s` of `../wesad_baseline/out/features.csv` = seconds from the first sample of the recording to
+  the window start (baseline `extract_subject`: t0 starts at 0.0 at label-vector sample 0; all E4 streams have the
+  same duration as the label vector, Stage 1). Not derived from labels, condition boundaries, stress onset, retained-
+  window index, recording length or subject identity; no subject-specific origin. A window-end time would differ by
+  the constant 60 s (immaterial to tree split ordering up to float rounding). NOT the same variable as the harness
+  `time_since_baseline_start_min` (minutes since first baseline sample, used by the Step B time-only tree).
+- Configurations (same hyperparameters, LOSO folds, training rows, scored windows, labels, decision rule
+  (`predict`, p > 0.5) and seeds 0-9 as Part 2): rf_universal_time, xgb_universal_time (14 raw features + raw time_s,
+  15 columns), rf_personal_time, xgb_personal_time (14 baseline-personalised features + RAW time_s appended AFTER
+  personalisation; time is never z-scored, because a calibration z-score of time would become a subject-specific,
+  calibration-relative time variable), rf_time_only, xgb_time_only (time_s only, 1 column). Time column is last.
+- Run outside the causal harness; labelled "Shortcut diagnostic — NOT a candidate deployment model". No harness
+  assertion is weakened; a new test asserts that `time_s` is rejected by the harness. No other shortcut feature.
+- Physiological-only results are reused from Part 2 (same windows; asserted by per-subject window hashes).
+- Deltas per matched kind (rf, xgb), variant (universal, personal), seed and subject, signed (A − B) and absolute:
+  phys − phys+time; phys − time-only; phys+time − time-only; plus seed-level (mean over subjects) rows.
+- Protocol order from `src.protocol` / `stepc_condition_order.csv` (expected stress_first n = 7, amusement_first
+  n = 8; verified against the file at run time); used only for retrospective descriptive subgroup summaries, never as
+  an input; no significance tests within subgroups.
+- Existing harness time-only result is quoted from `stepb_results.csv` (60 s row), not rerun.
+
+### Outputs and expected record counts (`results/reviewer_runs/`)
+- `seeds_per_seed_binary.csv` 100 rows (10 stochastic configs x 10 seeds); `seeds_per_subject_binary.csv` 1500 rows;
+  `seeds_per_subject_f1_wide.csv` 150 rows; `seeds_summary_binary.csv` 16 rows = 10 ten-seed + 2 deterministic rule
+  references + 4 seed-42 references (`run_type` column; across-seed SD of references = NaN, never 0);
+  `seeds_reference_per_subject_binary.csv` 90 rows (2 rules + 4 seed-42 detectors, x 15 subjects);
+  `seeds_wilcoxon_binary.csv` 15 rows (2 + 2 + 8 + 3 reference); `temporal_confounding_deltas.csv` 1920 rows
+  (3 comparisons x 2 kinds x 2 variants x 10 seeds x (15 subjects + 1 seed mean));
+  `temporal_confounding_by_order.csv` 24 rows (12 detectors x 2 order groups); `paper_handoff_supplementary.md`.
+- Full precision in CSVs; 3-dp rounding only in `latex` strings and manuscript tables.
+
+### Resources and resumability
+- Up to 4 worker processes (joblib loky) while free RAM > 4 GB, 2 workers if 2.5-4 GB, otherwise sequential; checked
+  before every batch. One thread per model (RF/XGB n_jobs 1; OMP/MKL/OpenBLAS threads 1) -> no nested parallelism.
+- Each (detector, seed) result is written atomically to `_partial/` when it finishes and skipped on re-run.
+
+## Reviewer runs — results (real runs 2026-11-29; full write-up `results/reviewer_runs/paper_handoff_supplementary.md`)
+
+### Deviation 1 (decided after the failed seed-42 checkpoint, BEFORE any seed 0-9 piece ran)
+- First checkpoint STOPPED as designed: rules and RF matched the published per-subject F1 exactly, but XGB did
+  not (max |dF1| 0.118, 11 subject rows). The mirror equalled the in-process `wesad_baseline.loso` exactly, so the
+  mirror was not the cause.
+- Root cause (tested): XGBoost 3.2 `hist` results depend on the number of threads, and are deterministic for a
+  fixed count. One fold: n_jobs 1/2/4/12 give different probabilities, max |dp| 0.26; repeats at a fixed count are
+  identical. The new scripts set `OMP_NUM_THREADS=1`, and that caps XGBoost even with an explicit `n_jobs=12`. The
+  published run used n_jobs -1 = 12 threads with no cap. Without the variable, the unmodified baseline reproduces
+  all 6 detectors exactly.
+- Change: thread-capping variables are no longer set (their absence is asserted). XGB is pinned to 12 threads and
+  run sequentially in the main process. RF is unchanged (n_jobs 1, up to 4 workers; thread-invariant, verified).
+  Part 1 XGB was rerun at 12 threads. The 1-thread outputs are kept in
+  `results/reviewer_runs/_partial/superseded_xgb_1thread/` (XGB mean F1 shifts by −0.038 to −0.006).
+
+### Results (mean ± SD; F1)
+- Part 1, causal 60 s / 15 s (1756 scored windows):
+  | detector | rule A | rule B |
+  |---|---|---|
+  | rule_universal | 0.655 ± 0.229 | 0.664 ± 0.229 |
+  | rule_personal | 0.756 ± 0.156 | 0.757 ± 0.157 |
+  | rf_universal | 0.869 ± 0.216 | 0.868 ± 0.217 |
+  | rf_personal | 0.808 ± 0.321 | 0.785 ± 0.289 |
+  | xgb_universal | 0.813 ± 0.240 | 0.836 ± 0.241 |
+  | xgb_personal | 0.758 ± 0.373 | 0.835 ± 0.196 |
+  Personal vs universal: Holm p ≥ 0.74. Subset = recompute (S2/S3/S17, max diff 0.0). The 2061 windows are
+  identical in both pipelines with 0 label disagreements. 50 main-pipeline scored windows overlap calibration
+  (verified, 3-4 per subject). Rules B and RF A/B equal the N15 rung exactly.
+- Part 2: the seed-42 checkpoint reproduces the published results exactly (predictions, per-subject F1/accuracy,
+  summary, Wilcoxon: all diffs 0). Ten seeds, F1 (mean ± across-seed SD): RF universal 0.886 ± 0.010, RF personal
+  0.824 ± 0.011, XGB universal 0.851 ± 0.003, XGB personal 0.822 ± 0.002. The mean within-seed subject SD is
+  0.21–0.27. Published seed 42 lies above the ten-seed maximum for RF universal, RF personal and XGB universal.
+  Personal vs universal: Holm p 1.0, single-seed p 0.40–0.98.
+- Part 3 (shortcut diagnostics): time only, RF 0.932 ± 0.001 and XGB 0.935 ± 0.003. Physiology + time: RF
+  universal 0.925, RF personal 0.924, XGB universal 0.968, XGB personal 0.955. The gain from adding time is
+  +0.039 to +0.133; significant after Holm (family of 8) only for XGB universal (p_Holm 0.012). Time only vs
+  physiology: not significant (p_Holm ≥ 0.73). By order (descriptive): physiology-only models are weaker in the
+  stress-first group (n 7, e.g. RF personal 0.680 vs 0.950); time-only is similar in both groups.
+- Tests: 118 run, OK (1 expected failure = the pre-existing documented PPG limitation; before this work: 97 run,
+  OK, the same 1 expected failure). New: `tests/test_reviewer_runs.py`, 21 tests. Independent recomputation of all
+  summaries: max |diff| ≤ 3.3e-16. Runtimes: Part 1 143 s, Parts 2-3 251 s.
+
+## Reviewer runs round 2 — pre-registration
+Written 2026-11-29 BEFORE any Round 2 model was fitted; not changed after results (deviations go in a separate
+"Round 2 deviations" subsection with reasons). Branch `suchir/ml-model-integration`, HEAD `01a82be`.
+Code: new files only (`src/round2_integrity.py`, `src/round2_variants.py`, `src/round2_report.py`,
+`tests/test_round2.py`). `../wesad_baseline/` stays frozen and is imported read-only; Round 1 files, the causal
+harness and all existing assertions/tests are unchanged. Outputs: `results/reviewer_runs/round2/` (local checkpoints in
+`round2/_partial/`, never a deliverable). Every pre-registered row is reported; nothing is selected on results.
+
+### Step 0 record
+- Environment: Python 3.11.6, numpy 2.4.6, pandas 3.1.1, scikit-learn 1.9.1, xgboost 3.2.0, scipy 1.17.1, joblib 1.17.1,
+  matplotlib 3.11.2; 12 logical CPUs; 15.4 GB RAM (7.3 GB free at Step 0); no OMP/MKL/OpenBLAS/NumExpr/vecLib
+  thread-cap variable set. Dataset junction `data\raw\WESAD` -> `C:\datasets\WESAD` (S2-S17, 15 subjects).
+- Feature cache `../wesad_baseline/out/features.csv`: 2061 windows (sha256 prefix 9a7081eb20006348), 255 calib, 1806
+  scored (baseline 869, stress 614, amusement 323 -> amusement = 17.9 % of scored windows, 27.1 % of non-stress).
+- Protected-file SHA-256 snapshot (`src.round2_integrity --snapshot`, `round2/_partial/integrity_snapshot.json`):
+  baseline 19 files, edge model 378 (incl. Round 1 outputs, models), firmware 4, hardware 56, docs 2, backup 398.
+  Backup `<user-home>\auralis_round2_backup_20261129_155926` equals the originals file-for-file. Publication worktree
+  HEAD 07269ec, clean (read via `git -C` only).
+- Verified implementation (wesad_baseline.py): 60 s windows, 15 s stride, purity >= 0.90, labels 1/2/3; 14 FEATURES;
+  calib = label 1 and t_start <= first baseline window start + 300 - 60 s; `personalise` = (x - calib mean) / max(calib
+  SD (ddof 1; 0 -> NaN -> 1.0), 0.1 x subject whole-session SD (ddof 1; 0 or NaN -> 1.0)), fallback to all label-1
+  windows if < 2 calib windows; LOSO over subjects sorted by number; training rows = all windows of the 14 other
+  subjects; median fill from training rows; rule = `fit_threshold` (91-quantile grid 0.05-0.95, max F1; NaN HR dropped in
+  fitting; NaN HR at test -> no alert); RF 200 trees, max_depth 8, min_samples_leaf 3, class_weight balanced; XGB 200
+  trees, max_depth 4, lr 0.1, subsample 0.9, colsample_bytree 0.9, eval_metric logloss/mlogloss, no scale_pos_weight;
+  hard predictions (`predict`); scored on ~calib; binary F1 (stress) / three-class macro F1, accuracy.
+
+### Chai et al. — source verification
+- No Chai et al. citation exists in the paper draft (`docs/`, 31 references) or project notes. Literature search found
+  H. Chai, X. Luo, Z. Liu, F. Jiang, "Artifact Annotations Partially Substitute for Per-User Calibration: SAFE-EDA and a
+  Normalization-Controlled Evaluation of Wrist-EDA Affect Recognition", arXiv:2610.01692v1 (HTML read 2026-11-29). It
+  uses WESAD and crosses normalisation sources. Verified quotes: "Global-train fits the mean and standard deviation on
+  the training subjects and applies them unchanged to the held-out subject, which corresponds to inductive use.
+  Per-subject-z estimates them from all unlabeled samples of the held-out subject; it is transductive". No
+  calibration-window statistic is involved in either regime. NOT verified from the text: pooling (pooled training
+  samples vs per-subject averages), ddof, and whether it is applied to signals or window features. That this paper is
+  the one the reviewer meant is a strong but UNCONFIRMED identification (author, topic and the training-vs-held-out
+  normalisation contrast match).
+- Consequence: V4a and V4b are run as the two proposed CANDIDATE interpretations and are never attributed to Chai et
+  al. The verified "global-train" regime differs from both (it uses pooled training data, no calibration windows), so it
+  is added as V5 (below), labelled "verified-source control (global-train, Chai et al. arXiv:2610.01692)". Their
+  per-subject-z regime is a whole-recording transductive normalisation; it is not run (not requested; closest to the
+  published personalisation and inherits its leakage).
+
+### Variants (each with the 6 detectors rule/rf/xgb x universal/personal)
+Notation per LOSO fold k (held-out subject h, training subjects T = the other 14). Calibration rows = the published
+calib rows (with the published < 2-window fallback). SDs ddof 1 unless stated. "Training rows" = classifier and
+rule-fitting rows, also used for median imputation.
+- V0 published: personal = `wesad_baseline.personalise` (fold-independent); training rows = all windows of T.
+- V1 training-only floor: personal = (x - calib mean_s) / max(calib SD_s, floor_k); floor_k,f = 0.1 x median over s
+  in T of w_s,f, w_s,f = whole-session SD of subject s (0 or NaN -> 1.0, the published per-subject convention). The
+  same floor_k is applied to all 15 subjects in fold k; h contributes only its calib mean/SD. Median = pre-registered
+  robust choice, not a published requirement. Training rows as V0.
+- V2 calibration excluded from training: personal as V0 (retains the published whole-session SD-floor limitation);
+  training rows = windows of T with calib = False (classifiers, rule thresholds, median imputation).
+- V3 combined: V1 transform + V2 training rows (the corrected protocol of the primary ablation; still keeps the 50
+  scored windows that partly overlap calibration and the non-causal filtfilt / centred features).
+- V4a_cal_in / V4a_cal_out: z = (x - calib mean_s) / sigma_pop_k,f; sigma_pop = sqrt(nanmean over s in T of calib
+  var_s,f) (ddof 1); zero/non-finite -> 1.0. h contributes only its calib mean. Training rows: V0 (cal_in) / V2 (cal_out).
+- V4b_cal_in / V4b_cal_out: z = (x - mu_pop_k,f) / sigma_pop_k,f; mu_pop = nanmean over s in T of calib mean_s,f
+  (non-finite -> 0.0). One transform for all 15 subjects of the fold; h contributes nothing. "Training-population
+  normalisation control", never called personalisation.
+- V5_cal_in / V5_cal_out (additional, verified-source control): z = (x - m_k,f) / s_k,f, m and s = mean and SD
+  (ddof 0, StandardScaler convention; pooling/ddof unverified in the source) of the fold's training rows (cal_in: all
+  windows of T; cal_out: calib = False windows of T), NaN skipped; zero/non-finite s -> 1.0; h contributes nothing.
+- Universal comparators: raw features. cal_in variants (V0, V1, V4a_in, V4b_in, V5_in) share V0's universal inputs;
+  cal_out variants (V2, V3, V4a_out, V4b_out, V5_out) share V2's. Shared logical results are computed once per identical
+  compute key (task, training-row policy, transform, detector kind, seed); a test asserts byte-identical design
+  matrices and training masks for every shared pair. rule_universal is therefore identical within each policy.
+- V4b and V5 are common per-feature positive affine maps: tree and quantile-threshold results are expected (not
+  assumed) to equal the matching universal detector; differences are reported in the diagnostics.
+- Eligibility: scoring = ~calib (1806 windows, incl. the 50 partly overlapping calibration) for all primary variants.
+  Inputs: the 14 FEATURES only (no ppg_quality, t_start_s, subject, label, calib or order; asserted).
+
+### Calibration-overlap sensitivity (separate; never replaces primary results)
+- V3_strict: V3 transform; exclude from training AND scoring every window [t, t + 60 s) that overlaps [b, b + 300 s),
+  b = first baseline label sample (`stepc_condition_order.csv` baseline_onset_s, labels only), plus all calib windows.
+  The overlap count among ~calib windows must equal the 50 of Round 1 (`harness15_window_accounting.csv`); expected
+  scored windows 1806 - 50 = 1756. Seed 42, 6 detectors. Does not address non-causal filtering.
+
+### Seeds, execution, metrics
+- RF/XGB: seed 42 (published reference, never in ten-seed statistics) + seeds 0-9. Only random_state and n_jobs differ
+  from `make_model`. Rules deterministic, once per variant/policy.
+- Execution = Round 1 verified configuration: RF n_jobs 1 in up to 4 joblib workers (4 if free RAM > 4 GB, 2 if
+  2.5-4 GB, else 1; checked per batch); XGB n_jobs 12, sequential, main process. Thread-cap variables are removed for
+  the experiment subprocess only (re-exec with a cleaned copy of the environment); their absence is asserted.
+- V0 seed-42 checkpoint (STOP on failure): mirror = unmodified `wesad_baseline.loso` predictions for all 6 detectors;
+  per-subject F1/accuracy/n_windows = `per_subject_binary.csv` (max |diff| <= 1e-12); pooled confusion =
+  `results_binary.json`; fold-mean RF importances = `feature_importance_binary.csv` (<= 1e-12); three-class RF/XGB
+  per-subject = `per_subject_three.csv` and pooled confusion = `results_three.json`. V0 seeds 0-9 are recomputed and
+  must equal Round 1 `seeds_per_subject_binary.csv` (max |diff| <= 1e-12); Round 1 files are not reused as inputs.
+- Per-subject F1/accuracy; per seed: subject mean and within-seed subject SD (ddof 1); ten-seed: mean and SD (ddof 1)
+  of the 10 seed-level means; mean within-seed subject SD; seed 42 and deterministic rows separate, across-seed SD NA.
+
+### Statistical families (paired two-sided Wilcoxon, subjects = units, n = 15; Round 1 `wilcoxon_pair` convention)
+- Stochastic detectors: per-subject F1 averaged over seeds 0-9 first; also min/max single-seed raw p. Rules: the single
+  deterministic F1. All-zero differences -> degenerate (W NA, p 1). Report n, mean/median diff, zeros, ties, W, raw p,
+  Holm p, method (exact only without zeros/ties).
+- A `pvu__{variant}`: personal/control vs universal (rule, rf, xgb), Holm over 3, for each of the 8 registered variants.
+- B `vs_V0_personal__{kind}`: {V1, V2, V3, V4a_in, V4a_out, V4b_in, V4b_out} personal vs V0 personal, Holm over 7,
+  per kind (rule, rf, xgb).
+- R `ref_seed42_pvu__{variant}`: family A on seed 42 (descriptive reference), Holm over 3.
+- Additional V5: `pvu__V5_*` (Holm 3), `vs_V0_personal_V5__{kind}` (V5_in, V5_out; Holm 2), `ref_seed42_pvu__V5_*`.
+- No result is interpreted as equivalence; non-significant != no effect.
+
+### Part 2 — stress vs amusement (V0 and V3)
+- Three-class (baseline/stress/amusement; `make_model(kind, 3)`, same transforms and training rows as the variant):
+  RF/XGB universal/personal, seeds 42 and 0-9. Integer 3x3 counts per seed pooled and per subject, row totals,
+  row-normalised %; stress->amusement and amusement->stress counts; ten-seed mean count and SD (ddof 1) across seeds
+  (labelled averages) and mean row %. Repeated seeds are never pooled into one sample.
+- Binary FP by true condition (all 6 detectors; rules once, RF/XGB per seed): baseline->stress, amusement->stress, their
+  denominators and rates, amusement share of FP (NA if FP = 0), pooled and per subject; asserted FP_baseline +
+  FP_amusement = total FP.
+
+### Part 3 — RF impurity importances (V0, V3; universal + personal; seeds 42, 0-9; 15 folds; 14 features)
+- `feature_importances_` of every fitted LOSO RF. rank_in_fold: 1 = largest, ties = minimum rank. Checks: finite,
+  >= 0, per-model sum = 1 within 1e-9 (sum 0 = degenerate model, flagged). V0 seed 42 fold mean must equal
+  `feature_importance_binary.csv`.
+- Summary per (variant, variant_type, feature): (1) seed 42 mean and SD (ddof 1) over 15 folds, min/max, median rank;
+  (2) per fold the mean over seeds 0-9, then mean and SD over the 15 folds, min/max, median rank of the seed-averaged
+  vectors; (3) SD (ddof 1) over the 10 seeds of the seed-level fold-mean. Mean pairwise Spearman over the 105 fold
+  pairs (seed 42; seed-averaged), undefined pairs (constant vectors) excluded and counted. 150 fold-seed fits are never
+  treated as independent subjects.
+- Figures: 300 dpi PNG, no title, universal | personal panels, 15 fold points + mean per feature, V0 and V3 separately
+  (+ PDF). The published Fig. 4 is not overwritten. Impurity importance favours many-split-point features, spreads over
+  correlated predictors and is not causal evidence.
+
+### Expected record counts (`round2/`; registered 8 variants + additional V5)
+- `round2_per_subject_binary.csv` 6900 (registered 5520 = 8 x 4 x 11 x 15 + 8 x 2 x 15; V5 1380);
+  `round2_per_seed_binary.csv` 460 (10 x (4 x 11 + 2)); `round2_summary_binary.csv` 100 (10 x (2 deterministic + 4
+  seed42_reference + 4 ten_seed)); `round2_per_subject_f1_wide.csv` 900 (10 x 6 x 15); `round2_wilcoxon_binary.csv`
+  87 (A 24 + B 21 + R 24 + V5 6 + 6 + 6); `round2_variant_diagnostics.csv` 165 (11 transforms incl. V3_strict x 15
+  folds); `round2_confusion_three_pooled.csv` 792 (2 x 4 x 11 x 9 cells); `round2_confusion_three_per_subject.csv`
+  11880; `round2_confusion_three_summary.csv` 144 (2 x 4 x 9 x {seed42_reference, ten_seed});
+  `round2_fp_by_condition_binary.csv` 1472 (2 x (2 + 4 x 11) x 16 = subjects + pooled);
+  `round2_fp_by_condition_binary_summary.csv` 20; `round2_rf_importance_per_fold.csv` 9240;
+  `round2_rf_importance_summary.csv` 56; `round2_calibration_overlap_sensitivity_per_subject.csv` 90;
+  `round2_calibration_overlap_sensitivity_summary.csv` 6; 2 PNG figures; `paper_handoff_round2.md`.
+- Full precision in CSVs; rounding only in manuscript tables. No window-level features, timestamps or per-participant
+  normalisation parameters in deliverables (diagnostics are fold-level aggregates).
+
+### Resumability and reuse
+- One checkpoint per compute key in `round2/_partial/pieces/` (JSON, atomic tmp + os.replace): task, policy, transform,
+  kind, seed, folds covered (15 subjects), predictions for all 2061 windows, per-fold RF importances, config
+  fingerprint (key + model params + threads), input fingerprint (features.csv + condition-order sha256),
+  implementation fingerprint (sha256 of `round2_variants.py`), status complete. Reused only if all fingerprints match
+  and status = complete; otherwise recomputed.
+
+### Tests (`tests/test_round2.py`)
+Seed-42 mirror; V1 floor excludes h; population stats exclude h; cal_out has no calib training rows (classifier, rule,
+imputation); V4a uses only h's calib mean; V4b/V5 use no h statistic; negative tests (deliberate leaks are caught);
+shared-universal byte identity; missing values; strict overlap mask; feature-column restriction; seed/subject coverage;
+record counts; confusion totals; FP denominators and sums; importance counts/sums; sample SD; long vs wide; Wilcoxon
+units; checkpoint integrity (stale/incomplete rejected). Every summary is independently recomputed from detail files.
+
+### Known limitations (inherited, stated in every output)
+Non-causal features (filtfilt, centred moving average); 50 primary-scored windows partly overlap calibration; V2/V0
+whole-session SD floor; 15 subjects; WESAD TSST stress is a lab stressor, not panic; impurity importance is not causal.
+
+## Reviewer runs round 2 — results (real runs 2026-11-29; full write-up `results/reviewer_runs/round2/paper_handoff_round2.md`)
+- Reproduction: V0 seed 42 (binary + three-class) = unmodified `wesad_baseline.loso` with 0 prediction differences and
+  0.0 difference to the published per-subject metrics and pooled confusion; RF fold-mean importances differ by
+  <= 2.8e-17 in the report check. V0 seeds 0-9 = Round 1 (600 rows, max diff 0.0).
+- 370/370 compute pieces; 6900 primary binary rows (5520 registered + 1380 V5) + 90 sensitivity rows; all registered
+  output counts met.
+- Ten-seed F1 (rules deterministic), universal -> personal: V0 rule .674/.723, RF .886/.824, XGB .851/.822; V3 rule
+  .703/.714, RF .884/.803, XGB .846/.788; V4a_cal_out rule .703/.759, RF .884/.931, XGB .846/.891. V4b and V5 behave
+  like universal (rules identical; RF/XGB differ in <= 11 of 18060 predictions per detector over seeds 0-9).
+- Statistics: no Holm-adjusted p < 0.05 in any registered or V5 family (min 0.230: V4a_cal_out RF vs V0 personal RF,
+  raw p 0.033). Not evidence of equivalence.
+- Three-class: stress<->amusement confusion is higher with personal features (stress->amusement 10.7-11.5 % vs 2.6-3.5 %).
+  Binary: about 89-94 % of personal ML false positives are amusement windows (V0, V3) vs 15-21 % for universal ML.
+- Importances: mean pairwise Spearman across folds 0.94-0.97; universal HR mean rank 1 in 15/15 folds; personal SCL
+  mean rank 1 in 12/15 (V0) and 15/15 (V3).
+- Strict overlap sensitivity (1756 windows): mean F1 changes within +/-0.011; single subjects up to 0.19.
+- Tests: 141 run, OK, 0 skipped, 1 expected failure (pre-existing PPG limitation). Runtimes: seed-42 check 173 s, full
+  run 1483 s (RF/rules 4 workers; XGB 12 threads sequential).
+- Open: Chai et al. identification (arXiv:2610.01692) unconfirmed; bootstrap CIs / extended metrics not part of this
+  scope; non-causal features and calibration overlap in primary results are inherited.
+
+### Round 2 deviations (all after the pre-registration commit 679a570)
+1. Wording: V5 is reported as a "global-training-statistics control consistent with the identified paper's reported
+   methodology", not an exact or fully verified reproduction (pooling, variance convention, fitting rows and feature
+   level are our choices: pooled eligible training rows, ddof 0, NaN skipped before imputation, window features). The
+   pre-registration phrase "verified-source control" and the CSV value `additional_verified_source` mean only that.
+2. `src/round2_report.py` edited after the model run: fixed a column-access bug that stopped the first build before any
+   file was written; shared figure x-axis; added a second verification layer. `src/round2_variants.py` unchanged
+   (fingerprint 40de10ebe92288c5); no refit.
+3. `src/round2_integrity.py` fixed before the full run (JSON tuple/list comparison; rebuilt `build/` files listed
+   separately). The existing `test_stream_esp32` rebuilds four git-ignored `build/esp32_export/` files (2 .obj, 2 .exe);
+   their hashes differ from the snapshot. Not models or firmware; backup untouched.
+4. `round2/_partial/` is NOT git-ignored and holds window-level predictions: never stage it.
+
+## Integration record (2026-12-05): research code brought into the main line
+- Source: commit `feba9908332322941a62d0dfd907b656e833aa9c` of the research branch (local, not published). Transferred:
+  `src/{reviewer_common,harness15,seed_study,round2_variants,round2_report,round2_integrity}.py`,
+  `tests/{test_reviewer_runs,test_round2}.py` and the four "Reviewer runs" sections above. No model, feature,
+  firmware or result file was changed and no experiment was re-run to produce any published number.
+- Pre-registration commits (they exist on the research branch only, so this repository cannot verify their timestamps
+  by itself; git timestamps are self-asserted):
+  - Round 1: `a2e722289fa49c9d8d4436abba75684354b3d4c8`, 2026-11-29 11:10:15 +05:30. Code and results commit:
+    `01a82be2ce81c8f4d51b1689e3f8cd02f8db4a41`, 13:00:02.
+  - Round 2: `679a5707003644d69f3867c88268f94a17fb6ec8`, 2026-11-29 16:18:06 +05:30. Code and results commit:
+    `feba9908332322941a62d0dfd907b656e833aa9c`, 17:32:19.
+- Pre-registration text check (SHA-256 of the section text, LF line endings, one final newline). The only edit for
+  publication is one local home-directory path in the Round 2 "Step 0 record", replaced by `<user-home>`.
+  - Round 1 section at `a2e7222`, identical here:
+    `bb5acb703d7ad3dde01326a4a52c62e7ad6e5017f7b2fe4e9d6dec75ac736ffb`
+  - Round 2 section at `679a570`:
+    `cf69639d50efd75f31d5f77f57bfc2a29f6f3a3d515694391843724956938cbf`
+    as published here:
+    `e4b2196d862a29eaa0125c5c4fe20ee4ba3bc256bbc3cbe9f6bb630d9c4d84ad`
+- Code differences from `feba990`: `src/round2_integrity.py` reads its two machine-specific folders from environment
+  variables instead of hard-coded home paths. The other transferred source files are byte-identical. The two
+  transferred test files gained prerequisite markers; no assertion was changed.
+- Version discrepancy, left as recorded: the Round 2 "Step 0 record" lists joblib 1.17.1, while
+  `models/metadata.json`, `../wesad_baseline/out/paper_handoff_binary.md` and the environment used for this
+  integration have joblib 1.6.0. Not resolved; confirm before quoting a joblib version.
+- Tests: `python -m tests.run_tests selfcontained` (clean checkout) and `full`; see `tests/prerequisites.py`.
+- Paths: the code writes to `results/reviewer_runs/` (git-ignored: it holds unredacted per-window checkpoints and
+  fold-level diagnostics). The redacted results-only publication is in `../wesad_baseline/out/`; the statement in its
+  Round 2 handoff that the implementation is not included describes that earlier release.
