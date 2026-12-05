@@ -1,6 +1,6 @@
 # Auralis — Multimodal Wearable Physiological Monitoring System
 
-Auralis is a research-oriented wearable technology project exploring the integration of physiological sensors, embedded systems, and edge artificial intelligence to identify patterns associated with physiological stress and anxiety.
+Auralis is a research-oriented wearable technology project exploring the integration of physiological sensors, embedded systems, and edge artificial intelligence to identify patterns associated with physiological stress.
 
 The project aims to develop an affordable, modular platform that combines multiple physiological signals with contextual information to support research into physiological arousal and stress-related patterns.
 
@@ -52,6 +52,10 @@ WESAD provides stress-related experimental labels rather than clinical panic-att
 - `assets/` — Project diagrams and non-confidential images.
 
 ## Development Status
+
+Current status, separating planned, host-verified and physically validated functionality:
+[implementation status](documentation/system-architecture/implementation-status.md). Nothing is physically
+validated yet. Setup and tests: [development setup](documentation/setup-guides/development-setup.md).
 
 Auralis is under active development. Hardware integration, detailed mechanical design, PCB development, machine-learning workflows, and study documentation may be at different stages of completion.
 

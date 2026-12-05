@@ -2,7 +2,9 @@
 Negative tests for the stress detection leakage assertions (Step B).
 
 Each test deliberately creates a violation and checks that the assertion fires.
-Uses only the standard library (unittest) + the project code; reads results/metrics/features_w20.csv.
+Uses only the standard library (unittest) + the project code. The same assertions run twice: on the real window
+table results/metrics/features_w20.csv (local, WESAD-derived) and on a SYNTHETIC table (tests/synthetic_tables.py),
+so that the leakage guards are exercised on a clean checkout. The synthetic run says nothing about the real data.
 
 Run from software/ml-models/wesad_edge_model:
     python -m unittest tests.test_leakage -v
@@ -18,12 +20,18 @@ from src.baselines import TIME_COL, Spec, logreg_spec
 from src.features import FEATURES
 from src.schemes import Config, personal_z
 from src.train import fit_checked, load_windows, run_loso
+from tests import synthetic_tables
+from tests.prerequisites import local_artifacts
 
 
-class LeakageAssertions(unittest.TestCase):
+class LeakageCases:
+    @staticmethod
+    def table():
+        raise NotImplementedError
+
     @classmethod
     def setUpClass(cls):
-        cls.df = load_windows(20)
+        cls.df = cls.table()
         cls.spec = logreg_spec(Config("universal", True, True, False))
 
     # ------------------------------------------------------------------ 1. subject overlap
@@ -84,6 +92,20 @@ class LeakageAssertions(unittest.TestCase):
         checks.assert_no_subject_overlap({"S3", "S4"}, {"S2"})
         checks.assert_no_calibration_rows(self.df[self.df.scored], "scored windows")
         checks.assert_no_time_feature(self.spec.features)
+
+
+@local_artifacts("results/metrics/features_w20.csv")
+class LeakageAssertions(LeakageCases, unittest.TestCase):
+    @staticmethod
+    def table():
+        return load_windows(20)
+
+
+class LeakageAssertionsSynthetic(LeakageCases, unittest.TestCase):
+    """SYNTHETIC window table."""
+    @staticmethod
+    def table():
+        return synthetic_tables.window_table()
 
 
 if __name__ == "__main__":

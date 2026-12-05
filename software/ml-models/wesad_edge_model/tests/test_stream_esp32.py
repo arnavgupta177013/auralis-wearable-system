@@ -1,15 +1,14 @@
 """
 Tests for the streaming reference (src/stream_ref.py), the C export (src/export_esp32.py, models/stress_lr_D_w30.h)
 and the proposed PPG gate (src/ppg_gate.py).  Hand-made signals are SYNTHETIC (generated here), not recordings.
-WESAD tests are SKIPPED if the read-only dataset is absent; the C harness test is SKIPPED if no host C compiler exists.
+Tests that need the WESAD dataset, local WESAD-derived files or a host C compiler are marked (tests/prerequisites.py)
+and SKIPPED with the reason when it is absent.
 
     python -m unittest tests.test_stream_esp32 -v
 """
 
 import json
-import os
 import unittest
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -22,9 +21,8 @@ from src import ppg_gate as G
 from src import preprocessing as pp
 from src import stream_ref as S
 from tests import synthetic_signals as syn
+from tests.prerequisites import WESAD, dataset, host_compiler, local_artifacts
 
-WESAD = Path(os.environ.get("WESAD_ROOT", r"C:\datasets\WESAD"))
-HAVE_WESAD = (WESAD / "S5" / "S5.pkl").exists()
 MODEL = json.loads((S.MODELS / "stress_lr_D_w30.json").read_text(encoding="utf-8"))
 C = S.design_constants()
 
@@ -144,7 +142,8 @@ class StreamVsOffline(unittest.TestCase):
         self.assertLess(np.max(np.abs(a.hr_mean[ok] - b.hr_mean[ok])), 0.01)
         self.assertTrue((a.alert_z[ok].values == b.alert_z[ok].values).all())
 
-    @unittest.skipUnless(HAVE_WESAD, "WESAD not available")
+    @dataset
+    @local_artifacts("results/metrics/features_w30.csv", "results/metrics/features_eda_w30.csv")
     def test_wesad_s5_stream_parity(self):
         name, _, df, _, _, _, _ = S._subject_job(("S5", WESAD / "S5" / "S5.pkl", "float64"))
         off = S.offline_table()
@@ -155,6 +154,7 @@ class StreamVsOffline(unittest.TestCase):
         self.assertEqual(al["smoothed_4of5_alert_differs"], 0)
 
 
+@local_artifacts("results/metrics/stream_parity_alerts.csv")
 class StoredParityResults(unittest.TestCase):
     """The committed parity outputs (python -m src.stream_ref) say what NOTES.md says."""
 
@@ -184,7 +184,8 @@ class Header(unittest.TestCase):
         spec = json.loads((S.MODELS / "feature_spec.json").read_text(encoding="utf-8"))
         self.assertEqual(h["FEATURE_ORDER"], [f for f in spec["order"] if f in h["FEATURE_ORDER"]])
 
-    @unittest.skipUnless(X.find_host_compiler(), "no host C compiler: the C code is NOT compiled or run")
+    @host_compiler
+    @local_artifacts("models/roundtrip_windows.csv")
     def test_c_harness_agrees_with_python(self):
         r = X.c_test(verbose=False)
         for real, tol in (("float", 1e-6), ("double", 1e-12)):
@@ -210,6 +211,7 @@ class Gate(unittest.TestCase):
     def test_clean_pulse_passes(self):
         self.assertFalse(self._flag("clean_pulse", 12345))
 
+    @local_artifacts("results/metrics/ppg_gate_real_windows.csv")
     def test_thresholds_reproduce_from_stored_real_windows(self):
         t = pd.read_csv(S.METRICS / "ppg_gate_real_windows.csv", index_col=0)
         th = G.freeze_thresholds(t)

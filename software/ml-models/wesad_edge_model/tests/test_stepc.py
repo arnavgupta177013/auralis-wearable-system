@@ -1,5 +1,6 @@
 """
-Tests for the Step C extensions (src/runner.py, src/small_models.py, src/feature_spec.py).
+Tests for the Step C extensions (src/runner.py, src/small_models.py, src/feature_spec.py). The harness tests run on
+the real window table (local, WESAD-derived) and on a SYNTHETIC one (tests/synthetic_tables.py).
 
 Run from software/ml-models/wesad_edge_model:
     python -m unittest tests.test_stepc -v
@@ -16,37 +17,11 @@ from src.runner import run_loso_ext, smooth, spec_threshold
 from src.schemes import Config
 from src.small_models import D, d_subsets, model_spec, primary_specs, reference_specs
 from src.train import load_windows, run_loso
+from tests import synthetic_tables
+from tests.prerequisites import local_artifacts
 
 
-class StepC(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.df = load_windows(20)
-
-    def test_same_choice_as_step_b_harness(self):
-        """run_loso_ext must pick the same parameters / OP1 threshold and give the same scores as train.run_loso."""
-        for cfg in (Config("universal", True, True, False), Config("personal_z", True, True, False)):
-            spec = logreg_spec(cfg)
-            p_a, f_a = run_loso(self.df, spec)
-            p_b, f_b = run_loso_ext(self.df, spec)
-            self.assertEqual(list(f_a.params.map(lambda s: s.replace('"', "'"))), list(f_b.params))
-            np.testing.assert_allclose(f_a.threshold.values, f_b.thr_op1.values, rtol=0, atol=1e-12)
-            np.testing.assert_allclose(p_a.score.values, p_b.score.values, rtol=0, atol=1e-12)
-            np.testing.assert_array_equal(p_a.pred.values, p_b.pred_op1.values)
-
-    def test_heldout_predictions_ignore_heldout_labels(self):
-        """Flip every label of S2: S2's scores and all four decision rules must be unchanged."""
-        spec = model_spec("logreg", "personal_z", D, "primary")
-        bad = self.df.copy()
-        m = bad.subject == "S2"
-        bad.loc[m, "y"] = 1 - bad.loc[m, "y"]
-        a, _ = run_loso_ext(self.df, spec)
-        b, _ = run_loso_ext(bad, spec)
-        a, b = a[a.subject == "S2"], b[b.subject == "S2"]
-        np.testing.assert_array_equal(a.score.values, b.score.values)
-        for c in ("pred_op1", "pred_op2", "pred_pw", "pred_sm"):
-            np.testing.assert_array_equal(a[c].values, b[c].values)
-
+class HarnessRules(unittest.TestCase):
     def test_smoothing_is_causal_m_of_n(self):
         t = np.arange(10) * 5.0
         p = np.array([0, 1, 1, 0, 1, 0, 0, 1, 1, 1])
@@ -75,6 +50,54 @@ class StepC(unittest.TestCase):
             self.assertFalse(set(s.features) & {"scl_mean", "eda_std", "temp_mean", "scr_amp_mean"})
         self.assertEqual(len(d_subsets()), 8)
         self.assertEqual(len(primary_specs()), 64)
+
+
+class HarnessCases:
+    @staticmethod
+    def table():
+        raise NotImplementedError
+
+    @classmethod
+    def setUpClass(cls):
+        cls.df = cls.table()
+
+    def test_same_choice_as_step_b_harness(self):
+        """run_loso_ext must pick the same parameters / OP1 threshold and give the same scores as train.run_loso."""
+        for cfg in (Config("universal", True, True, False), Config("personal_z", True, True, False)):
+            spec = logreg_spec(cfg)
+            p_a, f_a = run_loso(self.df, spec)
+            p_b, f_b = run_loso_ext(self.df, spec)
+            self.assertEqual(list(f_a.params.map(lambda s: s.replace('"', "'"))), list(f_b.params))
+            np.testing.assert_allclose(f_a.threshold.values, f_b.thr_op1.values, rtol=0, atol=1e-12)
+            np.testing.assert_allclose(p_a.score.values, p_b.score.values, rtol=0, atol=1e-12)
+            np.testing.assert_array_equal(p_a.pred.values, p_b.pred_op1.values)
+
+    def test_heldout_predictions_ignore_heldout_labels(self):
+        """Flip every label of S2: S2's scores and all four decision rules must be unchanged."""
+        spec = model_spec("logreg", "personal_z", D, "primary")
+        bad = self.df.copy()
+        m = bad.subject == "S2"
+        bad.loc[m, "y"] = 1 - bad.loc[m, "y"]
+        a, _ = run_loso_ext(self.df, spec)
+        b, _ = run_loso_ext(bad, spec)
+        a, b = a[a.subject == "S2"], b[b.subject == "S2"]
+        np.testing.assert_array_equal(a.score.values, b.score.values)
+        for c in ("pred_op1", "pred_op2", "pred_pw", "pred_sm"):
+            np.testing.assert_array_equal(a[c].values, b[c].values)
+
+
+@local_artifacts("results/metrics/features_w20.csv")
+class StepC(HarnessCases, unittest.TestCase):
+    @staticmethod
+    def table():
+        return load_windows(20)
+
+
+class StepCSynthetic(HarnessCases, unittest.TestCase):
+    """SYNTHETIC window table."""
+    @staticmethod
+    def table():
+        return synthetic_tables.window_table()
 
 
 if __name__ == "__main__":

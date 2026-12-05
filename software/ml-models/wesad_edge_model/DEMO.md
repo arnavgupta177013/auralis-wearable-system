@@ -93,7 +93,7 @@ Expected: `reproduction of Step C: PASS {"R_OP1_max_abs_f1_diff_vs_stepc": 0.0, 
   time feature, scaler fitted on test rows, ...) and check that the harness catches it. Shuffled labels -> ROC-AUC
   0.529 over 20 seeds (chance).
 ```powershell
-& $py -m unittest tests.test_leakage tests.test_stepc -v       # Ran 13 tests ... OK
+& $py -m unittest tests.test_leakage tests.test_stepc -v       # Ran 23 tests ... OK (10 of them on a synthetic table)
 ```
 
 ## 6. Metrics and plots
@@ -178,12 +178,13 @@ MSVC on this PC reproduces the Python scores on 300 real windows (float: max dif
 
 ## 11. Limitations and ESP32 feasibility
 Limitations (full list in README.md): stress not panic/anxiety; 15 young healthy subjects, one lab, one stressor;
-E4 wrist signals, not the prototype's fingertip MAX30102 / finger GSR in mV / MAX30205 / MPU6050; the session-time
+E4 wrist signals, not the prototype's fingertip PPG and finger EDA electrodes; the session-time
 shortcut cannot be separated on WESAD; S2 and S3 poorly detected, S13 depends on the configuration; D's estimate is
 optimistic (selected after seeing results); ~7.6 merged false alarms/h extrapolated from ~20 min of non-stress per
 subject; no PPG noise rejection beyond the flat/railed/clipped check; the score is not a probability; not a medical device.
 
-ESP32: **nothing has run on an ESP32 and no firmware exists.**
+ESP32: **nothing has been validated or measured on an ESP32.** Bench firmware exists
+(`firmware/esp32/auralis_model_d/`, host-verified); status: `documentation/system-architecture/implementation-status.md`.
 - MEASURED: model files 1942 / 4117 / 4316 B; ESP32 object for score + smoother 154 B .text + 28 B .literal
   (cross-compiled only, not run); C host test 0 alert differences; streaming reference 0 alert differences on 5509
   windows (float64 and float32). PC timings (Python 25.6 µs per window JSON scorer) are PC numbers, not ESP32 numbers,

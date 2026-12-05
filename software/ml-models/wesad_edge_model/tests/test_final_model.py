@@ -1,5 +1,7 @@
 """
-Tests for the saved deployment model (Step D). Needs models/ written by `python -m src.final_model`.
+Tests for the saved deployment model (Step D). ModelContract needs only the tracked models/ files; FinalModel also
+needs models/roundtrip_windows.csv (300 real WESAD windows, local only). Synthetic counterpart of the scorer
+checks: tests/test_synthetic_parity.py.
 
 Run from software/ml-models/wesad_edge_model:
     python -m unittest tests.test_final_model -v
@@ -15,19 +17,14 @@ import pandas as pd
 
 from src import feature_spec as fs
 from src.predict import MODELS, ROOT, check_feature_order, load, proba_joblib, proba_json
+from tests.prerequisites import local_artifacts
 
 
-class FinalModel(unittest.TestCase):
+class ModelContract(unittest.TestCase):
+    """Self-contained: tracked model files only."""
     @classmethod
     def setUpClass(cls):
         cls.bundle, cls.coef, cls.spec = load()
-        cls.ref = pd.read_csv(MODELS / "roundtrip_windows.csv")
-        cls.X = cls.ref[cls.coef["feature_order"]]
-
-    def test_fresh_process_roundtrip(self):
-        r = subprocess.run([sys.executable, "-m", "src.predict", "--roundtrip"], cwd=ROOT, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("ROUNDTRIP PASS", r.stdout)
 
     def test_feature_order_matches_spec(self):
         order = self.coef["feature_order"]
@@ -40,6 +37,29 @@ class FinalModel(unittest.TestCase):
             check_feature_order(["hr_mean", "rmssd"], self.spec)
         with self.assertRaises(ValueError):                                   # gain-dependent feature
             check_feature_order(["hr_mean", "scl_mean"], self.spec)
+
+    def test_json_is_self_consistent(self):
+        c = self.coef
+        w, mu, sd = (np.asarray(c[k]) for k in ("weights_standardised", "scaler_means", "scaler_sds"))
+        np.testing.assert_allclose(c["weights_folded"], w / sd, rtol=1e-12)
+        self.assertAlmostEqual(c["bias_folded"], c["bias_standardised"] - float(np.sum(w * mu / sd)), places=12)
+        self.assertAlmostEqual(c["logit_threshold_op1"], float(np.log(c["threshold_op1"] / (1 - c["threshold_op1"]))), places=12)
+        self.assertEqual((c["smoothing"]["m"], c["smoothing"]["n"]), (4, 5))
+        self.assertEqual((c["window_s"], c["step_s"]), (30, 5))
+
+
+@local_artifacts("models/roundtrip_windows.csv")
+class FinalModel(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.bundle, cls.coef, cls.spec = load()
+        cls.ref = pd.read_csv(MODELS / "roundtrip_windows.csv")
+        cls.X = cls.ref[cls.coef["feature_order"]]
+
+    def test_fresh_process_roundtrip(self):
+        r = subprocess.run([sys.executable, "-m", "src.predict", "--roundtrip"], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ROUNDTRIP PASS", r.stdout)
 
     def test_wrong_input_rejected(self):
         o = self.coef["feature_order"]
@@ -54,15 +74,6 @@ class FinalModel(unittest.TestCase):
         np.testing.assert_array_equal(p, self.ref.p_ref.values)
         np.testing.assert_allclose(proba_json(self.coef, self.X), p, rtol=0, atol=1e-12)
         self.assertTrue(self.X.isna().any(axis=1).any(), "fixed window set should include NaN rows (imputer path)")
-
-    def test_json_is_self_consistent(self):
-        c = self.coef
-        w, mu, sd = (np.asarray(c[k]) for k in ("weights_standardised", "scaler_means", "scaler_sds"))
-        np.testing.assert_allclose(c["weights_folded"], w / sd, rtol=1e-12)
-        self.assertAlmostEqual(c["bias_folded"], c["bias_standardised"] - float(np.sum(w * mu / sd)), places=12)
-        self.assertAlmostEqual(c["logit_threshold_op1"], float(np.log(c["threshold_op1"] / (1 - c["threshold_op1"]))), places=12)
-        self.assertEqual((c["smoothing"]["m"], c["smoothing"]["n"]), (4, 5))
-        self.assertEqual((c["window_s"], c["step_s"]), (30, 5))
 
 
 if __name__ == "__main__":

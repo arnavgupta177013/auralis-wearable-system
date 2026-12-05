@@ -1,0 +1,9 @@
+# Byte-exact line endings for files whose SHA-256 is written into provenance records, so that the records
+# verify on any operating system and core.autocrlf setting. Do not change without re-recording the hashes.
+#   models/metadata.json and the generated C headers record the CRLF bytes of these files:
+software/ml-models/wesad_edge_model/models/stress_lr_D_w30.json  text eol=crlf
+software/ml-models/wesad_edge_model/models/feature_spec.json     text eol=crlf
+software/ml-models/wesad_edge_model/feature_spec.json            text eol=crlf
+#   NOTES.md records the LF-bytes fingerprint of the round 2 compute engine:
+software/ml-models/wesad_edge_model/src/round2_variants.py       text eol=lf
+*.joblib binary
