@@ -24,7 +24,8 @@ The following are planned or candidate components and may change during developm
 - **Electrodermal activity:** ADS1115-based EDA front end (330 kOhm divider, conductance in µS), replacing the earlier GSR module.
 - **Temperature:** 10 kOhm NTC thermistor read by the ADS1115 (calibration against a reference thermometer pending).
 - **Motion:** MPU6500 accelerometer and gyroscope (on a GY-521 board sold as MPU6050) for activity context.
-- **Embedded platform:** ESP32 for sensor interfacing and data acquisition.
+- **Embedded platform:** Seeed Studio XIAO ESP32-C3 on the perfboard prototype (a generic ESP32 DevKit on the earlier
+  breadboard) for sensor interfacing, data acquisition and edge inference.
 - **Machine learning:** Python-based preprocessing, feature extraction, and model development.
 - **Software interface:** A dashboard or application for displaying and analyzing data.
 
@@ -56,6 +57,9 @@ WESAD provides stress-related experimental labels rather than clinical panic-att
 Current status, separating planned, host-verified and physically validated functionality:
 [implementation status](documentation/system-architecture/implementation-status.md). Nothing is physically
 validated yet. Setup and tests: [development setup](documentation/setup-guides/development-setup.md).
+XIAO ESP32-C3 / ESP32 builds, on-device verification and benchmarking:
+[deployment and validation](documentation/system-architecture/esp32-deployment-and-validation.md); device test steps
+for the hardware team: [hardware validation guide](documentation/setup-guides/esp32-hardware-validation-guide.md).
 
 Auralis is under active development. Hardware integration, detailed mechanical design, PCB development, machine-learning workflows, and study documentation may be at different stages of completion.
 

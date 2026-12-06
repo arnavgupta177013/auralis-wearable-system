@@ -60,3 +60,8 @@ software/ml-models/wesad_edge_model/harness
 *.key
 credentials*.json
 .claude/settings.local.json
+
+# ---------------------------------------------------------------- ESP32 device evidence
+# Raw serial logs from the diagnostic firmware and the parser's summaries stay local (they may contain bench
+# readings). Review an aggregate summary before publishing it, then add that one file with `git add -f`.
+firmware/esp32/evidence/

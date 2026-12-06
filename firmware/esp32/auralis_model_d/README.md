@@ -1,17 +1,18 @@
-# auralis_model_d — stress model D on the ESP32 (breadboard / perfboard prototype)
+# auralis_model_d — stress model D on the XIAO ESP32-C3 / ESP32 (perfboard / breadboard prototype)
 
 **Stress detection only** (WESAD lab stressor, TSST). Not panic or anxiety detection, not a medical device.
 Model D is validated on WESAD wrist data only. **On this prototype it is UNVALIDATED** (fingertip PPG, finger or palm
 EDA electrodes). No prototype recordings may be used as study data before IEC approval.
 
-**Nothing in this folder has run on the ESP32.** The sketch compiles for the ESP32 without warnings; every other result
-is from a PC. Full design, gating rules and verification record:
+**Nothing in this folder has run on an ESP32-C3 or an ESP32.** The sketch compiles without warnings for the primary
+target, the Seeed Studio XIAO ESP32-C3, and for the legacy ESP32 DevKit; every other result is from a PC. Compile
+compatibility is not physical validation. Full design, gating rules and verification record:
 [embedded-signal-quality-pipeline.md](../../../documentation/system-architecture/embedded-signal-quality-pipeline.md).
 
 ## Files
 | file | what it is |
 |---|---|
-| `auralis_model_d.ino` | hardware glue only: own MAX30100 register driver, ADS1115 scheduler, MPU6500, serial status, alert LED |
+| `auralis_model_d.ino` | hardware glue only: own MAX30100 register driver, ADS1115 scheduler, MPU6500, serial status, alert output (if a pin is configured) |
 | `max30100_fifo.h` | MAX30100 register map, configuration bytes, FIFO pointer and overflow arithmetic, IR decoding |
 | `ppg_frontend.h` | sensor-independent PPG front end: sample-rate estimate on the host clock, timing faults, per-sample validity (contact, saturation, reconfiguration), polarity, resampling to the 64 Hz grid, flat/railed (G1) ring |
 | `eda_frontend.h` | one ADS1115 frame (250 ms) to one 4 Hz EDA sample in µS, with integrity checks |
@@ -22,15 +23,35 @@ is from a PC. Full design, gating rules and verification record:
 | `stress_lr_D_w30.h` | model D, copied **unchanged** from `software/ml-models/wesad_edge_model/models/` |
 | `dsp_consts.h` | filter coefficients, generated with the same scipy calls as `src/stream_ref.design_constants()` |
 | `analog_front_end.h` | EDA conductance (µS) and thermistor (°C) conversions, ADS1115 configuration word |
-| `test/` | host programs: `pipeline_unit_tests.c` (synthetic unit checks), `pipeline_replay.c` (WESAD replay, emulated MAX30100 acquisition, peak ties), `harness.c` + `gen_and_compare.py` (front-end parity), `afe_test.c` (conversions) |
+| `acquisition_schedule.h` | the 4 Hz EDA tick clock: after a loop stall the accumulated frame comes first, then one invalid sample per missed period, in time order |
+| `board_config.h` | board profiles (XIAO ESP32-C3 primary, ESP32 DevKit legacy) and the only GPIO definitions, with compile-time pin checks |
+| `firmware_identity.h` | firmware version, source digest (set by the build tool) and model digest (`f52d357a`) |
+| `diagnostic_firmware.h` | **diagnostic build only**: serial menu for verification, benchmarks, sensor diagnostics, physical faults and the soak run; actuator held off |
+| `device_verification.h` | **diagnostic build only** (and host test): parity harness, end-to-end synthetic scenarios, latency benchmarks, evidence records |
+| `device_reference_vectors.h` | **generated** synthetic reference vectors and scenarios (`src/device_reference_vectors.py`); no WESAD data |
+| `test/` | host programs: `pipeline_unit_tests.c` (synthetic unit checks), `pipeline_replay.c` (WESAD replay, emulated MAX30100 acquisition, peak ties), `harness.c` + `gen_and_compare.py` (front-end parity), `afe_test.c` (conversions), `device_verification_host.c` (host build of the device harness) |
 
 All headers are plain C99 without Arduino code. **No third-party library**: the MAX30100, the ADS1115 and the MPU6500
 are read with `Wire`. MAX30100lib is no longer used: its FIFO read returned 0 samples once the 16-sample FIFO was full
 and so stalled permanently (seen on the bench on 2026-11-12), and it hid the overflow counter.
 
 ## Hardware assumed
-ESP32 DevKit V1 · green MAX30100 board (part ID 0x11) with 2.2 kΩ pull-ups SDA/SCL → 3V3 · GY-521 with MPU6500
-(ID 0x70) · ADS1115 on the same I2C bus (0x48–0x4B, found automatically) · alert LED on GPIO25 (330 Ω).
+Board: **Seeed Studio XIAO ESP32-C3** on the perfboard (primary; single RISC-V core at 160 MHz, no FPU, native USB
+serial) or the legacy ESP32 DevKit on breadboard v0.3. Sensors: green MAX30100 board (part ID 0x11) with 2.2 kΩ
+pull-ups SDA/SCL → 3V3 · GY-521 with MPU6500 (ID 0x70) · ADS1115 on the same I2C bus (0x48–0x4B, found
+automatically).
+
+Pins come only from `board_config.h`, selected by the board in the FQBN:
+
+| board | pin profile | SDA / SCL | alert output |
+|---|---|---|---|
+| XIAO ESP32-C3 | `compile_test` until the perfboard wiring is confirmed | GPIO6 / GPIO7 (D4 / D5, the board default; **not confirmed**) | **disabled** |
+| ESP32 DevKit | `breadboard_schematic_v0.3` | GPIO21 / GPIO22 | GPIO25, 330 Ω + LED |
+
+The confirmed XIAO pins are entered at the top of `board_config.h` (`AURALIS_XIAO_CONFIRMED_*`,
+`AURALIS_XIAO_WIRING_CONFIRMED 1`). Compile-time checks refuse pins that are not on the board header, the C3's
+flash and USB pins, conflicting assignments, and an actuator on a strapping or boot-log pin. MAX30100 and MPU6500
+INT lines are not used (polled).
 
 | ADS1115 input | circuit |
 |---|---|
@@ -38,7 +59,7 @@ ESP32 DevKit V1 · green MAX30100 board (part ID 0x11) with 2.2 kΩ pull-ups SDA
 | AIN1, skin temperature | 3V3 → 10 kΩ (1 %) → AIN1 → NTC 10 kΩ (2 mm bead) → GND |
 | AIN3, supply | wired straight to 3V3: both dividers are computed ratiometrically, so rail drift cancels |
 
-Pins match `hardware/electronics/draw_schematic.py`. The planned custom PCB uses a MAX30102; it needs its own FIFO
+The DevKit pins match `hardware/electronics/draw_schematic.py`. The planned custom PCB uses a MAX30102; it needs its own FIFO
 driver feeding `ppg_frontend.h` and renewed validation. No MAX30102 driver is implemented.
 
 ## Signal path
@@ -60,14 +81,33 @@ both must be set from a calibration against a reference thermometer.
 **Motion** is not a model input; it is a calibration rule and a diagnostic. With the shipped weights a heart rate of
 about 101 bpm alone crosses the window threshold, so exercise is expected to cause alerts.
 
-## Operation (Serial Monitor 115200)
+## Operation (Serial Monitor 115200; on the XIAO the native USB port, baud rate ignored)
 1. ZERO, 3 s: EDA electrodes off the skin and apart.
 2. Electrodes on, fingertip on the pulse sensor.
-3. 60 s warm-up, then 5 min calibration (LED blinks): sit still and relaxed.
-4. RUNNING: one status line every 5 s with reason names. LED on = ACTIVE alert.
+3. 60 s warm-up, then 5 min calibration (alert LED, if configured, blinks): sit still and relaxed.
+4. RUNNING: one status line every 5 s with reason names. Alert LED (if configured) on = ACTIVE alert.
+
+On the XIAO, output written while no terminal is open is dropped, and the normal build never waits for the USB port.
 
 Commands: `c` recalibrate · `z` redo the zero step (restarts the pipeline) · `v` toggle CSV output.
 **Do not flash without approval.**
+
+## Builds (normal and diagnostic)
+```
+python firmware/esp32/tools/firmware_build.py --clean                       # XIAO ESP32-C3 (default)
+python firmware/esp32/tools/firmware_build.py --board esp32_devkit --clean  # legacy DevKit
+```
+This builds both configurations with `--warnings all` and a fully pinned FQBN into
+`firmware/esp32/build/<board>/` (gitignored) and writes `build_manifest.json` there. The manifest records the board,
+pin configuration, source, model and reference digests, toolchain, sizes and artifact hashes. The tool never uploads. `--print-upload-command` only prints the command for a person to run after approval.
+
+The **diagnostic build** (`-DAURALIS_DIAGNOSTIC_BUILD=1`) replaces the operating flow with a serial menu: verification
+(`a`, `m`, `g`, `e`), benchmarks (`b`), sensor diagnostics (`p`, `o`, `z`, `d`, `r`, `t`), physical fault steps (`f`),
+a soak run (`s`) and a watchdog report (`w`). Its alert pin, if any, is held LOW at compile time. Results are CRC-checked
+`AUR1` records for `firmware/esp32/tools/device_evidence.py`. Design, benchmark definitions and targets:
+[esp32-deployment-and-validation.md](../../../documentation/system-architecture/esp32-deployment-and-validation.md).
+Device test steps:
+[esp32-hardware-validation-guide.md](../../../documentation/setup-guides/esp32-hardware-validation-guide.md).
 
 ## Verification (on a PC, not on an ESP32)
 From `software/ml-models/wesad_edge_model`:
@@ -83,7 +123,13 @@ Results on 2026-12-06 (sanitised record:
 - WESAD replay, 15 subjects, 17,292 windows, against `src/stream_ref.py` in float32: max differences hr_mean 5.0e-7
   bpm, eda_slope_rel 2.0e-5, scr_count_rel 0, logit 1.9e-6. 0 window-decision differences on the 15,259 windows
   eligible in both. Python gating rules select the same VALID windows (0 mismatches).
-- ESP32 compile (arduino-cli 1.6.0, esp32:esp32 3.1.3): 0 warnings, flash 332,832 B (25 %), static RAM 64,312 B (19 %).
+- Compile (arduino-cli 1.6.0, esp32:esp32 3.1.3), 2026-12-07, source digest `68069868`, all builds 0 warnings:
+  XIAO ESP32-C3 normal 321,556 B flash (24.5 %) / 55,944 B static RAM (17.1 %), diagnostic 378,090 B (28.8 %) /
+  103,328 B (31.5 %); ESP32 DevKit normal 334,360 B / 64,344 B, diagnostic 382,216 B / 111,896 B. Two clean XIAO
+  builds are byte-identical.
+- Device verification harness on the host (`tests/test_device_verification.py`, 60 tests): model parity 207/207,
+  gate 32/32, alert 66/66, calibration 20/20, 15 end-to-end scenarios (2,188 windows) PASS. These are host results,
+  not device evidence.
 - Retrospective gating effect on WESAD (`python -m src.firmware_gating_evaluation`), 97.9 % of scored windows are
   scored on the device (stress 96.2 %). In-sample (frozen all-subject model; optimistic): smoothed sensitivity
   0.783 → 0.726, false-alarm events per hour 6.83 → 6.63. Held out (stored LOSO predictions): per-subject F1 0.762 →
@@ -95,8 +141,9 @@ The earlier synthetic front-end parity test (`test/harness.c`, same recording as
 `tests/test_embedded_pipeline.py`.
 
 ## Not verified / known gaps
-- Nothing has run on the ESP32: no measurement of the delivered MAX30100 sample rate, FIFO behaviour, I2C error
-  rates, stack, heap or loop timing. The register driver was audited against the data sheet (design document,
+- Nothing has run on an ESP32-C3 or an ESP32: no measurement of the delivered MAX30100 sample rate, FIFO behaviour, I2C error
+  rates, stack, heap or loop timing. The diagnostic build measures all of these; no device log exists yet. On the C3 float32 runs in software (no FPU);
+  its latency is measured, not assumed. The register driver was audited against the data sheet (design document,
   section 3); its initialisation fix is compile-verified only.
 - On WESAD, in-sample and held out, the gate mainly withholds stress windows (wrist PPG quality falls during the
   stressor), so it lowers sensitivity without a measurable false-alert benefit and fragments alerts; its effect on the
@@ -109,4 +156,7 @@ The earlier synthetic front-end parity test (`test/harness.c`, same recording as
 - If calibration contains almost no spontaneous skin responses, `sigma_ph_cal` is small and `scr_count_rel` counts
   noise. The calibration rejects sigmas more than 10× outside the WESAD range, but values just below it pass.
 - Electrode site and fingertip PPG: domain shift from E4 wrist data, untested.
-- No task watchdog, calibration storage across power cycles or endurance test.
+- The XIAO perfboard wiring is not confirmed: the XIAO builds use compile-test I2C pins and no actuator.
+- The loop task is not subscribed to the task watchdog on either board (on the C3 the idle task is not watched
+  either); watchdog integration is a requirement for the next reliability milestone. No calibration storage across power cycles.
+  The endurance test (120 min bench soak) is implemented in the diagnostic build but has not been run.

@@ -1,0 +1,174 @@
+"""Validator for AURALIS window telemetry, contract v1 (documentation/system-architecture/telemetry/).
+
+    python firmware/esp32/tools/telemetry_contract.py <file.jsonl> [...] [--expect-provenance synthetic]
+
+Input: JSON Lines, one telemetry object per line (the "tm" object of the firmware's telemetry evidence records, or
+the synthetic fixtures). Checks, without third-party packages:
+  * the JSON Schema telemetry-v1.schema.json (the subset of keywords it uses: type, const, enum, required,
+    additionalProperties, properties, items, uniqueItems, minimum, $ref);
+  * contract rules the schema cannot express: no score, decision or actuator request unless the window is valid
+    (an invalid score is null, never 0); reasons empty exactly when valid and equal to the names of the reasons_raw
+    bits; calibration flags equal to the flags_raw bits; seq consecutive; t_ms and window_index increasing; health
+    counters consistent; one provenance per file.
+Exit status 0 when every file passes.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+SCHEMA_PATH = ROOT / "documentation" / "system-architecture" / "telemetry" / "telemetry-v1.schema.json"
+REFERENCE = ROOT / "firmware" / "esp32" / "verification" / "device_reference_v1.json"
+CAL_FLAG_BITS = {0: "sigma_invalid", 1: "eda_flat", 2: "eda_low", 3: "ppg_poor", 4: "motion", 5: "sigma_out_of_range",
+                 16: "warn_sigma_outside_wesad", 17: "warn_motion_unchecked"}
+TYPES = {"object": dict, "array": list, "string": str, "boolean": bool, "null": type(None)}
+
+
+def _type_ok(v, t) -> bool:
+    if t == "integer":
+        return isinstance(v, int) and not isinstance(v, bool)
+    if t == "number":
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    return isinstance(v, TYPES[t])
+
+
+def check_schema(v, s: dict, root: dict, path: str = "$") -> list:
+    """Errors of value v against schema s (subset of JSON Schema 2020-12)."""
+    if "$ref" in s:
+        ref = s["$ref"]
+        assert ref.startswith("#/$defs/"), ref
+        s = {**root["$defs"][ref.split("/")[-1]], **{k: x for k, x in s.items() if k not in ("$ref", "description")}}
+    err = []
+    if "type" in s:
+        ts = s["type"] if isinstance(s["type"], list) else [s["type"]]
+        if not any(_type_ok(v, t) for t in ts):
+            return [f"{path}: {v!r} is not of type {ts}"]
+    if "const" in s and v != s["const"]:
+        err.append(f"{path}: {v!r} != {s['const']!r}")
+    if "enum" in s and v not in s["enum"]:
+        err.append(f"{path}: {v!r} not in {s['enum']}")
+    if "minimum" in s and isinstance(v, (int, float)) and not isinstance(v, bool) and v < s["minimum"]:
+        err.append(f"{path}: {v} < {s['minimum']}")
+    if isinstance(v, dict):
+        for k in s.get("required", []):
+            if k not in v:
+                err.append(f"{path}: missing '{k}'")
+        props = s.get("properties", {})
+        for k, x in v.items():
+            if k in props:
+                err += check_schema(x, props[k], root, f"{path}.{k}")
+            elif s.get("additionalProperties") is False:
+                err.append(f"{path}: unexpected '{k}'")
+    if isinstance(v, list):
+        if s.get("uniqueItems") and len({json.dumps(x, sort_keys=True) for x in v}) != len(v):
+            err.append(f"{path}: duplicate items")
+        if "items" in s:
+            for i, x in enumerate(v):
+                err += check_schema(x, s["items"], root, f"{path}[{i}]")
+    return err
+
+
+def check_rules(r: dict, reason_names: list) -> list:
+    err = []
+    valid = r["inference"]["state"] == "valid"
+    if not valid:
+        if r["score"]["logit"] is not None:
+            err.append("score.logit present on a window that is not valid")
+        if r["decision"]["window_alert"] is not None or r["decision"]["smoothed_alert"] is not None:
+            err.append("decision present on a window that is not valid")
+        if r["alert"]["actuator_requested"]:
+            err.append("actuator requested on a window that is not valid")
+        if r["alert"]["state"] == "active":
+            err.append("alert state active on a window that is not valid")
+        if not r["inference"]["reasons"]:
+            err.append("window not valid but no reason given")
+    else:
+        if r["score"]["logit"] is None:
+            err.append("valid window without a score")
+        if r["decision"]["window_alert"] is None or r["decision"]["smoothed_alert"] is None:
+            err.append("valid window without a decision")
+        if r["inference"]["reasons"] or r["inference"]["reasons_raw"]:
+            err.append("valid window with reasons")
+        if r["alert"]["state"] == "suspended_signal_loss":
+            err.append("alert suspended on a valid window")
+        if r["calibration"]["state"] != "valid" or r["phase"] != "running":
+            err.append("valid window outside the running phase with a valid calibration")
+    if r["alert"]["actuator_requested"] != (r["alert"]["state"] == "active"):
+        err.append("actuator_requested inconsistent with alert.state")
+    raw = r["inference"]["reasons_raw"]
+    names = [reason_names[b] for b in range(len(reason_names)) if raw >> b & 1]
+    if raw >> len(reason_names):
+        err.append(f"reasons_raw has unknown bits: {raw:#x}")
+    if names != r["inference"]["reasons"]:
+        err.append(f"reasons {r['inference']['reasons']} != bits of reasons_raw {names}")
+    cr = r["calibration"]["flags_raw"]
+    cnames = [n for b, n in sorted(CAL_FLAG_BITS.items()) if cr >> b & 1]
+    if cr & ~sum(1 << b for b in CAL_FLAG_BITS):
+        err.append(f"flags_raw has unknown bits: {cr:#x}")
+    if cnames != r["calibration"]["flags"]:
+        err.append(f"calibration flags {r['calibration']['flags']} != bits of flags_raw {cnames}")
+    h = r["health"]
+    if h["windows_valid"] + h["windows_withheld"] + h["windows_not_ready"] != h["windows_total"]:
+        err.append("health window counters do not add up")
+    return err
+
+
+def validate_lines(lines, schema: dict, reason_names: list, expect_provenance=None) -> dict:
+    errors, prev, provs, n = [], None, set(), 0
+    for i, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        n += 1
+        try:
+            r = json.loads(line, parse_constant=lambda c: (_ for _ in ()).throw(ValueError(f"non-JSON constant {c}")))
+        except ValueError as e:
+            errors.append(f"line {i}: not JSON ({e})")
+            continue
+        e = check_schema(r, schema, schema)
+        if not e:
+            e = check_rules(r, reason_names)
+            provs.add(r["provenance"])
+            if prev is not None:
+                if r["seq"] != prev["seq"] + 1:
+                    e.append(f"seq {r['seq']} after {prev['seq']}")
+                if r["t_ms"] <= prev["t_ms"]:
+                    e.append(f"t_ms {r['t_ms']} not after {prev['t_ms']}")
+                if r["window_index"] <= prev["window_index"]:
+                    e.append("window_index not increasing")
+            prev = r
+        errors += [f"line {i}: {x}" for x in e]
+    if len(provs) > 1:
+        errors.append(f"several provenances in one file: {sorted(provs)}")
+    if expect_provenance and provs and provs != {expect_provenance}:
+        errors.append(f"provenance {sorted(provs)} != expected {expect_provenance}")
+    return {"records": n, "errors": errors, "status": "PASS" if n and not errors else "FAIL"}
+
+
+def load_contract():
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    reason_names = json.loads(REFERENCE.read_text(encoding="utf-8"))["reason_names"]
+    return schema, reason_names
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("files", nargs="+", type=Path)
+    ap.add_argument("--expect-provenance", choices=("live", "replay", "synthetic"))
+    a = ap.parse_args(argv)
+    schema, reason_names = load_contract()
+    ok = True
+    for f in a.files:
+        res = validate_lines(f.read_text(encoding="utf-8").splitlines(), schema, reason_names, a.expect_provenance)
+        ok &= res["status"] == "PASS"
+        print(f"{f.name}: {res['status']} ({res['records']} records, {len(res['errors'])} errors)")
+        for e in res["errors"][:20]:
+            print("  ", e)
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

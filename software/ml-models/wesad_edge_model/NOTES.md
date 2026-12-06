@@ -1851,3 +1851,63 @@ whole-session SD floor; 15 subjects; WESAD TSST stress is a lab stressor, not pa
 - ESP32 compile (arduino-cli 1.6.0, esp32:esp32 3.1.3): 0 warnings, flash 332,832 B, static RAM 64,312 B. Not
   flashed. No stack, heap, timing, sample-rate or power measurement exists.
 - `test/afe_test.c` (v0.3 conversions) now runs in `tests/test_embedded_pipeline.py`.
+
+## ESP32 deployment and benchmarking infrastructure (2026-12-06; host-verified, not run on the ESP32)
+Design and results: `documentation/system-architecture/esp32-deployment-and-validation.md`. Device steps:
+`documentation/setup-guides/esp32-hardware-validation-guide.md`. Model D, its arithmetic, calibration, gating and
+alert rules unchanged (`stress_lr_D_w30.h`, `dsp_consts.h`, `models/` and all pipeline headers identical to HEAD).
+- One sketch, two builds (`firmware/esp32/tools/firmware_build.py`): normal, and diagnostic
+  (`AURALIS_DIAGNOSTIC_BUILD=1`; alert pin held LOW at compile time). Manifest with source digest (SHA-256 of the
+  LF-normalised sketch sources), model digest f52d357a, reference digest, toolchain, sizes, artifact hashes.
+  `SOURCE_DATE_EPOCH` = HEAD commit time makes clean builds byte-identical (two clean builds compared). Compile-time:
+  normal 333,964 B flash / 64,344 B static RAM, diagnostic 381,136 B / 111,888 B, 0 warnings each. Never uploads.
+- Sketch bug fixed: after a loop stall the missed EDA periods were pushed with timestamps earlier than the tick
+  already processed, and windows closed by them did not update the LED. Now `acquisition_schedule.h`: frame first,
+  then invalid samples at tick + k x 250 ms; actuator updated after every window.
+- Synthetic reference (`src/device_reference_vectors.py`, digest c6f09e02; no WESAD data): 207 model vectors (33
+  threshold-ambiguous by construction), 32 gate cases, 7 alert sequences (66 steps), 20 calibration cases, 16
+  end-to-end scenarios through a simulated MAX30100 FIFO and ADS1115 frames. Host: all PASS; 15 scenarios, 2,188
+  windows; grid scenario vs `stream_ref.py` float32 max |dlogit| 6.0e-7, 0 decision mismatches.
+- Finding (consistent with the frozen rules, not changed): a mid-range flat PPG segment is not caught by G1; windows
+  are withheld only once fewer than 15 beats remain (beat-count rule).
+- Evidence format `AUR1 <json> *crc32`; parser `firmware/esp32/tools/device_evidence.py` recomputes every verdict;
+  an ESP32 log counts as DEVICE only with a firmware identity verified against the manifest. Telemetry contract v1
+  with validator and three synthetic fixtures. The validator caught telemetry records that overflowed the original
+  1024-byte line (limit now 2048; worst case 1,595 tested).
+- Tests: `tests/test_device_verification.py` (48). Selfcontained tier 153 -> 201 (+48).
+
+## XIAO ESP32-C3 as the primary target (2026-12-07; compile-verified, not run on the ESP32-C3)
+The perfboard prototype uses a Seeed Studio XIAO ESP32-C3 (same sensors: MAX30100, ADS1115 EDA, NTC, MPU6500;
+MAX30102 still only for the PCB). Details: `documentation/system-architecture/esp32-deployment-and-validation.md`
+sections 2.1, 2.2, 3, 6, 8.1, 9. Model D, its float32 arithmetic, calibration, threshold, smoothing and gating are
+unchanged (`stress_lr_D_w30.h`, `dsp_consts.h`, `models/` and all pipeline headers identical to HEAD).
+- Board and toolchain (from the installed core's `boards.txt` and variant, checked against Seeed's documentation):
+  FQBN pinned with every menu option, `esp32:esp32:XIAO_ESP32C3:CDCOnBoot=default,PartitionScheme=default,CPUFreq=160,
+  FlashMode=qio,FlashFreq=80,FlashSize=4M,UploadSpeed=921600,DebugLevel=none,EraseFlash=none`; riscv32-esp-elf-gcc
+  esp-13.2.0, `-march=rv32imc_zicsr_zifencei`; single core (FreeRTOS unicore), no FPU (float32 in software), native
+  USB Serial/JTAG CDC. `firmware_build.py --board xiao_esp32c3` (default) or `--board esp32_devkit` (legacy, kept);
+  expanded board properties are checked against the expected ones before building.
+- Pins: new `board_config.h` is the only GPIO definition. XIAO profile `compile_test` (I2C on the board-default
+  GPIO6/7, NOT the confirmed perfboard wiring; actuator disabled) until the teammate's wiring table is entered
+  (`AURALIS_XIAO_WIRING_CONFIRMED 1`). GPIO25 does not exist on the C3; no replacement actuator pin was chosen.
+  static_asserts refuse non-header GPIOs, flash pins 11-17, USB 18/19, conflicts and an actuator on strapping or
+  boot-log pins (2/8/9/21); host test: 13 invalid configurations refused, 4 valid ones compile.
+- Actuator: `alertOutputInit()` first in `setup()`; no pin is driven without a configured alert pin; the diagnostic
+  build still has no HIGH path.
+- Timing: `esp_cpu_get_cycle_count()` (C3 CSR 0x7E2, timer name riscv_pccr; 32-bit, wraps every 26.8 s at 160 MHz,
+  unsigned differences). Neither the IDF bootloader nor the app enables the counter (disassembly), so a run-time
+  `timer_check` (cycles over 200 ms of esp_timer) must agree with cpu_mhz within 2 % or the parser leaves latency
+  targets INCOMPLETE; all-zero samples are also INCOMPLETE. Acceptance targets unchanged.
+- Single core: diagnostic live runs yield 5 ms every 2 s (mirrors the core's loop task); the synthetic harness
+  yields every 64 simulated EDA periods. USB CDC: normal build TX timeout 0 (never blocks acquisition); diagnostic
+  build waits up to 15 s for a terminal, `i` re-sends `hello`. `hello` gained a `board` field; the parser checks it
+  against the manifest.
+- Compile (digest 68069868, 0 warnings): XIAO normal 321,556 B flash / 55,944 B static RAM, diagnostic 378,090 B /
+  103,328 B; two clean XIAO builds byte-identical. DevKit normal 334,360 / 64,344 B, diagnostic 382,216 /
+  111,896 B (before: 333,964 / 64,344 and 381,136 / 111,888). Runtime heap, stack and latency: NOT RUN.
+- Watchdog behaviour preserved (C3: task WDT 5 s, idle task not watched; loop task not subscribed). C3 watchdog
+  integration, safe reset recovery and hardware actuator fail-safe are requirements for the next reliability
+  milestone. BLE not added.
+- Tests: `tests/test_device_verification.py` 48 -> 60. Selfcontained tier 201 -> 213 (PASS, 1 expected failure);
+  full tier 254 / 254, 0 skips (PASS; 542 restricted artifacts copied to ignored paths and deleted by inventory
+  afterwards); C unit checks 110 / 110; mutation check 18 / 18.

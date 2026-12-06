@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://auralis.invalid/schemas/telemetry-v1.schema.json",
+  "title": "AURALIS window telemetry, contract version 1",
+  "description": "One record per 30 s analysis window (every 5 s) of the stress-detection pipeline (model D). Stress detection only (WESAD laboratory stressor); not panic or anxiety detection, not a medical device. Rules that JSON Schema cannot express (null score unless the window is valid, reason names matching reasons_raw, consecutive seq) are checked by firmware/esp32/tools/telemetry_contract.py.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "v", "seq", "t_ms", "window_index", "provenance", "phase", "calibration", "inference", "score",
+               "features", "decision", "alert", "signal", "health"],
+  "$defs": {
+    "num_or_null": {"type": ["number", "null"]},
+    "count": {"type": "integer", "minimum": 0}
+  },
+  "properties": {
+    "schema": {"const": "auralis.telemetry"},
+    "v": {"const": 1},
+    "seq": {"type": "integer", "minimum": 0, "description": "Record counter, +1 per record within a session."},
+    "t_ms": {"type": "integer", "minimum": 0, "description": "Window end, milliseconds since the session start (device monotonic clock)."},
+    "window_index": {"type": "integer", "minimum": 0},
+    "provenance": {"enum": ["live", "replay", "synthetic"], "description": "live = this device's sensors; replay = recorded data played back; synthetic = generated test signals. Only live records describe a real person or device run."},
+    "phase": {"enum": ["wait_signal", "warmup", "calibrating", "running"]},
+    "calibration": {
+      "type": "object", "additionalProperties": false, "required": ["state", "flags", "flags_raw"],
+      "properties": {
+        "state": {"enum": ["none", "in_progress", "valid", "rejected"]},
+        "flags": {"type": "array", "uniqueItems": true, "items": {"enum": ["sigma_invalid", "eda_flat", "eda_low", "ppg_poor", "motion", "sigma_out_of_range", "warn_sigma_outside_wesad", "warn_motion_unchecked"]}},
+        "flags_raw": {"$ref": "#/$defs/count"}
+      }
+    },
+    "inference": {
+      "type": "object", "additionalProperties": false, "required": ["state", "reasons", "reasons_raw"],
+      "properties": {
+        "state": {"enum": ["not_ready", "withheld", "valid"]},
+        "reasons": {"type": "array", "uniqueItems": true, "items": {"type": "string"}, "description": "Why the window was not valid (empty when valid). Names from AURALIS_REASON_NAMES (inference_status.h)."},
+        "reasons_raw": {"$ref": "#/$defs/count"}
+      }
+    },
+    "score": {
+      "type": "object", "additionalProperties": false, "required": ["logit", "threshold", "kind"],
+      "properties": {
+        "logit": {"$ref": "#/$defs/num_or_null", "description": "Model logit z; null unless inference.state is valid. Never 0 as a stand-in."},
+        "threshold": {"type": "number"},
+        "kind": {"const": "uncalibrated_logit", "description": "Not a probability of stress and not a clinical score."}
+      }
+    },
+    "features": {
+      "type": "object", "additionalProperties": false, "required": ["hr_mean_bpm", "eda_slope_rel", "scr_count_rel"],
+      "properties": {
+        "hr_mean_bpm": {"$ref": "#/$defs/num_or_null"},
+        "eda_slope_rel": {"$ref": "#/$defs/num_or_null"},
+        "scr_count_rel": {"$ref": "#/$defs/num_or_null"}
+      }
+    },
+    "decision": {
+      "type": "object", "additionalProperties": false, "required": ["window_alert", "smoothed_alert"],
+      "properties": {
+        "window_alert": {"type": ["boolean", "null"]},
+        "smoothed_alert": {"type": ["boolean", "null"]}
+      }
+    },
+    "alert": {
+      "type": "object", "additionalProperties": false, "required": ["state", "actuator_requested"],
+      "properties": {
+        "state": {"enum": ["none", "active", "suspended_signal_loss"]},
+        "actuator_requested": {"type": "boolean", "description": "What the pipeline requested. The diagnostic firmware never drives the actuator."}
+      }
+    },
+    "signal": {
+      "type": "object", "additionalProperties": false,
+      "required": ["ppg_quality", "ppg_beats", "ppg_rate_hz", "eda_mean_us", "eda_range_us", "motion_sd_g"],
+      "properties": {
+        "ppg_quality": {"$ref": "#/$defs/num_or_null"},
+        "ppg_beats": {"type": ["integer", "null"], "minimum": 0},
+        "ppg_rate_hz": {"$ref": "#/$defs/num_or_null"},
+        "eda_mean_us": {"$ref": "#/$defs/num_or_null"},
+        "eda_range_us": {"$ref": "#/$defs/num_or_null"},
+        "motion_sd_g": {"$ref": "#/$defs/num_or_null"}
+      }
+    },
+    "health": {
+      "type": "object", "additionalProperties": false,
+      "required": ["windows_total", "windows_valid", "windows_withheld", "windows_not_ready", "alerts_raised",
+                   "ppg_invalid_samples", "eda_invalid_samples", "bvp_filter_resets", "eda_filter_resets",
+                   "cal_attempts", "cal_rejections", "cal_interruptions"],
+      "properties": {
+        "windows_total": {"$ref": "#/$defs/count"}, "windows_valid": {"$ref": "#/$defs/count"},
+        "windows_withheld": {"$ref": "#/$defs/count"}, "windows_not_ready": {"$ref": "#/$defs/count"},
+        "alerts_raised": {"$ref": "#/$defs/count"}, "ppg_invalid_samples": {"$ref": "#/$defs/count"},
+        "eda_invalid_samples": {"$ref": "#/$defs/count"}, "bvp_filter_resets": {"$ref": "#/$defs/count"},
+        "eda_filter_resets": {"$ref": "#/$defs/count"}, "cal_attempts": {"$ref": "#/$defs/count"},
+        "cal_rejections": {"$ref": "#/$defs/count"}, "cal_interruptions": {"$ref": "#/$defs/count"}
+      }
+    }
+  }
+}

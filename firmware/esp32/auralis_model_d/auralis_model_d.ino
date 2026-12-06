@@ -1,16 +1,20 @@
 /*
-  Auralis - stress model D on the ESP32 (breadboard / perfboard prototype: MAX30100 PPG, ADS1115 EDA front end)
+  Auralis - stress model D on the ESP32-C3 / ESP32 (perfboard / breadboard prototype: MAX30100 PPG, ADS1115 EDA)
   STRESS DETECTION ONLY (WESAD lab stressor). Not panic or anxiety detection, not a medical device.
   The model is validated on WESAD wrist data only; on this prototype it is UNVALIDATED.
 
-  Hardware (Auralis breadboard schematic v0.3):
-    MAX30100 pulse board  SDA 21, SCL 22  (0x57, part ID 0x11)   + R5/R6 2.2k pull-ups to 3V3
-    MPU6500 (GY-521)      SDA 21, SCL 22  (0x68, ID 0x70)         motion: calibration check + diagnostics only
-    ADS1115 16-bit ADC    SDA 21, SCL 22  (0x48-0x4B, found automatically)
+  Boards and pins: board_config.h (the only place GPIO numbers are defined).
+    Seeed Studio XIAO ESP32-C3 (perfboard prototype, primary target): pin profile "compile_test" until the
+      perfboard wiring is confirmed - I2C on the board-default D4/D5 (GPIO6/7), alert / haptic output DISABLED.
+    Generic ESP32 DevKit (breadboard schematic v0.3, legacy): I2C SDA 21 / SCL 22, alert LED GPIO25.
+  I2C devices (one bus):
+    MAX30100 pulse board  0x57, part ID 0x11          + 2.2k pull-ups to 3V3 (breadboard R5/R6)
+    MPU6500 (GY-521)      0x68, ID 0x70               motion: calibration check + diagnostics only
+    ADS1115 16-bit ADC    0x48-0x4B, found automatically
       AIN0: EDA     3V3 -- 330k -- AIN0 -- electrode A ~ skin ~ electrode B -- GND
       AIN1: TEMP    3V3 -- 10k (1 %) -- AIN1 -- NTC 10k -- GND       (printed only; not a model input)
       AIN3: SUPPLY  wired straight to 3V3 (ratiometric reference for both dividers)
-    Alert LED             GPIO25 -> 330 ohm -> LED -> GND         (vibration motor later, same pin)
+  Interrupt lines are not used (the MAX30100 FIFO and the MPU6500 are polled).
   The planned custom PCB uses a MAX30102: it needs its own FIFO driver feeding ppg_frontend.h, and renewed sampling,
   signal-quality, feature-parity and physical validation. Not implemented here.
 
@@ -30,24 +34,43 @@
   After power-on (Serial Monitor 115200):
     1. ZERO, 3 s: keep the EDA electrodes OFF the skin and apart (measures the circuit's offset; subtracted later).
     2. Put the EDA electrodes on and a fingertip on the pulse sensor.
-    3. 60 s of valid EDA (filter warm-up), then 5 min CALIBRATION: sit still, relaxed, no talking (LED blinks).
-       A rejected calibration is repeated automatically (reason printed).
-    4. RUNNING: one line every 5 s with the window status and reasons. LED on = ACTIVE alert (valid windows only).
+    3. 60 s of valid EDA (filter warm-up), then 5 min CALIBRATION: sit still, relaxed, no talking (the alert LED, if
+       configured, blinks). A rejected calibration is repeated automatically (reason printed).
+    4. RUNNING: one line every 5 s with the window status and reasons. Alert LED (if configured) on = ACTIVE alert
+       (valid windows only).
   Serial commands:  c = recalibrate   z = redo the zero step (restarts the pipeline)   v = toggle CSV output
+
+  Two builds of this one sketch (firmware/esp32/tools/firmware_build.py; see README.md in this folder):
+    normal       (default)                     the behaviour above
+    diagnostic   (-DAURALIS_DIAGNOSTIC_BUILD=1)  verification, benchmark and sensor-diagnostic menu
+                                                (diagnostic_firmware.h, device_verification.h). The alert pin, if
+                                                any, is held LOW at compile time: no actuator can switch on in this
+                                                build.
+  Both builds use the same production headers; the diagnostic code is not compiled into the normal build.
 
   IMPORTANT: no prototype recordings may be used as study data before IEC approval. Do not flash without approval.
 */
 
 #include <Wire.h>
 #include "esp_timer.h"
+#include "esp_system.h"
+#include "board_config.h"
+#include "firmware_identity.h"
 #include "max30100_fifo.h"
 #include "ppg_frontend.h"
 #include "eda_frontend.h"
+#include "acquisition_schedule.h"
 #include "inference_pipeline.h"
 
+#if AURALIS_DIAGNOSTIC_BUILD
+#define DIAG(x) x
+#else
+#define DIAG(x)
+#endif
+
 // ------------------------------------------------------------------ pins and settings
-const int PIN_SDA = 21, PIN_SCL = 22;
-const int PIN_ALERT = 25;
+const int PIN_SDA = AURALIS_PIN_SDA, PIN_SCL = AURALIS_PIN_SCL;   // board_config.h
+const int PIN_ALERT = AURALIS_PIN_ALERT;                            // < 0: no actuator configured (disabled)
 const uint8_t PPG_SR = MAX30100_SR_100, PPG_PW = MAX30100_PW_1600US;   // 100 sps, 16-bit
 const uint8_t PPG_IR_PA = 0x8;                                         // 27.1 mA (data sheet LED current table)
 const uint32_t PPG_POLL_US = 20000;                                    // FIFO (16 samples = 160 ms) polled every 20 ms
@@ -73,6 +96,40 @@ SketchPhase sketchPhase = ZEROING;
 int64_t phaseStartUs = 0;
 bool csvOut = false, mpuOk = false;
 unsigned long i2cErrorsPpg = 0, i2cErrorsAds = 0, ppgReinits = 0;
+unsigned long edaTicksMissed = 0, edaTicksSkipped = 0;     // EDA periods without a frame (loop stalls), dropped periods
+static eda_tick_clock edaClock;
+
+// The only path to the alert actuator. The diagnostic build holds it off unconditionally; without a configured
+// (confirmed) pin nothing is driven at all.
+static inline void setAlertOutput(bool on) {
+#if AURALIS_PIN_ALERT < 0
+  (void)on;
+#elif AURALIS_DIAGNOSTIC_BUILD
+  (void)on;
+  digitalWrite(PIN_ALERT, LOW);
+#else
+  digitalWrite(PIN_ALERT, on ? HIGH : LOW);
+#endif
+}
+
+// First statement of setup() in both builds: the actuator pin (if any) becomes an output driven LOW. Until then the
+// pin is a high-impedance input, so the actuator driver needs its own pull-down (electrical assumption).
+static inline void alertOutputInit() {
+#if AURALIS_PIN_ALERT >= 0
+  digitalWrite(PIN_ALERT, LOW);
+  pinMode(PIN_ALERT, OUTPUT);
+  digitalWrite(PIN_ALERT, LOW);
+#endif
+}
+
+#if AURALIS_DIAGNOSTIC_BUILD   // hooks implemented in diagnostic_firmware.h (live measurements, telemetry)
+void diagOnPpgPoll(int64_t now, int available, const uint32_t *raw, int n, uint32_t durUs);
+void diagOnEdaFrame(const eda_frame &f, const eda_sample &s, int64_t tick);
+void diagOnWindow(const auralis_inference_status &s, uint32_t pushUs);
+void diagOnLoop(uint32_t loopUs, int ticks, int64_t skipped);
+void diagSetup();
+void diagLoop();
+#endif
 
 // ------------------------------------------------------------------ I2C helpers
 bool regWrite8(uint8_t addr, uint8_t reg, uint8_t v) {
@@ -135,6 +192,7 @@ void ppgService(int64_t now) {
   }
   int m = ppg_fe_push_burst(&PPG, ppgRaw, n, fs.lost, fs.lost_unknown, tRead, ppgOut, PPG_FE_MAX_OUT_PER_BURST);
   for (int i = 0; i < m; i++) ip_push_bvp(&IP, &ppgOut[i]);
+  DIAG(diagOnPpgPoll(now, fs.available, ppgRaw, n, (uint32_t)(esp_timer_get_time() - now)));
   if (now - ppgLastSampleUs > (int64_t)PPG_SILENCE_REINIT_US) {         // sensor silent: re-initialise
     ppgReinits++;
     Serial.println("MAX30100: no samples for 2 s - re-initialising (check SDA/SCL wires and R5/R6 pull-ups)");
@@ -187,8 +245,10 @@ void adsService(int64_t now) {
   }
   adsStart(needSupply ? 3 : (needTemp && !isnan(supplyV)) ? 1 : 0);
 }
-eda_sample edaFrameEnd() {
+eda_sample edaFrameEnd(int64_t tick) {
   eda_sample s = eda_frame_finish(&frame, &edaCfg);
+  DIAG(diagOnEdaFrame(frame, s, tick));
+  (void)tick;
   eda_frame_reset(&frame);
   needSupply = true;                                  // fresh supply reading every frame
   if (++frameCount % 4 == 0) needTemp = true;         // temperature once a second
@@ -255,64 +315,94 @@ void report(const auralis_inference_status &s) {
   Serial.println();
 }
 
-// ------------------------------------------------------------------ setup / loop
-void setup() {
-  Serial.begin(115200);
-  delay(300);
-  Serial.println("\nAuralis model D (stress detection; UNVALIDATED on this prototype)");
-  pinMode(PIN_ALERT, OUTPUT); digitalWrite(PIN_ALERT, LOW);
+// ------------------------------------------------------------------ identity (both builds)
+const char *resetReasonName(esp_reset_reason_t r) {
+  switch (r) {
+    case ESP_RST_POWERON: return "power_on";     case ESP_RST_EXT: return "external_pin";
+    case ESP_RST_SW: return "software";          case ESP_RST_PANIC: return "panic";
+    case ESP_RST_INT_WDT: return "interrupt_wdt"; case ESP_RST_TASK_WDT: return "task_wdt";
+    case ESP_RST_WDT: return "other_wdt";        case ESP_RST_DEEPSLEEP: return "deep_sleep";
+    case ESP_RST_BROWNOUT: return "brownout";    case ESP_RST_SDIO: return "sdio";
+    default: return "unknown";
+  }
+}
+
+void printIdentity() {
+  Serial.printf("Firmware %s %s, %s build, source digest %08lx (0 = not built with firmware_build.py), model %s/%s "
+                "digest %08lx, reset reason %s\n", AURALIS_FIRMWARE_NAME, AURALIS_FIRMWARE_VERSION,
+                AURALIS_DIAGNOSTIC_BUILD ? "DIAGNOSTIC" : "normal", (unsigned long)AURALIS_SOURCE_DIGEST,
+                AURALIS_MODEL_CONFIG, AURALIS_FEATURE_SPEC_VERSION, (unsigned long)auralis_model_digest(),
+                resetReasonName(esp_reset_reason()));
+  Serial.printf("Board %s, pin profile %s (%s): SDA GPIO%d, SCL GPIO%d, alert output %s\n", AURALIS_BOARD_ID,
+                AURALIS_PIN_PROFILE, AURALIS_PINS_CONFIRMED ? "wiring confirmed" : "wiring NOT confirmed",
+                PIN_SDA, PIN_SCL, PIN_ALERT < 0 ? "DISABLED" : (AURALIS_DIAGNOSTIC_BUILD ? "held LOW" : "enabled"));
+}
+
+// ------------------------------------------------------------------ sensors (both builds)
+// Returns false, after printing why, when a required sensor (MAX30100, ADS1115) is missing.
+bool sensorsInit() {
   Wire.begin(PIN_SDA, PIN_SCL);
   Wire.setClock(400000);
   mpuOk = mpuInit();
   if (!mpuOk) Serial.println("Motion sensor not found: calibration motion check disabled (warning flag set).");
-  if (!ppgInit()) { Serial.println("MAX30100 NOT FOUND (part ID 0x11 at 0x57) - check SDA/SCL, R5/R6 pull-ups. Halting."); while (true) delay(1000); }
+  if (!ppgInit()) { Serial.println("MAX30100 NOT FOUND (part ID 0x11 at 0x57) - check SDA/SCL, R5/R6 pull-ups."); return false; }
   ppg_fe_default_config(&ppgCfg);
   ppgCfg.nominal_rate_hz = max30100_sample_rate_hz(PPG_SR);
   ppgCfg.full_scale_code = max30100_full_scale_code(PPG_PW);
   ppg_fe_init(&PPG, &ppgCfg);
   ppgLastSampleUs = esp_timer_get_time();
   Serial.println("MAX30100 OK: IR only, 100 sps nominal (rate measured), 16 bit, resampled to the 64 Hz grid");
-  if (!adsFind()) { Serial.println("ADS1115 NOT FOUND (0x48-0x4B) - check its VDD/GND/SDA/SCL. Halting."); while (true) delay(1000); }
+  if (!adsFind()) { Serial.println("ADS1115 NOT FOUND (0x48-0x4B) - check its VDD/GND/SDA/SCL."); return false; }
   Serial.printf("ADS1115 OK at 0x%02X: AIN0 EDA, AIN1 temperature, AIN3 supply\n", adsAddr);
   eda_fe_default_config(&edaCfg);
   edaCfg.r_series_ohm = R_EDA_OHM;
   eda_frame_reset(&frame);
-  startPipeline();
-  sketchPhase = ZEROING; phaseStartUs = esp_timer_get_time();
+  return true;
+}
+
+// ------------------------------------------------------------------ pipeline step (both builds)
+float zeroSum = 0; uint32_t zeroN = 0;
+
+void startZero(int64_t now) {
+  zeroSum = 0; zeroN = 0; sketchPhase = ZEROING; phaseStartUs = now; startPipeline();
   Serial.println("\n[1/4] ZERO: keep the EDA electrodes OFF the skin and apart (3 s)...");
 }
 
-int64_t nextTickUs = 0;
-float zeroSum = 0; uint32_t zeroN = 0;
+void handleCommand(char c, int64_t now) {
+  if (c == 'c') { ip_request_recalibration(&IP); Serial.println("Recalibration requested."); }
+  if (c == 'z') startZero(now);
+  if (c == 'v') { csvOut = !csvOut; Serial.printf("CSV output %s\n", csvOut ? "on" : "off");
+                  if (csvOut) Serial.println("t_s,phase,cal_state,inference,reasons,hr_mean,eda_slope_rel,scr_count_rel,logit,"
+                                             "window_alert,smoothed_alert,alert_state,actuator,ppg_quality,n_beats,eda_mean_uS,"
+                                             "eda_range_uS,motion_sd_g,ppg_rate_hz,temp_C,ppg_contact_invalid,ppg_overflows,"
+                                             "ppg_timing_resyncs,eda_invalid,i2c_errors"); }
+}
 
-void loop() {
+// One EDA sample into the pipeline; a completed window is reported and drives the actuator.
+void pushEdaSample(const eda_sample *e, int64_t t, const ip_ppg_status *ps) {
+  DIAG(int64_t t0 = esp_timer_get_time());
+  if (ip_push_eda(&IP, e, t, ps, &st)) {
+    DIAG(uint32_t pushUs = (uint32_t)(esp_timer_get_time() - t0));
+    report(st);
+    setAlertOutput(st.actuator_on);
+    DIAG(diagOnWindow(st, pushUs));
+  }
+}
+
+void pipelineStep(bool readCommands) {
   int64_t now = esp_timer_get_time();
   ppgService(now);
   if (mpuOk && now - tImu >= 20000) { tImu = now; sampleMotion(); }
   adsService(now);
+  if (readCommands && Serial.available()) handleCommand(Serial.read(), now);
 
-  if (Serial.available()) {
-    char c = Serial.read();
-    if (c == 'c') { ip_request_recalibration(&IP); Serial.println("Recalibration requested."); }
-    if (c == 'z') { zeroSum = 0; zeroN = 0; sketchPhase = ZEROING; phaseStartUs = now; startPipeline();
-                    Serial.println("\n[1/4] ZERO: keep the EDA electrodes OFF the skin and apart (3 s)..."); }
-    if (c == 'v') { csvOut = !csvOut; Serial.printf("CSV output %s\n", csvOut ? "on" : "off");
-                    if (csvOut) Serial.println("t_s,phase,cal_state,inference,reasons,hr_mean,eda_slope_rel,scr_count_rel,logit,"
-                                               "window_alert,smoothed_alert,alert_state,actuator,ppg_quality,n_beats,eda_mean_uS,"
-                                               "eda_range_uS,motion_sd_g,ppg_rate_hz,temp_C,ppg_contact_invalid,ppg_overflows,"
-                                               "ppg_timing_resyncs,eda_invalid,i2c_errors"); }
-  }
-
-  // ---- EDA tick: every 250 ms on the host clock, aligned to multiples of 250000 us ----
-  if (nextTickUs == 0) nextTickUs = (now / EDA_TICK_US + 1) * EDA_TICK_US;
-  if (now < nextTickUs) return;
-  int64_t tick = nextTickUs;
-  nextTickUs += EDA_TICK_US;
-  eda_sample s = edaFrameEnd();
-  // ticks missed by a stalled loop keep the EDA clock on host time: each is an invalid sample (filters restart)
-  int missed = 0;
-  while (now >= nextTickUs && missed < 40) { missed++; nextTickUs += EDA_TICK_US; }
-  if (now >= nextTickUs) nextTickUs = (now / EDA_TICK_US + 1) * EDA_TICK_US;
+  // ---- EDA ticks: every 250 ms on the host clock (acquisition_schedule.h). After a loop stall the frame that was
+  //      being accumulated comes first, then one invalid sample per missed period, in time order (at most 40).
+  int64_t tick = 0, skipped = 0;
+  int nTicks = eda_tick_poll(&edaClock, now, 41, &tick, &skipped);
+  if (nTicks == 0) return;
+  edaTicksMissed += (unsigned long)(nTicks - 1); edaTicksSkipped += (unsigned long)skipped;
+  eda_sample s = edaFrameEnd(tick);
 
   if (sketchPhase == ZEROING) {
     if (now - phaseStartUs >= 500000 && isfinite(s.raw_us)) { zeroSum += s.raw_us; zeroN++; }   // skip the first 0.5 s
@@ -326,21 +416,57 @@ void loop() {
   }
 
   ip_ppg_status ps; ip_ppg_status_from_frontend(&PPG, &ps);
-  for (int k = missed; k > 0; k--) {
-    eda_sample bad; bad.conductance_us = NAN; bad.raw_us = NAN; bad.invalid = EDA_INVALID_FEW_CONVERSIONS;
-    if (ip_push_eda(&IP, &bad, tick - (int64_t)k * EDA_TICK_US, &ps, &st)) report(st);
-  }
   auralis_phase before = IP.phase;
-  if (ip_push_eda(&IP, &s, tick, &ps, &st)) {
-    report(st);
-    digitalWrite(PIN_ALERT, st.actuator_on ? HIGH : LOW);
+  pushEdaSample(&s, tick, &ps);
+  for (int k = 1; k < nTicks; k++) {
+    eda_sample bad; bad.conductance_us = NAN; bad.raw_us = NAN; bad.invalid = EDA_INVALID_FEW_CONVERSIONS;
+    pushEdaSample(&bad, tick + (int64_t)k * EDA_TICK_US, &ps);
   }
   if (IP.phase != before) {
     if (IP.phase == AURALIS_PHASE_WARMUP && before == AURALIS_PHASE_WAIT_SIGNAL) Serial.println("[3/4] EDA contact: 60 s warm-up, sit still.");
     if (IP.phase == AURALIS_PHASE_CALIBRATING) Serial.println("[3/4] CALIBRATION 300 s: sit still and relaxed, hand still, no talking.");
-    if (IP.phase == AURALIS_PHASE_RUNNING) Serial.println("[4/4] RUNNING. LED on = ACTIVE alert (valid windows only).");
+    if (IP.phase == AURALIS_PHASE_RUNNING)
+      Serial.println(PIN_ALERT < 0 ? "[4/4] RUNNING. Alert output disabled (no alert pin configured)."
+                                   : "[4/4] RUNNING. LED on = ACTIVE alert (valid windows only).");
     if (IP.phase == AURALIS_PHASE_WARMUP && before == AURALIS_PHASE_CALIBRATING) Serial.println("Calibration interrupted or rejected: back to warm-up.");
   }
-  if (IP.phase == AURALIS_PHASE_CALIBRATING) digitalWrite(PIN_ALERT, ((tick / EDA_TICK_US) % 8) == 0);   // blink every 2 s
-  else if (IP.phase != AURALIS_PHASE_RUNNING) digitalWrite(PIN_ALERT, LOW);
+  int64_t last = tick + (int64_t)(nTicks - 1) * EDA_TICK_US;
+  if (IP.phase == AURALIS_PHASE_CALIBRATING) setAlertOutput(((last / EDA_TICK_US) % 8) == 0);   // blink every 2 s
+  else if (IP.phase != AURALIS_PHASE_RUNNING) setAlertOutput(false);
+  DIAG(diagOnLoop((uint32_t)(esp_timer_get_time() - now), nTicks, skipped));
 }
+
+// ------------------------------------------------------------------ setup / loop
+void setup() {
+  alertOutputInit();
+#if AURALIS_DIAGNOSTIC_BUILD
+  diagSetup();
+#else
+  Serial.begin(115200);
+#if ARDUINO_USB_CDC_ON_BOOT
+  // Serial is the native USB CDC port (XIAO ESP32-C3). Never block acquisition on it: with no terminal, or one that
+  // stops reading, output is dropped instead of stalling loop() for up to the 100 ms default timeout per write.
+  Serial.setTxTimeoutMs(0);
+#endif
+  delay(300);
+  Serial.println("\nAuralis model D (stress detection; UNVALIDATED on this prototype)");
+  printIdentity();
+  if (!sensorsInit()) { Serial.println("Halting."); while (true) delay(1000); }
+  eda_tick_reset(&edaClock, EDA_TICK_US);
+  startPipeline();
+  sketchPhase = ZEROING; phaseStartUs = esp_timer_get_time();
+  Serial.println("\n[1/4] ZERO: keep the EDA electrodes OFF the skin and apart (3 s)...");
+#endif
+}
+
+void loop() {
+#if AURALIS_DIAGNOSTIC_BUILD
+  diagLoop();
+#else
+  pipelineStep(true);
+#endif
+}
+
+#if AURALIS_DIAGNOSTIC_BUILD
+#include "diagnostic_firmware.h"
+#endif
