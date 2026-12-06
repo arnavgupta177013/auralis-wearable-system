@@ -11,8 +11,16 @@
  * A window is produced every 5 s (20 EDA samples) once 30 s of EDA exist.
  *
  * Plain C99, no Arduino dependencies, so it can be host-tested against the Python reference.
- * Deviations from stream_ref.py: Welford in double (device: 4 Hz only, cost negligible); a window is produced when
- * the EDA ring is full and the BVP ring is full (the device's two sensors run on separate clocks).
+ * Deviations from stream_ref.py: Welford in double (device: 4 Hz only, cost negligible); a window is produced on the
+ * EDA clock every 5 s once 30 s of EDA exist, and hr_mean is computed only when the BVP ring holds 30 s of samples
+ * produced since the last BVP filter reset (otherwise NAN; the device's two sensors run on separate clocks).
+ *
+ * Validity handling (used by inference_pipeline.h; the original fe_push_eda path is unchanged and still bit-identical
+ * to stream_ref.py for continuous valid input):
+ *   - an invalid sample never enters a filter, a ring or the calibration statistics: the channel's filters are reset
+ *     (steady-state restart on the next valid sample) and its valid-run counter returns to 0;
+ *   - bvp_run / eda_run count uninterrupted valid samples since the last reset; the pipeline makes a window eligible
+ *     only when every sample in it was produced after the filter settle time.
  */
 #ifndef AURALIS_FEATURES_H
 #define AURALIS_FEATURES_H
@@ -189,6 +197,7 @@ typedef struct {
     float ppg_quality, eda_range, z;
     int   n_beats, calibrated, alert, alert_smoothed;
     float t_end_s;                                  /* EDA-clock time of the window end */
+    float eda_mean_raw;                             /* mean of the raw EDA samples in the window */
 } fe_window;
 
 typedef struct {
@@ -196,9 +205,11 @@ typedef struct {
     float r_bvp[FE_N_BVP]; unsigned int h_bvp; unsigned long n_bvp;
     float r_lp[FE_N_EDA], r_ph[FE_N_EDA], r_raw[FE_N_EDA]; unsigned int h_eda; unsigned long n_eda;
     int calibrating, calibrated, cal_ok; unsigned long cal_stop_at;
+    int cal_aborted;                                /* calibration stopped by an invalid EDA sample */
     fe_welford w_lp, w_ph;
     float sigma_lp_cal, sigma_ph_cal;
     auralis_smoother sm;
+    unsigned long bvp_run, eda_run;                 /* uninterrupted valid samples since the last reset */
 } fe_state;
 
 static void fe_init(fe_state *s) {
@@ -211,7 +222,7 @@ static void fe_init(fe_state *s) {
    s->calibrated afterwards (0 with calibrating == 0 means the sigmas were invalid: repeat calibration). */
 static void fe_cal_begin(fe_state *s, unsigned long n_samples) {
     memset(&s->w_lp, 0, sizeof(fe_welford)); memset(&s->w_ph, 0, sizeof(fe_welford));
-    s->calibrating = 1; s->calibrated = 0; s->cal_stop_at = s->n_eda + n_samples;
+    s->calibrating = 1; s->calibrated = 0; s->cal_aborted = 0; s->cal_stop_at = s->n_eda + n_samples;
 }
 
 /* Ends calibration. Returns 1 if both sigmas are finite and > 0 (else the device must repeat calibration). */
@@ -228,47 +239,92 @@ static void fe_push_bvp(fe_state *s, float x) {
     s->r_bvp[s->h_bvp] = fe_bvp_step(&s->bvp_f, x);
     s->h_bvp = (s->h_bvp + 1) % FE_N_BVP;
     s->n_bvp++;
+    s->bvp_run++;
 }
 
-/* Push one EDA sample. Returns 1 and fills *w when a 30 s window ends here (every 5 s). withhold=1 forces the
-   window decision to 0 (failed quality check), as the model header requires. */
-static int fe_push_eda(fe_state *s, float x, int withhold, fe_window *w) {
+/* BVP discontinuity or invalid sample: restart the band-pass (steady state on the next valid sample). */
+static void fe_bvp_reset(fe_state *s) {
+    s->bvp_f.started = 0;
+    s->bvp_run = 0;
+}
+
+/* EDA discontinuity or invalid sample: restart low-pass and EMA; a running calibration is aborted. */
+static void fe_eda_reset(fe_state *s) {
+    s->eda_f.started = 0;
+    s->ema.started = 0;
+    s->eda_run = 0;
+    if (s->calibrating) { s->calibrating = 0; s->cal_ok = 0; s->cal_aborted = 1; }
+}
+
+static int fe_window_due(const fe_state *s) {
+    return s->n_eda >= FE_N_EDA && (s->n_eda - FE_N_EDA) % (FE_STEP_S * FE_FS_EDA) == 0;
+}
+
+/* Push one VALID EDA sample. Returns 1 when a 30 s window ends here (every 5 s on the EDA clock). */
+static int fe_push_eda_sample(fe_state *s, float x) {
     float lp = fe_eda_step(&s->eda_f, x);
     float ph = lp - fe_ema_step(&s->ema, lp);
     s->r_lp[s->h_eda] = lp; s->r_ph[s->h_eda] = ph; s->r_raw[s->h_eda] = x;
     s->h_eda = (s->h_eda + 1) % FE_N_EDA;
     if (s->calibrating) { fe_welford_push(&s->w_lp, lp); fe_welford_push(&s->w_ph, ph); }
     s->n_eda++;
+    s->eda_run++;
     if (s->calibrating && s->n_eda == s->cal_stop_at) s->cal_ok = fe_cal_end(s);
-    if (s->n_eda < FE_N_EDA || (s->n_eda - FE_N_EDA) % (FE_STEP_S * FE_FS_EDA) != 0) return 0;
+    return fe_window_due(s);
+}
 
+/* An INVALID EDA sample period: the EDA clock advances (windows keep their 5 s cadence) but nothing enters the
+   filters, rings or calibration statistics. The rings hold NAN until valid samples refill them. */
+static int fe_push_eda_invalid(fe_state *s) {
+    fe_eda_reset(s);
+    s->r_lp[s->h_eda] = NAN; s->r_ph[s->h_eda] = NAN; s->r_raw[s->h_eda] = NAN;
+    s->h_eda = (s->h_eda + 1) % FE_N_EDA;
+    s->n_eda++;
+    return fe_window_due(s);
+}
+
+/* Window features from the rings (no decision). hr_mean needs 30 s of BVP since the last BVP reset; the EDA
+   features need a valid calibration and 30 s of EDA since the last EDA reset. */
+static void fe_compute_window(fe_state *s, fe_window *w) {
     memset(w, 0, sizeof(*w));
     w->t_end_s = (float)s->n_eda / (float)FE_FS_EDA;
     /* BVP window in time order */
-    if (s->n_bvp >= FE_N_BVP) {
+    if (s->bvp_run >= FE_N_BVP) {
         for (int i = 0; i < FE_N_BVP; i++) fe_bvp_win[i] = s->r_bvp[(s->h_bvp + i) % FE_N_BVP];
         w->hr_mean = fe_hr_window(fe_bvp_win, FE_N_BVP, &w->n_beats, &w->ppg_quality);
     } else w->hr_mean = NAN;
     /* EDA windows in time order */
     static float lpw[FE_N_EDA], phw[FE_N_EDA];
-    float rmin = 1e30f, rmax = -1e30f;
+    float rmin = 1e30f, rmax = -1e30f, rsum = 0.0f;
     for (int i = 0; i < FE_N_EDA; i++) {
         int j = (s->h_eda + i) % FE_N_EDA;
         lpw[i] = s->r_lp[j]; phw[i] = s->r_ph[j];
         if (s->r_raw[j] < rmin) rmin = s->r_raw[j];
         if (s->r_raw[j] > rmax) rmax = s->r_raw[j];
+        rsum = rsum + s->r_raw[j];
     }
     w->eda_range = rmax - rmin;
+    w->eda_mean_raw = rsum / (float)FE_N_EDA;
     w->calibrated = s->calibrated;
-    if (s->calibrated) {
+    if (s->calibrated && s->eda_run >= FE_N_EDA) {
         static unsigned short scr[FE_N_EDA / 2 + 1];
         w->eda_slope_rel = fe_slope_per_s(lpw, FE_N_EDA) / s->sigma_lp_cal;
         w->scr_count_rel = (float)fe_find_peaks(phw, FE_N_EDA, FE_PEAK_DIST_EDA, FE_SCR_REL_K * s->sigma_ph_cal, scr);
     } else {
-        w->eda_slope_rel = w->scr_count_rel = NAN;          /* calibrating (stream_ref D4) */
+        w->eda_slope_rel = w->scr_count_rel = NAN;          /* calibrating (stream_ref D4) or EDA recovering */
     }
     auralis_real xin[AURALIS_N_FEATURES] = { w->hr_mean, w->eda_slope_rel, w->scr_count_rel };
-    w->z = auralis_logit(xin);
+    w->z = auralis_logit(xin);   /* NOTE: imputes NAN inputs with the training medians; the pipeline never acts on
+                                    this value unless all three inputs are finite */
+}
+
+/* ORIGINAL API (kept for the host parity harness and the research reference). Push one EDA sample. Returns 1 and
+   fills *w when a 30 s window ends here (every 5 s). withhold=1 forces the window decision to 0, as the model header
+   requires. This path imputes a missing hr_mean with the training median; the device uses inference_pipeline.h. */
+static inline int fe_push_eda(fe_state *s, float x, int withhold, fe_window *w) {
+    if (!fe_push_eda_sample(s, x)) return 0;
+    fe_compute_window(s, w);
+    auralis_real xin[AURALIS_N_FEATURES] = { w->hr_mean, w->eda_slope_rel, w->scr_count_rel };
     w->alert = (s->calibrated && !withhold) ? auralis_window_alert(xin) : 0;
     w->alert_smoothed = auralis_smooth_push(&s->sm, w->alert);
     return 1;

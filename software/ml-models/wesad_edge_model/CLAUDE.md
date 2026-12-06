@@ -3,14 +3,18 @@
 Standing rules for all work in this folder.
 
 ## Project
-- Auralis wrist wearable (planned): ESP32-WROOM-32E, MAX30102 (PPG), Grove GSR, MAX30205 (skin temp), MPU6050 (IMU).
-  Bench prototype v0.2 (checked on hardware 2026-11-12) differs: see "Hardware and paper alignment".
+- Auralis wrist wearable: ESP32-WROOM-32E. Breadboard and perfboard prototypes: MAX30100 (PPG), ADS1115 EDA front
+  end (replacing the Grove GSR module), 10 kOhm NTC skin temperature on the ADS1115 (replacing the MAX30205),
+  MPU6500 (IMU, on a GY-521 board sold as MPU6050). Planned custom PCB: MAX30102 (PPG); no MAX30102 driver exists,
+  and a sensor change needs renewed sampling, signal-quality, feature-parity and physical validation.
+  Details: "Hardware and paper alignment".
 - Goal: a stress detection model trained on public WESAD wrist (Empatica E4) data, later deployed on the ESP32.
 - WESAD stress = lab stressor (TSST), NOT panic or anxiety. Every report and plot says "stress detection".
   (External presentation material and the IEC proforma use "panic/anxiety" wording; this model does not support
   that claim.)
-- Confirmed target hardware baseline (2026-12-05): the v0.3 ADS1115 EDA front end (branch `eda-ads1115-v0.3`,
-  not yet merged).
+- Confirmed target hardware baseline (2026-12-05): the v0.3 ADS1115 EDA front end (merged into `main` 2026-12-06).
+- Embedded pipeline (signal-quality gating, calibration rules, alert policy):
+  `documentation/system-architecture/embedded-signal-quality-pipeline.md`; tests in `tests/test_embedded_pipeline.py`.
 
 ## Data and target
 - Dataset at `C:\datasets\WESAD` (outside the repo; also junction `data\raw\WESAD`). Never commit it.

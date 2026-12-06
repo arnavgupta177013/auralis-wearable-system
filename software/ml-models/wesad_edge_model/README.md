@@ -80,8 +80,11 @@ itself is fitted on all 15 subjects and has no held-out estimate of its own.
 Firmware for the bench prototype is in `firmware/esp32/auralis_model_d/` (2026-11-12): a C port of
 `src/stream_ref.py` that matched StreamD on synthetic signals (0 alert differences in 227 windows, float32 and
 float64; host gcc). The model has **not** been validated on ESP32 hardware or prototype signals, and nothing on the
-device has been measured (see `documentation/system-architecture/implementation-status.md`). The confirmed target
-front end, v0.3 (ADS1115), is on branch `eda-ads1115-v0.3` and is not merged. Source:
+device has been measured (see `documentation/system-architecture/implementation-status.md`). The v0.3 front end
+(ADS1115 EDA, NTC) is merged. The embedded signal-quality and inference-safety pipeline (own MAX30100 driver,
+window gating, calibration rules, alert policy) is host-verified on synthetic signals and on a 15-subject WESAD
+replay, and compiles for the ESP32; it has not run on the device
+(`documentation/system-architecture/embedded-signal-quality-pipeline.md`). Source of the figures below:
 `results/metrics/esp32_resources.csv`, `esp32_c_test.json`; write-up `results/metrics/esp32_feasibility.md`.
 
 **MEASURED** (on this PC, or by compiling only):
@@ -116,7 +119,7 @@ RAM excludes the RTOS, WiFi/BT stacks, sensor drivers and logging.
   supported by this model.
 - **15 young, healthy subjects, one lab, one stressor** (WESAD; 12 male, 3 female, 24-35 years).
 - **Different sensors and sites.** Training data are Empatica E4 WRIST signals (BVP 64 Hz, EDA in µS). The bench
-  prototype (v0.2) uses a FINGERTIP **MAX30100** PPG (green MAX30100/30102 board, part ID 0x11; MAX30102 planned),
+  prototype (v0.2) uses a FINGERTIP **MAX30100** PPG (green MAX30100/30102 board, part ID 0x11; MAX30102 planned for the custom PCB),
   an EDA divider read by an ADS1115 16-bit ADC (v0.3, replacing a generic GSR module; designed, not yet built) and
   an MPU6500 (GY-521 board sold as MPU6050); skin temperature comes from a 10 kOhm NTC on the same ADC in place of
   the MAX30205. Nothing has been checked on prototype data (none may be used before IEC approval).
