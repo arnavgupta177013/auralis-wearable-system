@@ -1807,3 +1807,47 @@ whole-session SD floor; 15 subjects; WESAD TSST stress is a lab stressor, not pa
 - Caveat found in that simulation: with NO spontaneous responses during calibration, sigma_ph_cal is pure ADC noise
   and scr_count_rel counts ~20 noise peaks per window. Real skin has responses at rest, but a very calm or dry wearer
   could approach this; it follows from the feature definition (prominence = 1 x sigma_ph_cal).
+
+## Embedded signal-quality and inference-safety pipeline (2026-12-06; host-verified, not run on the ESP32)
+- Branch `feature/embedded-signal-quality-pipeline` from `main` at 896b54b. Model D, its feature order, units,
+  threshold, window, stride and float32 arithmetic are unchanged (`stress_lr_D_w30.h` and `dsp_consts.h` byte-equal;
+  no retraining, no quantisation). Design and full record:
+  `documentation/system-architecture/embedded-signal-quality-pipeline.md`; sanitised outputs in
+  `documentation/system-architecture/test-evidence/embedded-pipeline-test-record.md`.
+- Fixed in the firmware: missing hr_mean withholds the window (the header's median imputation is never acted on);
+  validity is checked over every sample of the window plus the filter settle time (BVP 6 s, EDA 40 s, derived from the
+  filter design); invalid EDA never enters a filter; windows without enough uninterrupted valid data are not scored.
+  The flat/railed check (Step G, G1) is enabled; the periodicity checks (G2/G3) stay excluded (asserted by a test).
+- MAX30100lib removed: own register driver (overflow-aware FIFO reads, host-timestamped bursts), sample-rate
+  estimate and phase tracking on the host clock, overflow/timing/contact/saturation/reconfiguration handling with
+  filter resets. PPG polarity follows reflectance physics and is NOT validated on the prototype; the contact level
+  (raw 10000) is the unvalidated bench value.
+- Calibration rules ported from `src/predict.py` (all failing rules reported). The 60 s warm-up, automatic retry,
+  recalibration policy, alert persistence and the SUSPENDED_SIGNAL_LOSS behaviour are unvalidated design choices.
+- Results (PC only): 110 synthetic unit checks pass; 18/18 injected defects caught; WESAD replay over 15 subjects
+  (17,292 windows) vs `src/stream_ref.py` float32: hr 5.0e-7 bpm, eda_slope_rel 2.0e-5, scr_count_rel 0, logit
+  1.9e-6, 0 window-decision differences on 15,259 windows eligible in both, and the Python gating rules select the
+  same VALID windows. Tolerances were fixed in `src/firmware_pipeline_parity.py` before its first run.
+- What gating changes (not a numerical difference): after calibration 655 windows are withheld (ppg_low_quality 639,
+  eda_flat 15, hr_missing 1), 367 reference smoothed alerts are not raised and none is added. The published F1
+  (0.762, CI [0.629, 0.863]) describes the unrestricted model.
+- Gating effect, retrospective (`src/firmware_gating_evaluation.py`; definitions fixed before each run).
+  IN-SAMPLE (frozen all-subject model, so optimistic and not comparable with the LOSO F1; the unrestricted window
+  decisions reproduce the stored resubstitution F1 0.8227881333683381 exactly): 97.9 % of the 5,509 scored windows are
+  VALID (stress 96.2 %, non-stress 98.9 %; all withheld for ppg_low_quality). Smoothed sensitivity 0.783 -> 0.726,
+  F1 0.831 -> 0.796, false-alarm events/h 6.83 -> 6.63; stress episodes 15 -> 14.
+  HELD OUT (stored LOSO predictions, config D, read in place from the research workspace, not copied; V1-V9
+  prerequisites all passed, headline F1 0.762 reproduced with maximum difference 0.0): pooled smoothed sensitivity
+  0.751 -> 0.698, F1 0.798 -> 0.764, per-subject F1 0.762 -> 0.726 (CI [0.594, 0.827]), false-alarm events/h 7.63 ->
+  7.43; paired sensitivity difference -0.052 [-0.093, -0.018] (11 of 15 subjects worse, none better; Holm p 0.017),
+  F1 -0.036 [-0.067, -0.012]; false-alarm difference -0.20 [-0.60, 0.00] (not significant); episodes 15 -> 14; alert
+  events 81 -> 109 (stress events 43 -> 72, interruptions inside detected episodes 28 -> 58). Suppressed window
+  alerts: 62 stress, 6 non-stress. No rule, threshold or model was changed in response. Per-subject values are in
+  local git-ignored CSV files only. Summary JSONs are pooled, deterministic and contain no subject identifiers.
+- Driver audit against the MAX30100 data sheet: `ppgInit` wrote FIFO_WR_PTR while MODE was 0 (no effect per the
+  data sheet) and ignored an incomplete reset; fixed (reset completion checked, pointers cleared after HR mode is
+  set). The two calibration warning-bit differences are float32 rounding at the WESAD bound that the subject's own
+  sigma defines; warning bits do not affect acceptance, eligibility or alerts.
+- ESP32 compile (arduino-cli 1.6.0, esp32:esp32 3.1.3): 0 warnings, flash 332,832 B, static RAM 64,312 B. Not
+  flashed. No stack, heap, timing, sample-rate or power measurement exists.
+- `test/afe_test.c` (v0.3 conversions) now runs in `tests/test_embedded_pipeline.py`.

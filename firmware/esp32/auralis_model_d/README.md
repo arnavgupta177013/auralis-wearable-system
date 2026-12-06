@@ -1,21 +1,32 @@
-# auralis_model_d — stress model D on the ESP32 (breadboard v0.3, ADS1115 front end)
+# auralis_model_d — stress model D on the ESP32 (breadboard / perfboard prototype)
 
 **Stress detection only** (WESAD lab stressor, TSST). Not panic or anxiety detection, not a medical device.
-Model D is validated on WESAD wrist data only. **On this prototype it is UNVALIDATED** (fingertip PPG, dry or gel EDA electrodes).
-No prototype recordings may be used as study data before IEC approval.
+Model D is validated on WESAD wrist data only. **On this prototype it is UNVALIDATED** (fingertip PPG, finger or palm
+EDA electrodes). No prototype recordings may be used as study data before IEC approval.
+
+**Nothing in this folder has run on the ESP32.** The sketch compiles for the ESP32 without warnings; every other result
+is from a PC. Full design, gating rules and verification record:
+[embedded-signal-quality-pipeline.md](../../../documentation/system-architecture/embedded-signal-quality-pipeline.md).
 
 ## Files
 | file | what it is |
 |---|---|
-| `auralis_model_d.ino` | the sketch: sensors, calibration flow, alert LED |
-| `auralis_features.h` | C port of `src/stream_ref.py` (feature front end + model call). Plain C99, no Arduino code |
+| `auralis_model_d.ino` | hardware glue only: own MAX30100 register driver, ADS1115 scheduler, MPU6500, serial status, alert LED |
+| `max30100_fifo.h` | MAX30100 register map, configuration bytes, FIFO pointer and overflow arithmetic, IR decoding |
+| `ppg_frontend.h` | sensor-independent PPG front end: sample-rate estimate on the host clock, timing faults, per-sample validity (contact, saturation, reconfiguration), polarity, resampling to the 64 Hz grid, flat/railed (G1) ring |
+| `eda_frontend.h` | one ADS1115 frame (250 ms) to one 4 Hz EDA sample in µS, with integrity checks |
+| `inference_pipeline.h` | session phases, calibration rules (ported from `src/predict.py`), window gating with reason codes, alert policy |
+| `inference_status.h` | per-window status record, reason and state codes, diagnostic counters (integration interface) |
+| `signal_quality_checks.h` | thresholds with their sources, the G1 rule |
+| `auralis_features.h` | C port of `src/stream_ref.py` (feature front end and model call), with a validity-aware split API; the original path is kept bit-identical |
 | `stress_lr_D_w30.h` | model D, copied **unchanged** from `software/ml-models/wesad_edge_model/models/` |
 | `dsp_consts.h` | filter coefficients, generated with the same scipy calls as `src/stream_ref.design_constants()` |
-| `analog_front_end.h` | EDA conductance (µS) and thermistor (°C) conversions, ADS1115 config word. Plain C99 |
-| `test/` | host parity test (C vs Python `StreamD`) and `afe_test.c` (conversions) |
+| `analog_front_end.h` | EDA conductance (µS) and thermistor (°C) conversions, ADS1115 configuration word |
+| `test/` | host programs: `pipeline_unit_tests.c` (synthetic unit checks), `pipeline_replay.c` (WESAD replay, emulated MAX30100 acquisition, peak ties), `harness.c` + `gen_and_compare.py` (front-end parity), `afe_test.c` (conversions) |
 
-Library: **MAX30100lib** (OXullo Intersecans); only its low-level `MAX30100` class is used, for raw IR samples.
-The ADS1115 and the MPU are read with plain `Wire` calls (no other library).
+All headers are plain C99 without Arduino code. **No third-party library**: the MAX30100, the ADS1115 and the MPU6500
+are read with `Wire`. MAX30100lib is no longer used: its FIFO read returned 0 samples once the 16-sample FIFO was full
+and so stalled permanently (seen on the bench on 2026-11-12), and it hid the overflow counter.
 
 ## Hardware assumed
 ESP32 DevKit V1 · green MAX30100 board (part ID 0x11) with 2.2 kΩ pull-ups SDA/SCL → 3V3 · GY-521 with MPU6500
@@ -27,73 +38,75 @@ ESP32 DevKit V1 · green MAX30100 board (part ID 0x11) with 2.2 kΩ pull-ups SDA
 | AIN1, skin temperature | 3V3 → 10 kΩ (1 %) → AIN1 → NTC 10 kΩ (2 mm bead) → GND |
 | AIN3, supply | wired straight to 3V3: both dividers are computed ratiometrically, so rail drift cancels |
 
- Pins match `hardware/electronics/draw_schematic.py`.
+Pins match `hardware/electronics/draw_schematic.py`. The planned custom PCB uses a MAX30102; it needs its own FIFO
+driver feeding `ppg_frontend.h` and renewed validation. No MAX30102 driver is implemented.
 
-## Signal path (same rules as the training pipeline)
-| model input | on the device |
+## Signal path
+| stage | on the device |
 |---|---|
-| `hr_mean` | MAX30100 raw IR, 100 Hz, 16 bit → inverted (pulse peaks up) → **linear-interpolated to 64 Hz** → causal band-pass 0.7–3.5 Hz → 30 s ring → peaks (distance 21, prominence ≥ 0.3 × window SD) → IBI rules → mean 60/IBI |
-| `eda_slope_rel` | ADS1115 AIN0 at 128 SPS, ~25 conversions averaged per 250 ms (rejects 50/60 Hz hum) → conductance in **µS** = (Vs − V0)/(330 kΩ · V0), minus the zero level → causal low-pass 1 Hz → LS slope / `sigma_lp_cal` |
-| `scr_count_rel` | phasic = low-passed − EMA (τ 8 s) → peaks with prominence ≥ `sigma_ph_cal` |
-| calibration | 60 s warm-up, then 300 s seated rest; Welford SDs of low-passed and phasic EDA |
-| decision | `auralis_window_alert` (OP1) per 5 s window → 4-of-5 smoother → LED |
+| PPG acquisition | MAX30100 HR mode, 100 sps, 1600 µs, 16 bit, IR 27.1 mA. FIFO polled every 20 ms; WR/OVF/RD pointers read in one burst and timestamped with `esp_timer_get_time()` |
+| PPG clock | sample rate measured by least squares over ~30 s of (index, read time) pairs; no output before 5 s. Phase tracked; timing faults, overflows and reconfigurations reset the band-pass filter; rates outside 100 sps ± 25 % stop output |
+| PPG validity | contact lost below raw 10000 (bench value, unvalidated); saturation at full scale. IR inverted so the pulse peaks upward (physics argument; **sign not validated on the prototype**) |
+| `hr_mean` | 64 Hz grid samples (host time m × 15625 µs) → causal band-pass 0.7–3.5 Hz → 30 s ring → peaks → IBI rules → mean 60/IBI (unchanged arithmetic) |
+| EDA | ADS1115 AIN0 at 128 SPS, ~25 conversions averaged per 250 ms, ratiometric to AIN3 → µS = (Vs − V0)/(330 kΩ · V0) minus the zero level. Frames with missing supply, too few conversions, an ADC rail code, open circuit, no contact (< 0.05 µS) or a short (> 100 µS) are invalid and never enter a filter |
+| `eda_slope_rel`, `scr_count_rel` | causal low-pass 1 Hz → LS slope / `sigma_lp_cal`; phasic = low-passed − EMA (τ 8 s) → peaks with prominence ≥ `sigma_ph_cal` (unchanged arithmetic) |
+| calibration | 60 s of valid EDA (warm-up), then 300 s seated rest. Accepted only if the `src/predict.py` rules pass (sigma finite and in range, EDA not flat or low, PPG usable, motion low); otherwise repeated automatically |
+| window gating | a window every 5 s; scored only if no reason bit is set (17 reasons, see the design document section 5). A missing heart rate withholds the window; the median imputation in the model header is never acted on |
+| decision | `auralis_window_alert` (OP1) on VALID windows → 4-of-5 smoother (withheld windows enter as 0) → alert state NONE / ACTIVE / SUSPENDED_SIGNAL_LOSS → LED |
 
-**EDA in µS, no polarity question.** The divider gives true skin conductance in µS, the unit the model was trained
-on, and it always rises with conductance. The ADS1115's own input impedance (a few MΩ, not measured here) sits in
-parallel with the skin and adds a constant conductance. The sketch measures it at power-on with the electrodes off the
-skin (the 3 s **zero** step) and subtracts it. An offset would not change the model's features anyway; the zero
-matters for absolute µS values and for contact detection (more than 0.05 µS above zero = on skin).
+**Skin temperature** is printed (°C) but is not a model input. `NTC_BETA_K` defaults to 3950 and `TEMP_OFFSET_C` to 0;
+both must be set from a calibration against a reference thermometer.
 
-**Skin temperature** is printed and logged (°C) but is not a model input. The seller gives no B value for the
-thermistor: `NTC_BETA_K` defaults to 3950 and `TEMP_OFFSET_C` to 0, both to be set from a calibration against a
-reference thermometer. The divider drives about 165 µA through the bead, so expect a small self-heating offset
-(roughly a tenth of a degree, not measured); the calibration absorbs it.
+**Motion** is not a model input; it is a calibration rule and a diagnostic. With the shipped weights a heart rate of
+about 101 bpm alone crosses the window threshold, so exercise is expected to cause alerts.
 
-**PPG watchdog.** MAX30100lib computes the samples to read as `(write_ptr − read_ptr) & 15`; if the 16-sample FIFO
-ever fills completely this is 0 and the library never reads again (seen on the bench: IR stuck at 0). The sketch
-resets the FIFO after 300 ms without samples and re-initialises the sensor after 2 s.
+## Operation (Serial Monitor 115200)
+1. ZERO, 3 s: EDA electrodes off the skin and apart.
+2. Electrodes on, fingertip on the pulse sensor.
+3. 60 s warm-up, then 5 min calibration (LED blinks): sit still and relaxed.
+4. RUNNING: one status line every 5 s with reason names. LED on = ACTIVE alert.
 
-**Windows are withheld** (decision forced to 0, as the model header requires) when the pulse finger is off or the
-sensor is saturated (mean raw IR outside 10000–65000) or EDA contact is lost. Motion is printed but is not a model
-input (the training pipeline dropped ACC).
+Commands: `c` recalibrate · `z` redo the zero step (restarts the pipeline) · `v` toggle CSV output.
+**Do not flash without approval.**
 
-## Re-running the parity test
-From `software/ml-models/wesad_edge_model` (Python environment from that folder's README):
-```powershell
-gcc -O2 -std=c99 -o harness ..\..\..\firmware\esp32\auralis_model_d\test\harness.c -lm
-& $py ..\..\..\firmware\esp32\auralis_model_d\test\gen_and_compare.py
+## Verification (on a PC, not on an ESP32)
+From `software/ml-models/wesad_edge_model`:
 ```
-It writes `bvp.txt`, `eda.txt` and `harness` in the current folder; delete them afterwards. If
-`models/stress_lr_D_w30.h` is regenerated, copy it here again.
+python -m unittest tests.test_embedded_pipeline -v
+python -m tests.embedded_mutation_check
+python -m src.firmware_pipeline_parity --data <WESAD folder>
+python -m tests.run_tests selfcontained
+```
+Results on 2026-12-06 (sanitised record:
+[embedded-pipeline-test-record.md](../../../documentation/system-architecture/test-evidence/embedded-pipeline-test-record.md)):
+- 110 synthetic unit checks pass (MSVC 2022, `/W4 /WX /fp:precise`); 18 of 18 injected defects are caught.
+- WESAD replay, 15 subjects, 17,292 windows, against `src/stream_ref.py` in float32: max differences hr_mean 5.0e-7
+  bpm, eda_slope_rel 2.0e-5, scr_count_rel 0, logit 1.9e-6. 0 window-decision differences on the 15,259 windows
+  eligible in both. Python gating rules select the same VALID windows (0 mismatches).
+- ESP32 compile (arduino-cli 1.6.0, esp32:esp32 3.1.3): 0 warnings, flash 332,832 B (25 %), static RAM 64,312 B (19 %).
+- Retrospective gating effect on WESAD (`python -m src.firmware_gating_evaluation`), 97.9 % of scored windows are
+  scored on the device (stress 96.2 %). In-sample (frozen all-subject model; optimistic): smoothed sensitivity
+  0.783 → 0.726, false-alarm events per hour 6.83 → 6.63. Held out (stored LOSO predictions): per-subject F1 0.762 →
+  0.726, sensitivity paired difference -0.052 [-0.093, -0.018], 14 of 15 stress episodes detected, false-alarm events
+  per hour 7.63 → 7.43. Neither is an independent validation. Details: design document, sections 9.6 and 9.7.
 
-## Verified (on a PC, not on an ESP32)
-`test/gen_and_compare.py` feeds the same synthetic signals (repo `tests/synthetic_signals.py`; warm-up, rest
-calibration, rest, a stress-like segment, rest) through `auralis_features.h` (gcc, float) and through
-`src/stream_ref.StreamD`:
-
-| vs StreamD | hr_mean max diff | eda_slope_rel | scr_count_rel | z | alert / smoothed differences |
-|---|---|---|---|---|---|
-| float64 | 2.45e-05 bpm | 4.1e-06 | 0 | 1.1e-06 | 0 / 0 of 227 windows |
-| float32 | 1.53e-05 bpm | 7.5e-06 | 0 | 7.2e-07 | 0 / 0 of 227 windows |
-
-`test/afe_test.c` checks the conversions: 1 MΩ, 100 kΩ and 10 MΩ skin give 1, 10 and 0.1 µS, a 3.20 V supply gives
-the same answer as 3.30 V, and the NTC at 25 °C and 37 °C reads back 25.00 and 37.00 °C.
-
-The whole sketch was also run on a PC against emulated hardware (a simulated ADS1115 on the I2C bus with 50 Hz hum and
-noise, a simulated pulse signal, and an assumed 8 MΩ ADS1115 input impedance): it found the ADS1115, measured the
-zero (0.125 µS), detected contact, ran warm-up and calibration, read 2.0 µS and 33.0 °C as simulated, and with
-simulated spontaneous skin responses counted 0–2 SCRs per window at rest (no alerts) and alerted during a simulated
-stress episode. That checks the code paths and timing, not the real parts.
-MAX30100lib method and enum names were checked against the library source. **Nothing has run on the ESP32 yet.**
+The earlier synthetic front-end parity test (`test/harness.c`, same recording as `test/gen_and_compare.py`) runs in
+`tests/test_synthetic_parity.py`. The conversion test `test/afe_test.c` (11 checks, arithmetic only) runs in
+`tests/test_embedded_pipeline.py`.
 
 ## Not verified / known gaps
-- The 100 → 64 Hz linear interpolation and the MAX30100's own sample clock (assumed exactly 100 Hz) are not in the
-  parity test. HR error scales with any clock error.
-- The ADS1115 circuit has not been built yet: the I2C code, the zero step and the µS values are untested on hardware.
-- If calibration happens to contain almost no spontaneous skin responses (a very calm or very dry-skinned wearer),
-  `sigma_ph_cal` comes out tiny and `scr_count_rel` then counts noise wiggles. This follows from the model's feature
-  definition (prominence = 1 × `sigma_ph_cal`), not from the device; watch for many SCRs at rest.
+- Nothing has run on the ESP32: no measurement of the delivered MAX30100 sample rate, FIFO behaviour, I2C error
+  rates, stack, heap or loop timing. The register driver was audited against the data sheet (design document,
+  section 3); its initialisation fix is compile-verified only.
+- On WESAD, in-sample and held out, the gate mainly withholds stress windows (wrist PPG quality falls during the
+  stressor), so it lowers sensitivity without a measurable false-alert benefit and fragments alerts; its effect on the
+  prototype is unknown.
+- The ADS1115 circuit has not been built: the µS conversion and zero step need a known-resistor bench test.
+- PPG polarity, the contact level (10000) and the G1 false-flag rate on MAX30100 data are not validated.
+- The periodicity checks (G2/G3) are deliberately absent: they must be re-derived on prototype PPG against an ECG
+  reference after IEC approval. Band-limited noise can therefore pass the PPG quality rule.
+- The 60 s warm-up, the recalibration policy and the alert persistence and suspension are unvalidated design choices.
+- If calibration contains almost no spontaneous skin responses, `sigma_ph_cal` is small and `scr_count_rel` counts
+  noise. The calibration rejects sigmas more than 10× outside the WESAD range, but values just below it pass.
 - Electrode site and fingertip PPG: domain shift from E4 wrist data, untested.
-- `IR_FINGER_MIN` (10000) is a guess: tune it from the `IR` value printed each window.
-- Keep `loop()` free of long blocking calls: MAX30100lib reads at most 15 FIFO samples per call and reads nothing
-  if the 16-sample FIFO is completely full (≈160 ms at 100 Hz).
+- No task watchdog, calibration storage across power cycles or endurance test.

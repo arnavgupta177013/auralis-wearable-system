@@ -20,10 +20,10 @@ The project aims to develop an affordable, modular platform that combines multip
 
 The following are planned or candidate components and may change during development:
 
-- **PPG:** MAX30102 planned for optical pulse sensing and heart-rate estimation (the bench prototype currently uses a MAX30100 board).
-- **Electrodermal activity:** A suitable EDA/GSR sensing circuit and electrode configuration.
-- **Temperature:** A suitable temperature sensor for the intended measurement location.
-- **Motion:** MPU6050-class accelerometer and gyroscope for activity context (the bench GY-521 board carries an MPU6500).
+- **PPG:** MAX30100 on the breadboard and perfboard prototypes; MAX30102 planned for the custom PCB (a sensor change requires renewed validation).
+- **Electrodermal activity:** ADS1115-based EDA front end (330 kOhm divider, conductance in µS), replacing the earlier GSR module.
+- **Temperature:** 10 kOhm NTC thermistor read by the ADS1115 (calibration against a reference thermometer pending).
+- **Motion:** MPU6500 accelerometer and gyroscope (on a GY-521 board sold as MPU6050) for activity context.
 - **Embedded platform:** ESP32 for sensor interfacing and data acquisition.
 - **Machine learning:** Python-based preprocessing, feature extraction, and model development.
 - **Software interface:** A dashboard or application for displaying and analyzing data.

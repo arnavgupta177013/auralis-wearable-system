@@ -152,9 +152,12 @@ def roundtrip(models_dir: Path = MODELS) -> dict:
 BANNER = ("Stress detection (research prototype, lab-stress model trained on WESAD; not panic/anxiety detection, "
           "not a medical diagnosis).")
 NOT_VALIDATED = [
-    "Finger EDA in mV through the ESP32 ADC (training: E4 wrist EDA in uS). The relative EDA features are invariant "
-    "only to LINEAR gain/offset (Step C, G3); ADC nonlinearity and the finger site were never tested.",
-    "Fingertip PPG (MAX30102) vs the E4 wrist BVP used in training; hr_mean was never checked on MAX30102 data.",
+    "Finger EDA in mV through the ESP32 ADC (prototype v0.2) or in uS through the ADS1115 divider (v0.3; conversion "
+    "not yet checked with known resistors), vs the E4 wrist EDA in uS used in training. The relative EDA features "
+    "are invariant only to LINEAR gain/offset (Step C, G3); front-end nonlinearity and the finger site were never "
+    "tested.",
+    "Fingertip PPG (MAX30100 on the current prototypes; MAX30102 planned for the custom PCB) vs the E4 wrist BVP "
+    "used in training; hr_mean was never checked on data from either sensor.",
     "Anything depending on the prototype hardware: sampling rates other than BVP 64 Hz / EDA 4 Hz (resampled here), "
     "the 60 s warm-up rule, the calibration validity rules in this script, sensor placement, real-life stressors.",
     "No prototype or human recording has been used (none may be before IEC approval). Expected performance is the "

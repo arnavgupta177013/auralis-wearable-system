@@ -1,7 +1,13 @@
 # EDA front end v0.3 (ADS1115): integration dependencies
 
 Branch `eda-ads1115-v0.3`, commit `df48fb6a75a21eff72ded6cbaa4633c441d71f2a` (2026-11-13), one commit on top of
-`5e80c2f`. It is the confirmed target hardware baseline. **It is not merged by the research integration change.**
+`5e80c2f`. It is the confirmed target hardware baseline.
+
+> **Update 2026-12-06.** The branch is merged into `main` (merge commit `bac56d4`). The embedded signal-quality
+> pipeline (`embedded-signal-quality-pipeline.md`) replaces the MAX30100lib dependency listed under "Build
+> dependencies" with its own register driver, so the sketch now uses no third-party library, and
+> `test/afe_test.c` runs in `tests/test_embedded_pipeline.py` (merge prerequisite 4). The rest of this page is the
+> pre-merge record.
 
 ## What it changes
 | file | change |

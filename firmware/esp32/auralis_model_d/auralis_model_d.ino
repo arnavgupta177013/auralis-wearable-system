@@ -1,122 +1,185 @@
 /*
-  Auralis — stress model D on the ESP32 (breadboard prototype v0.3: ADS1115 front end)
+  Auralis - stress model D on the ESP32 (breadboard / perfboard prototype: MAX30100 PPG, ADS1115 EDA front end)
   STRESS DETECTION ONLY (WESAD lab stressor). Not panic or anxiety detection, not a medical device.
   The model is validated on WESAD wrist data only; on this prototype it is UNVALIDATED.
 
-  Hardware (see the Auralis breadboard schematic v0.3):
+  Hardware (Auralis breadboard schematic v0.3):
     MAX30100 pulse board  SDA 21, SCL 22  (0x57, part ID 0x11)   + R5/R6 2.2k pull-ups to 3V3
-    MPU6500 (GY-521)      SDA 21, SCL 22  (0x68, ID 0x70)         motion: printed only, not a model input
+    MPU6500 (GY-521)      SDA 21, SCL 22  (0x68, ID 0x70)         motion: calibration check + diagnostics only
     ADS1115 16-bit ADC    SDA 21, SCL 22  (0x48-0x4B, found automatically)
       AIN0: EDA     3V3 -- 330k -- AIN0 -- electrode A ~ skin ~ electrode B -- GND
-      AIN1: TEMP    3V3 -- 10k (1 %) -- AIN1 -- NTC 10k -- GND
+      AIN1: TEMP    3V3 -- 10k (1 %) -- AIN1 -- NTC 10k -- GND       (printed only; not a model input)
       AIN3: SUPPLY  wired straight to 3V3 (ratiometric reference for both dividers)
     Alert LED             GPIO25 -> 330 ohm -> LED -> GND         (vibration motor later, same pin)
+  The planned custom PCB uses a MAX30102: it needs its own FIFO driver feeding ppg_frontend.h, and renewed sampling,
+  signal-quality, feature-parity and physical validation. Not implemented here.
 
-  Library: "MAX30100lib" by OXullo Intersecans (only its low-level MAX30100 class is used, for raw IR samples).
-  The ADS1115 and MPU are read with plain Wire calls: no other library.
+  No external libraries: MAX30100, ADS1115 and MPU6500 are read with plain Wire calls. (MAX30100lib is no longer
+  used: its FIFO read stalls permanently once the FIFO is full, and it hides the overflow counter.)
 
-  Files in this folder:
-    auralis_features.h   C port of src/stream_ref.py (host-tested: 0 alert differences vs the Python reference)
-    stress_lr_D_w30.h    model D, copied unchanged from software/ml-models/wesad_edge_model/models/
-    dsp_consts.h         filter coefficients generated from src/preprocessing.py
-    analog_front_end.h   EDA (uS) and NTC (deg C) conversions (host-tested: test/afe_test.c)
+  This sketch is only hardware glue. All decisions are made by portable, host-tested C headers:
+    max30100_fifo.h        register map, configuration bytes, FIFO pointer / overflow arithmetic
+    ppg_frontend.h         sample clock (host timestamps), validity, polarity, resampling to the 64 Hz grid, G1 ring
+    eda_frontend.h         ADS1115 frame -> one 4 Hz EDA sample in uS, integrity checks
+    inference_pipeline.h   warm-up, calibration validity, window gating with reason codes, alert policy
+    auralis_features.h     C port of src/stream_ref.py (unchanged feature arithmetic)
+    stress_lr_D_w30.h      model D, copied unchanged from software/ml-models/wesad_edge_model/models/
+    signal_quality_checks.h, inference_status.h, analog_front_end.h, dsp_consts.h
+  Host tests: software/ml-models/wesad_edge_model/tests/test_embedded_pipeline.py (synthetic + real-WESAD replay).
 
-  What happens after power-on (Serial Monitor 115200):
-    1. ZERO, 3 s: keep the EDA electrodes OFF the skin and apart. This measures what the circuit reads with nothing
-       connected (mostly the ADS1115's own input impedance) and subtracts it from every later reading.
-    2. Put the EDA electrodes on and a fingertip on the pulse sensor. Detected automatically.
-    3. 60 s warm-up (filters settle), then 5 min CALIBRATION: sit still, relaxed, no talking (LED blinks).
-    4. RUNNING: one line every 5 s. LED on = smoothed stress alert (4 of the last 5 windows).
-  Serial commands:  c = recalibrate   z = redo the zero step   v = toggle CSV output
+  After power-on (Serial Monitor 115200):
+    1. ZERO, 3 s: keep the EDA electrodes OFF the skin and apart (measures the circuit's offset; subtracted later).
+    2. Put the EDA electrodes on and a fingertip on the pulse sensor.
+    3. 60 s of valid EDA (filter warm-up), then 5 min CALIBRATION: sit still, relaxed, no talking (LED blinks).
+       A rejected calibration is repeated automatically (reason printed).
+    4. RUNNING: one line every 5 s with the window status and reasons. LED on = ACTIVE alert (valid windows only).
+  Serial commands:  c = recalibrate   z = redo the zero step (restarts the pipeline)   v = toggle CSV output
 
-  IMPORTANT: no prototype recordings may be used as study data before IEC approval.
+  IMPORTANT: no prototype recordings may be used as study data before IEC approval. Do not flash without approval.
 */
 
 #include <Wire.h>
-#include "MAX30100.h"
-#include "auralis_features.h"
-#include "analog_front_end.h"
+#include "esp_timer.h"
+#include "max30100_fifo.h"
+#include "ppg_frontend.h"
+#include "eda_frontend.h"
+#include "inference_pipeline.h"
 
 // ------------------------------------------------------------------ pins and settings
 const int PIN_SDA = 21, PIN_SCL = 22;
 const int PIN_ALERT = 25;
+const uint8_t PPG_SR = MAX30100_SR_100, PPG_PW = MAX30100_PW_1600US;   // 100 sps, 16-bit
+const uint8_t PPG_IR_PA = 0x8;                                         // 27.1 mA (data sheet LED current table)
+const uint32_t PPG_POLL_US = 20000;                                    // FIFO (16 samples = 160 ms) polled every 20 ms
+const uint32_t PPG_SILENCE_REINIT_US = 2000000;                        // no new sample for 2 s: re-initialise
+// Analog front end (ADS1115): schematic values. Measure the actual resistors and enter them for best accuracy.
+const float R_EDA_OHM       = 330000.0f;
+const float R_NTC_FIXED_OHM = 10000.0f;
+const float NTC_R0_OHM      = 10000.0f;
+const float NTC_T0_C        = 25.0f;
+const float NTC_BETA_K      = 3950.0f;    // NOT stated by the seller: calibrate against a reference thermometer
+const float TEMP_OFFSET_C   = 0.0f;
+const int64_t EDA_TICK_US   = 250000;     // 4 Hz, on the same host clock as the PPG grid (250000 = 16 x 15625)
 
-const uint32_t IR_FINGER_MIN   = 10000;   // mean raw IR above this = finger on sensor (16-bit; tune from the IR printout)
-const uint32_t IR_RAIL         = 65000;   // mean raw IR above this = saturated: lower IR_LED_CURRENT
-#define IR_LED_CURRENT  MAX30100_LED_CURR_27_1MA
-const uint32_t WARMUP_S        = 60;
-const uint32_t CAL_S           = 300;
-const float    MOVING_SD_G     = 0.05f;
-// Analog front end (ADS1115). Measure your actual resistors and enter them here for best accuracy.
-const float R_EDA_OHM        = 330000.0f;  // series resistor of the EDA divider
-const float R_NTC_FIXED_OHM  = 10000.0f;   // fixed resistor of the thermistor divider
-const float NTC_R0_OHM       = 10000.0f;   // thermistor resistance at NTC_T0_C
-const float NTC_T0_C         = 25.0f;
-const float NTC_BETA_K       = 3950.0f;    // NOT stated by the seller: calibrate against a reference thermometer
-const float TEMP_OFFSET_C    = 0.0f;       // set from that calibration (reference minus reading)
-const float EDA_CONTACT_US   = 0.05f;      // above the zero level by more than this = electrodes on skin
-const float EDA_MAX_US       = 100.0f;     // above this = electrodes touching each other / shorted
+// ------------------------------------------------------------------ state
+static inference_pipeline IP;
+static ppg_frontend PPG;
+static ppg_fe_config ppgCfg;
+static eda_fe_config edaCfg;
+static eda_frame frame;
+static auralis_inference_status st;
+enum SketchPhase { ZEROING, PIPELINE };
+SketchPhase sketchPhase = ZEROING;
+int64_t phaseStartUs = 0;
+bool csvOut = false, mpuOk = false;
+unsigned long i2cErrorsPpg = 0, i2cErrorsAds = 0, ppgReinits = 0;
 
-// ------------------------------------------------------------------ objects and state
-MAX30100 ppg;
-fe_state FE;
-enum Phase { ZEROING, WAIT_WEAR, WARMUP, CALIBRATING, RUNNING };
-Phase phase = ZEROING;
-uint32_t phaseStartMs = 0;
-bool csvOut = false;
-bool mpuOk = false;
+// ------------------------------------------------------------------ I2C helpers
+bool regWrite8(uint8_t addr, uint8_t reg, uint8_t v) {
+  Wire.beginTransmission(addr); Wire.write(reg); Wire.write(v); return Wire.endTransmission() == 0;
+}
+int regRead(uint8_t addr, uint8_t reg, uint8_t *b, uint8_t n) {
+  Wire.beginTransmission(addr); Wire.write(reg);
+  if (Wire.endTransmission(false) != 0) return 0;
+  if (Wire.requestFrom(addr, n) != n) return 0;
+  for (uint8_t k = 0; k < n; k++) b[k] = Wire.read();
+  return n;
+}
 
-// ------------------------------------------------------------------ ADS1115: EDA, temperature, supply
-// One single-shot conversion at a time (128 SPS, ~7.8 ms), never blocking the loop. Within each 250 ms frame
-// (one 4 Hz model sample) the supply (AIN3) is converted once, the thermistor (AIN1) once a second, and the EDA
-// node (AIN0) the rest of the time, about 25 conversions spread over the frame. Their mean is a 250 ms boxcar:
-// 12.5 cycles of 50 Hz mains hum, so hum averages out instead of reaching the model as fake skin responses.
+// ------------------------------------------------------------------ MAX30100 (register level)
+bool ppgInit() {
+  uint8_t id = 0;
+  if (regRead(MAX30100_I2C_ADDR, MAX30100_REG_PART_ID, &id, 1) != 1 || id != MAX30100_PART_ID_VALUE) return false;
+  // Data sheet: the RESET bit returns to 0 by itself when the reset sequence is complete. An incomplete reset is a
+  // failure (the caller retries), not a silent success.
+  if (!regWrite8(MAX30100_I2C_ADDR, MAX30100_REG_MODE, MAX30100_MODE_RESET)) return false;
+  bool resetDone = false;
+  for (int k = 0; k < 20 && !resetDone; k++) {
+    uint8_t m = 0xFF; delay(2);
+    resetDone = regRead(MAX30100_I2C_ADDR, MAX30100_REG_MODE, &m, 1) == 1 && !(m & MAX30100_MODE_RESET);
+  }
+  if (!resetDone) return false;
+  // FIFO_WR_PTR can only be written while MODE[2:0] is nonzero, so the pointers are cleared (as the data sheet
+  // recommends before a new conversion) right after HR mode is set, well before the first 10 ms conversion ends.
+  return regWrite8(MAX30100_I2C_ADDR, MAX30100_REG_INT_ENABLE, 0x00)
+      && regWrite8(MAX30100_I2C_ADDR, MAX30100_REG_SPO2_CONFIG, max30100_spo2_config(1, PPG_SR, PPG_PW))
+      && regWrite8(MAX30100_I2C_ADDR, MAX30100_REG_LED_CONFIG, max30100_led_config(0x0, PPG_IR_PA))
+      && regWrite8(MAX30100_I2C_ADDR, MAX30100_REG_MODE, MAX30100_MODE_HR_ONLY)
+      && regWrite8(MAX30100_I2C_ADDR, MAX30100_REG_FIFO_WR_PTR, 0)
+      && regWrite8(MAX30100_I2C_ADDR, MAX30100_REG_OVF_COUNTER, 0)
+      && regWrite8(MAX30100_I2C_ADDR, MAX30100_REG_FIFO_RD_PTR, 0);
+}
+
+int64_t ppgLastPollUs = 0, ppgLastSampleUs = 0;
+uint32_t ppgRaw[MAX30100_FIFO_DEPTH];
+ppg_out_sample ppgOut[PPG_FE_MAX_OUT_PER_BURST];
+
+void ppgService(int64_t now) {
+  if (now - ppgLastPollUs < (int64_t)PPG_POLL_US) return;
+  ppgLastPollUs = now;
+  uint8_t p[3];
+  if (regRead(MAX30100_I2C_ADDR, MAX30100_REG_FIFO_WR_PTR, p, 3) != 3) { i2cErrorsPpg++; return; }   // WR, OVF, RD
+  int64_t tRead = esp_timer_get_time();                                // samples counted at this instant
+  max30100_fifo_status fs = max30100_fifo_decode(p[0], p[1], p[2]);
+  int n = 0;
+  if (fs.available > 0) {
+    uint8_t b[4 * MAX30100_FIFO_DEPTH];
+    if (regRead(MAX30100_I2C_ADDR, MAX30100_REG_FIFO_DATA, b, (uint8_t)(4 * fs.available)) != 4 * fs.available) {
+      i2cErrorsPpg++;
+      ppg_fe_note_config_change(&PPG, tRead);                          // samples lost on the bus: discontinuity
+      return;
+    }
+    for (int i = 0; i < fs.available; i++) ppgRaw[i] = max30100_decode_ir(b + 4 * i);
+    n = fs.available;
+    ppgLastSampleUs = tRead;
+  }
+  int m = ppg_fe_push_burst(&PPG, ppgRaw, n, fs.lost, fs.lost_unknown, tRead, ppgOut, PPG_FE_MAX_OUT_PER_BURST);
+  for (int i = 0; i < m; i++) ip_push_bvp(&IP, &ppgOut[i]);
+  if (now - ppgLastSampleUs > (int64_t)PPG_SILENCE_REINIT_US) {         // sensor silent: re-initialise
+    ppgReinits++;
+    Serial.println("MAX30100: no samples for 2 s - re-initialising (check SDA/SCL wires and R5/R6 pull-ups)");
+    if (!ppgInit()) Serial.println("MAX30100 NOT FOUND on I2C");
+    ppg_fe_note_config_change(&PPG, now);
+    ppgLastSampleUs = now;
+  }
+}
+
+// ------------------------------------------------------------------ ADS1115: EDA frames, temperature, supply
+// One single-shot conversion at a time (128 SPS, ~7.8 ms), never blocking the loop. Within each 250 ms frame the
+// supply (AIN3) is converted once, the thermistor (AIN1) once a second and the EDA node (AIN0) the rest of the time
+// (~25 conversions): their mean is a 250 ms boxcar (12.5 cycles of 50 Hz hum).
 uint8_t adsAddr = 0;
-bool    adsBusy = false;
-int     adsCh = 0;
-uint32_t adsT = 0;
-double  edaSumV = 0; uint32_t edaN = 0;
-float   supplyV = NAN, tempC = NAN;
-bool    needSupply = true, needTemp = true;
-uint32_t adsErrors = 0;
+bool adsBusy = false, needSupply = true, needTemp = true;
+int adsCh = 0; int64_t adsT = 0;
+float supplyV = NAN, tempC = NAN;
+uint32_t frameCount = 0;
 
 bool adsWrite16(uint8_t reg, uint16_t v) {
   Wire.beginTransmission(adsAddr); Wire.write(reg); Wire.write(v >> 8); Wire.write(v & 0xFF);
   return Wire.endTransmission() == 0;
 }
-bool adsRead16(uint8_t reg, int16_t *v) {
-  Wire.beginTransmission(adsAddr); Wire.write(reg);
-  if (Wire.endTransmission(false) != 0) return false;
-  if (Wire.requestFrom(adsAddr, (uint8_t)2) != 2) return false;
-  *v = (int16_t)((Wire.read() << 8) | Wire.read());
-  return true;
-}
 bool adsFind() {
-  for (uint8_t a = 0x48; a <= 0x4B; a++) {
-    Wire.beginTransmission(a);
-    if (Wire.endTransmission() == 0) { adsAddr = a; return true; }
-  }
+  for (uint8_t a = 0x48; a <= 0x4B; a++) { Wire.beginTransmission(a); if (Wire.endTransmission() == 0) { adsAddr = a; return true; } }
   return false;
 }
 void adsStart(int ch) {
   adsCh = ch;
-  if (adsWrite16(0x01, afe_ads_config(ch))) { adsBusy = true; adsT = millis(); }
-  else adsErrors++;
+  if (adsWrite16(0x01, afe_ads_config(ch))) { adsBusy = true; adsT = esp_timer_get_time(); }
+  else { i2cErrorsAds++; eda_frame_add_error(&frame); }
 }
-// Call every loop: collects a finished conversion and starts the next one.
-void adsService(uint32_t now) {
+void adsService(int64_t now) {
   if (!adsAddr) return;
   if (adsBusy) {
-    if (now - adsT < 9) return;                     // 128 SPS conversion = 7.8 ms
+    if (now - adsT < 9000) return;                    // 128 SPS conversion = 7.8 ms
     adsBusy = false;
-    int16_t raw;
-    if (!adsRead16(0x00, &raw)) { adsErrors++; }
+    uint8_t b[2];
+    if (regRead(adsAddr, 0x00, b, 2) != 2) { i2cErrorsAds++; eda_frame_add_error(&frame); }
     else {
-      float v = raw * AFE_ADS_LSB_V;
-      if (adsCh == 0)      { edaSumV += v; edaN++; }
-      else if (adsCh == 3) { supplyV = v; needSupply = false; }
+      int16_t code = (int16_t)((b[0] << 8) | b[1]);
+      if (adsCh == 0) eda_frame_add_node_code(&frame, code);
+      else if (adsCh == 3) { eda_frame_add_supply_code(&frame, code); supplyV = code * AFE_ADS_LSB_V; needSupply = false; }
       else if (adsCh == 1) {
-        float r = afe_ntc_ohm(v, supplyV, R_NTC_FIXED_OHM);
+        float r = afe_ntc_ohm(code * AFE_ADS_LSB_V, supplyV, R_NTC_FIXED_OHM);
         tempC = afe_ntc_celsius(r, NTC_R0_OHM, NTC_BETA_K, NTC_T0_C) + TEMP_OFFSET_C;
         needTemp = false;
       }
@@ -124,106 +187,73 @@ void adsService(uint32_t now) {
   }
   adsStart(needSupply ? 3 : (needTemp && !isnan(supplyV)) ? 1 : 0);
 }
-// Mean EDA conductance (uS, before the zero is subtracted) over the frame that just ended; starts a new frame.
-uint32_t frameCount = 0;
-float edaFrameRawUs() {
-  float v0 = edaN ? (float)(edaSumV / edaN) : NAN;
-  edaSumV = 0; edaN = 0;
-  needSupply = true;                                // fresh supply reading every frame
-  if (++frameCount % 4 == 0) needTemp = true;       // temperature once a second
-  return afe_conductance_uS(v0, supplyV, R_EDA_OHM);
+eda_sample edaFrameEnd() {
+  eda_sample s = eda_frame_finish(&frame, &edaCfg);
+  eda_frame_reset(&frame);
+  needSupply = true;                                  // fresh supply reading every frame
+  if (++frameCount % 4 == 0) needTemp = true;         // temperature once a second
+  return s;
 }
 
-float edaZeroUs = 0.0f;                             // conductance read with the electrodes off the skin
-// EDA fed to the model (uS above the zero level), or NAN when the electrodes are off the skin or shorted.
-float edaSkinUs(float rawUs) {
-  if (isnan(rawUs)) return NAN;
-  float g = rawUs - edaZeroUs;
-  if (g < EDA_CONTACT_US || g > EDA_MAX_US) return NAN;
-  return g;
-}
-
-
-// ------------------------------------------------------------------ PPG: 100 Hz raw IR -> 64 Hz by linear interpolation
-uint64_t irIn = 0, bvpOut = 0;
-uint32_t lastIrMs = 0, ppgStalls = 0;
-float irPrev = 0;
-double irSum = 0; uint32_t irN = 0; uint16_t irLast = 0;   // per-window finger check
-
-void pushIr(uint16_t ir) {
-  float cur = -(float)ir;              // raw IR falls with each pulse: invert so systolic peaks point up (as BVP)
-  if (irIn == 0) irPrev = cur;
-  while (bvpOut * 25 <= irIn * 16) {   // output time m/64 s <= input time n/100 s
-    float frac = irIn == 0 ? 1.0f : (float)((int64_t)(bvpOut * 25) - (int64_t)((irIn - 1) * 16)) / 16.0f;
-    float y = irPrev + frac * (cur - irPrev);
-    if (phase >= WARMUP) fe_push_bvp(&FE, y);
-    bvpOut++;
-  }
-  irPrev = cur; irIn++;
-  irSum += ir; irN++; irLast = ir;
-  lastIrMs = millis();
-}
-
-void configurePpg() {
-  ppg.setMode(MAX30100_MODE_HRONLY);
-  ppg.setLedsCurrent(IR_LED_CURRENT, MAX30100_LED_CURR_0MA);
-  ppg.setLedsPulseWidth(MAX30100_SPC_PW_1600US_16BITS);
-  ppg.setSamplingRate(MAX30100_SAMPRATE_100HZ);
-  ppg.setHighresModeEnabled(true);
-  ppg.resetFifo();
-}
-
-// MAX30100lib reads (write_ptr - read_ptr) & 15 samples: if the 16-sample FIFO ever fills completely, that is 0
-// and the library stops reading for good. Reset the FIFO if no sample arrived for 300 ms; re-initialise after 2 s.
-void ppgWatchdog(uint32_t now) {
-  if (now - lastIrMs < 300) return;
-  ppgStalls++;
-  if (now - lastIrMs > 2000) {
-    Serial.println("MAX30100: no samples for 2 s - re-initialising (check SDA/SCL wires and R5/R6 pull-ups)");
-    if (ppg.begin()) configurePpg(); else Serial.println("MAX30100 NOT FOUND on I2C");
-  } else {
-    ppg.resetFifo();
-  }
-  lastIrMs = now;                       // wait another period before the next action
-}
-
-// ------------------------------------------------------------------ motion (MPU6050 / MPU6500, direct registers)
+// ------------------------------------------------------------------ MPU6500 (direct registers)
 const uint8_t MPU_ADDR = 0x68;
-bool mpuWrite(uint8_t r, uint8_t v) { Wire.beginTransmission(MPU_ADDR); Wire.write(r); Wire.write(v); return Wire.endTransmission() == 0; }
-int mpuRead(uint8_t r, uint8_t *b, uint8_t n) {
-  Wire.beginTransmission(MPU_ADDR); Wire.write(r);
-  if (Wire.endTransmission(false) != 0) return 0;
-  Wire.requestFrom(MPU_ADDR, n); int k = 0; while (Wire.available() && k < n) b[k++] = Wire.read(); return k;
-}
+int64_t tImu = 0;
 bool mpuInit() {
-  uint8_t id = 0; if (mpuRead(0x75, &id, 1) != 1 || id == 0 || id == 0xFF) return false;
-  mpuWrite(0x6B, 0x80); delay(100); mpuWrite(0x6B, 0x01); delay(50);
-  mpuWrite(0x1A, 0x04); mpuWrite(0x1C, 0x08); if (id != 0x68) mpuWrite(0x1D, 0x04);
+  uint8_t id = 0; if (regRead(MPU_ADDR, 0x75, &id, 1) != 1 || id == 0 || id == 0xFF) return false;
+  regWrite8(MPU_ADDR, 0x6B, 0x80); delay(100); regWrite8(MPU_ADDR, 0x6B, 0x01); delay(50);
+  regWrite8(MPU_ADDR, 0x1A, 0x04); regWrite8(MPU_ADDR, 0x1C, 0x08); if (id != 0x68) regWrite8(MPU_ADDR, 0x1D, 0x04);
   Serial.printf("Motion sensor OK (chip ID 0x%02X)\n", id); return true;
 }
-float accSum = 0, accSq = 0; uint32_t accN = 0;
 void sampleMotion() {
-  uint8_t b[6]; if (mpuRead(0x3B, b, 6) != 6) return;
+  uint8_t b[6]; if (regRead(MPU_ADDR, 0x3B, b, 6) != 6) return;
   float x = (int16_t)(b[0] << 8 | b[1]) / 8192.0f, y = (int16_t)(b[2] << 8 | b[3]) / 8192.0f, z = (int16_t)(b[4] << 8 | b[5]) / 8192.0f;
-  float m = sqrtf(x * x + y * y + z * z); accSum += m; accSq += m * m; accN++;
+  ip_push_motion(&IP, sqrtf(x * x + y * y + z * z));                  // +-4 g range: 8192 LSB/g
 }
 
-// ------------------------------------------------------------------ helpers
-void setPhase(Phase p) {
-  phase = p; phaseStartMs = millis();
-  digitalWrite(PIN_ALERT, LOW);
-  switch (p) {
-    case ZEROING:     Serial.println("\n[1/4] ZERO: keep the EDA electrodes OFF the skin and apart (3 s)..."); break;
-    case WAIT_WEAR:   Serial.println("[2/4] Put the EDA electrodes on the skin and a fingertip on the pulse sensor."); break;
-    case WARMUP:      Serial.printf("[3/4] Worn. Warm-up %lu s: sit still.\n", (unsigned long)WARMUP_S); break;
-    case CALIBRATING: Serial.printf("[3/4] CALIBRATION %lu s: sit still and relaxed, hand still, no talking.\n", (unsigned long)CAL_S); break;
-    case RUNNING:     Serial.println("[4/4] RUNNING. LED on = smoothed stress alert.");
-                      if (csvOut) Serial.println("t_s,hr_mean,eda_slope_rel,scr_count_rel,z,alert,alert_smoothed,ir_mean,eda_uS,eda_range_30s_uS,temp_C,motion_sd,withheld");
-                      break;
+// ------------------------------------------------------------------ pipeline start and reporting
+void startPipeline() {
+  ip_config c; ip_default_config(&c); c.imu_present = mpuOk;
+  ip_init(&IP, &c);
+}
+
+void printReasons(uint32_t r) {
+  bool first = true;
+  for (int i = 0; i < AURALIS_R_COUNT; i++)
+    if (r & (1u << i)) { Serial.print(first ? "" : ","); Serial.print(AURALIS_REASON_NAMES[i]); first = false; }
+  if (first) Serial.print("-");
+}
+
+const char *phaseName(auralis_phase p) {
+  return p == AURALIS_PHASE_WAIT_SIGNAL ? "WAIT" : p == AURALIS_PHASE_WARMUP ? "WARM" : p == AURALIS_PHASE_CALIBRATING ? "CAL " : "RUN ";
+}
+
+void report(const auralis_inference_status &s) {
+  static auralis_cal_state lastCal = AURALIS_CAL_NONE;
+  if (s.cal_state != lastCal) {
+    if (s.cal_state == AURALIS_CAL_VALID)
+      Serial.printf("Calibration accepted: sigma_lp_cal %.6g, sigma_ph_cal %.6g uS (flags 0x%lX)\n", IP.fe.sigma_lp_cal,
+                    IP.fe.sigma_ph_cal, (unsigned long)s.cal_result);
+    else if (s.cal_state == AURALIS_CAL_REJECTED)
+      Serial.printf("Calibration REJECTED (flags 0x%lX): check contact, sit still; repeating.\n", (unsigned long)s.cal_result);
+    lastCal = s.cal_state;
   }
+  if (csvOut) {
+    Serial.printf("%.2f,%d,%d,%d,0x%lX,%.2f,%.5f,%.0f,%.4f,%d,%d,%d,%d,%.3f,%d,%.4f,%.4f,%.4f,%.3f,%.2f,%lu,%lu,%lu,%lu,%lu\n",
+                  s.window_end_us * 1e-6, (int)s.phase, (int)s.cal_state, (int)s.inference, (unsigned long)s.reasons,
+                  s.hr_mean_bpm, s.eda_slope_rel, s.scr_count_rel, s.logit, s.window_alert, s.smoothed_alert,
+                  (int)s.alert_state, s.actuator_on, s.ppg_quality, s.n_beats, s.eda_mean_us, s.eda_range_us, s.motion_sd_g,
+                  s.ppg_rate_hz, tempC, PPG.diag.contact_invalid_samples, PPG.diag.overflow_events, PPG.diag.timing_resyncs,
+                  s.diag.eda_invalid_samples, i2cErrorsPpg + i2cErrorsAds);
+    return;
+  }
+  const char *inf = s.inference == AURALIS_INFERENCE_VALID ? "VALID   " : s.inference == AURALIS_INFERENCE_WITHHELD ? "WITHHELD" : "NOTREADY";
+  const char *al = s.alert_state == AURALIS_ALERT_ACTIVE ? "ACTIVE" : s.alert_state == AURALIS_ALERT_SUSPENDED_SIGNAL_LOSS ? "SUSPENDED" : "none";
+  Serial.printf("[%s] t=%5.0f %s HR %5.1f slope %7.4f SCR %2.0f z %6.3f | win %d sm %d alert %s | EDA %.3f uS | %.1f sps | %.2f C | ",
+                phaseName(s.phase), s.window_end_us * 1e-6, inf, s.hr_mean_bpm, s.eda_slope_rel, s.scr_count_rel, s.logit,
+                s.window_alert, s.smoothed_alert, al, s.eda_mean_us, s.ppg_rate_hz, tempC);
+  printReasons(s.reasons);
+  Serial.println();
 }
-
-void startFeatures() { fe_init(&FE); irIn = bvpOut = 0; }
 
 // ------------------------------------------------------------------ setup / loop
 void setup() {
@@ -232,143 +262,85 @@ void setup() {
   Serial.println("\nAuralis model D (stress detection; UNVALIDATED on this prototype)");
   pinMode(PIN_ALERT, OUTPUT); digitalWrite(PIN_ALERT, LOW);
   Wire.begin(PIN_SDA, PIN_SCL);
+  Wire.setClock(400000);
   mpuOk = mpuInit();
-  if (!mpuOk) Serial.println("Motion sensor not found (optional).");
-
-  if (!ppg.begin()) {
-    Serial.println("MAX30100 NOT FOUND - check SDA/SCL, R5/R6 pull-ups. Halting.");
-    while (true) delay(1000);
-  }
-  configurePpg();
-  lastIrMs = millis();
-  Serial.println("MAX30100 OK: IR only, 100 Hz, 16 bit (resampled to 64 Hz for the model)");
-
-  // MAX30100lib's begin() calls Wire.begin() again and sets 400 kHz: find the ADS1115 after it.
-  if (!adsFind()) {
-    Serial.println("ADS1115 NOT FOUND (0x48-0x4B) - check its VDD/GND/SDA/SCL. Halting.");
-    while (true) delay(1000);
-  }
+  if (!mpuOk) Serial.println("Motion sensor not found: calibration motion check disabled (warning flag set).");
+  if (!ppgInit()) { Serial.println("MAX30100 NOT FOUND (part ID 0x11 at 0x57) - check SDA/SCL, R5/R6 pull-ups. Halting."); while (true) delay(1000); }
+  ppg_fe_default_config(&ppgCfg);
+  ppgCfg.nominal_rate_hz = max30100_sample_rate_hz(PPG_SR);
+  ppgCfg.full_scale_code = max30100_full_scale_code(PPG_PW);
+  ppg_fe_init(&PPG, &ppgCfg);
+  ppgLastSampleUs = esp_timer_get_time();
+  Serial.println("MAX30100 OK: IR only, 100 sps nominal (rate measured), 16 bit, resampled to the 64 Hz grid");
+  if (!adsFind()) { Serial.println("ADS1115 NOT FOUND (0x48-0x4B) - check its VDD/GND/SDA/SCL. Halting."); while (true) delay(1000); }
   Serial.printf("ADS1115 OK at 0x%02X: AIN0 EDA, AIN1 temperature, AIN3 supply\n", adsAddr);
-  setPhase(ZEROING);
+  eda_fe_default_config(&edaCfg);
+  edaCfg.r_series_ohm = R_EDA_OHM;
+  eda_frame_reset(&frame);
+  startPipeline();
+  sketchPhase = ZEROING; phaseStartUs = esp_timer_get_time();
+  Serial.println("\n[1/4] ZERO: keep the EDA electrodes OFF the skin and apart (3 s)...");
 }
 
-uint32_t tEda = 0, tImu = 0;
+int64_t nextTickUs = 0;
 float zeroSum = 0; uint32_t zeroN = 0;
-uint32_t wornSinceMs = 0;
-bool edaContactAll = true;
 
 void loop() {
-  // ---- PPG: drain the FIFO (16 samples deep = 160 ms at 100 Hz) ----
-  ppg.update();
-  uint16_t ir, red;
-  while (ppg.getRawValues(&ir, &red)) pushIr(ir);
-
-  uint32_t now = millis();
-  ppgWatchdog(now);
-
-  // ---- serial commands ----
-  if (Serial.available()) {
-    char c = Serial.read();
-    if (c == 'c' && phase >= WARMUP) { startFeatures(); setPhase(WARMUP); }
-    if (c == 'z') { zeroSum = 0; zeroN = 0; startFeatures(); setPhase(ZEROING); }
-    if (c == 'v') { csvOut = !csvOut; Serial.printf("CSV output %s\n", csvOut ? "on" : "off"); }
-  }
-
-  // ---- motion 50 Hz; ADS1115 conversions back to back ----
-  if (mpuOk && now - tImu >= 20) { tImu = now; sampleMotion(); }
+  int64_t now = esp_timer_get_time();
+  ppgService(now);
+  if (mpuOk && now - tImu >= 20000) { tImu = now; sampleMotion(); }
   adsService(now);
 
-  // ---- EDA at exactly 4 Hz ----
-  if (now - tEda < 250) return;
-  tEda += 250;
-  if (now - tEda > 1000) tEda = now;           // fell far behind (e.g. after a reset): resync
-  float rawUs = edaFrameRawUs();
-
-  switch (phase) {
-    case ZEROING: {
-      if (now - phaseStartMs >= 500 && !isnan(rawUs)) { zeroSum += rawUs; zeroN++; }   // skip the first 0.5 s
-      if (now - phaseStartMs < 3500) return;
-      edaZeroUs = zeroN ? zeroSum / zeroN : 0.0f;
-      zeroSum = 0; zeroN = 0;
-      Serial.printf("Zero: %.3f uS with nothing connected (subtracted from all EDA). Supply %.3f V.\n", edaZeroUs, supplyV);
-      if (edaZeroUs > 1.0f) Serial.println("  WARNING: high zero. Were the electrodes touching skin or each other? Send 'z' to redo.");
-      setPhase(WAIT_WEAR);
-      return;
-    }
-
-    case WAIT_WEAR: {
-      float irMean = irN ? irSum / irN : 0; uint32_t nS = irN; irSum = 0; irN = 0;
-      bool finger = irMean > IR_FINGER_MIN && irMean < IR_RAIL;
-      float g = edaSkinUs(rawUs);
-      bool edaOk = !isnan(g);
-      if (finger && edaOk) {
-        if (!wornSinceMs) wornSinceMs = now;
-        if (now - wornSinceMs >= 5000) { wornSinceMs = 0; startFeatures(); setPhase(WARMUP); }
-      } else {
-        wornSinceMs = 0;
-        static uint32_t lastHint = 0;
-        if (now - lastHint > 3000) {
-          lastHint = now;
-          if (nS == 0) Serial.printf("  waiting: NO SAMPLES from the MAX30100 (watchdog resets so far: %lu)\n", (unsigned long)ppgStalls);
-          else Serial.printf("  waiting: pulse finger %s (IR %.0f), EDA %s (%.3f uS above zero), temp %.2f C\n",
-                             finger ? "OK" : (irMean >= IR_RAIL ? "saturated" : "not detected"), irMean,
-                             edaOk ? "OK" : "no skin contact", rawUs - edaZeroUs, tempC);
-        }
-      }
-      return;
-    }
-    default: break;
+  if (Serial.available()) {
+    char c = Serial.read();
+    if (c == 'c') { ip_request_recalibration(&IP); Serial.println("Recalibration requested."); }
+    if (c == 'z') { zeroSum = 0; zeroN = 0; sketchPhase = ZEROING; phaseStartUs = now; startPipeline();
+                    Serial.println("\n[1/4] ZERO: keep the EDA electrodes OFF the skin and apart (3 s)..."); }
+    if (c == 'v') { csvOut = !csvOut; Serial.printf("CSV output %s\n", csvOut ? "on" : "off");
+                    if (csvOut) Serial.println("t_s,phase,cal_state,inference,reasons,hr_mean,eda_slope_rel,scr_count_rel,logit,"
+                                               "window_alert,smoothed_alert,alert_state,actuator,ppg_quality,n_beats,eda_mean_uS,"
+                                               "eda_range_uS,motion_sd_g,ppg_rate_hz,temp_C,ppg_contact_invalid,ppg_overflows,"
+                                               "ppg_timing_resyncs,eda_invalid,i2c_errors"); }
   }
 
-  // ---- WARMUP / CALIBRATING / RUNNING: feed the model front end ----
-  float eda = edaSkinUs(rawUs);
-  if (isnan(eda)) {
-    edaContactAll = false; eda = 0.0f;
-    if (phase == CALIBRATING) {                  // contact lost: these samples would corrupt the sigmas
-      Serial.println("EDA contact lost during calibration: restarting calibration.");
-      fe_cal_begin(&FE, CAL_S * FE_FS_EDA); setPhase(CALIBRATING);
-    }
-  }
-  if (phase == WARMUP && now - phaseStartMs >= WARMUP_S * 1000) {
-    fe_cal_begin(&FE, CAL_S * FE_FS_EDA);
-    setPhase(CALIBRATING);
-  }
-  if (phase == CALIBRATING) digitalWrite(PIN_ALERT, ((now / 250) % 8) == 0);   // short blink every 2 s
+  // ---- EDA tick: every 250 ms on the host clock, aligned to multiples of 250000 us ----
+  if (nextTickUs == 0) nextTickUs = (now / EDA_TICK_US + 1) * EDA_TICK_US;
+  if (now < nextTickUs) return;
+  int64_t tick = nextTickUs;
+  nextTickUs += EDA_TICK_US;
+  eda_sample s = edaFrameEnd();
+  // ticks missed by a stalled loop keep the EDA clock on host time: each is an invalid sample (filters restart)
+  int missed = 0;
+  while (now >= nextTickUs && missed < 40) { missed++; nextTickUs += EDA_TICK_US; }
+  if (now >= nextTickUs) nextTickUs = (now / EDA_TICK_US + 1) * EDA_TICK_US;
 
-  float irMean = irN ? irSum / irN : 0;
-  bool fingerOn = irMean > IR_FINGER_MIN && irMean < IR_RAIL;
-  fe_window w;
-  bool withhold = !fingerOn || !edaContactAll;
-  if (!fe_push_eda(&FE, eda, withhold, &w)) return;
-
-  // ---- one window every 5 s ----
-  if (phase == CALIBRATING && !FE.calibrating) {
-    if (FE.calibrated) {
-      Serial.printf("Calibration done: sigma_lp_cal %.6g, sigma_ph_cal %.6g (uS)\n", FE.sigma_lp_cal, FE.sigma_ph_cal);
-      Serial.println("  At rest, SCR should mostly read 0-3 per window. Persistent 6+ at rest = noisy EDA (contact/movement).");
-      setPhase(RUNNING);
-    } else {
-      Serial.println("Calibration INVALID (flat EDA?). Check electrodes; repeating calibration.");
-      fe_cal_begin(&FE, CAL_S * FE_FS_EDA);
-      setPhase(CALIBRATING);
-    }
+  if (sketchPhase == ZEROING) {
+    if (now - phaseStartUs >= 500000 && isfinite(s.raw_us)) { zeroSum += s.raw_us; zeroN++; }   // skip the first 0.5 s
+    if (now - phaseStartUs < 3500000) return;
+    edaCfg.zero_us = zeroN ? zeroSum / zeroN : 0.0f;
+    Serial.printf("Zero: %.3f uS with nothing connected (subtracted from all EDA). Supply %.3f V.\n", edaCfg.zero_us, supplyV);
+    if (edaCfg.zero_us > 1.0f) Serial.println("  WARNING: high zero. Were the electrodes touching skin or each other? Send 'z' to redo.");
+    Serial.println("[2/4] Put the EDA electrodes on the skin and a fingertip on the pulse sensor.");
+    sketchPhase = PIPELINE;
+    return;
   }
 
-  float accMean = accN ? accSum / accN : NAN;
-  float motionSd = accN > 1 ? sqrtf(fmaxf(0, accSq / accN - accMean * accMean)) : NAN;
-  if (phase == RUNNING) digitalWrite(PIN_ALERT, w.alert_smoothed);
-
-  const char *tag = phase == WARMUP ? "WARM" : phase == CALIBRATING ? "CAL " : "RUN ";
-  if (csvOut && phase == RUNNING) {
-    Serial.printf("%.0f,%.2f,%.5f,%.0f,%.4f,%d,%d,%.0f,%.4f,%.4f,%.2f,%.4f,%d\n", w.t_end_s, w.hr_mean, w.eda_slope_rel,
-                  w.scr_count_rel, w.z, w.alert, w.alert_smoothed, irMean, eda, w.eda_range, tempC, motionSd, withhold);
-  } else if (!csvOut) {
-    Serial.printf("[%s] t=%4.0f HR %5.1f slope %7.4f SCR %2.0f z %6.3f a %d SM %d | IR %5.0f EDA %.3f uS range %.3f | %.2f C | mot %.3f%s%s\n",
-                  tag, w.t_end_s, w.hr_mean, w.eda_slope_rel, w.scr_count_rel, w.z, w.alert, w.alert_smoothed,
-                  irMean, eda, w.eda_range, tempC, motionSd,
-                  !fingerOn ? "  [no finger / saturated: withheld]" : "",
-                  !edaContactAll ? "  [EDA contact lost: withheld]" : "");
+  ip_ppg_status ps; ip_ppg_status_from_frontend(&PPG, &ps);
+  for (int k = missed; k > 0; k--) {
+    eda_sample bad; bad.conductance_us = NAN; bad.raw_us = NAN; bad.invalid = EDA_INVALID_FEW_CONVERSIONS;
+    if (ip_push_eda(&IP, &bad, tick - (int64_t)k * EDA_TICK_US, &ps, &st)) report(st);
   }
-  irSum = 0; irN = 0; edaContactAll = true;
-  accSum = accSq = 0; accN = 0;
+  auralis_phase before = IP.phase;
+  if (ip_push_eda(&IP, &s, tick, &ps, &st)) {
+    report(st);
+    digitalWrite(PIN_ALERT, st.actuator_on ? HIGH : LOW);
+  }
+  if (IP.phase != before) {
+    if (IP.phase == AURALIS_PHASE_WARMUP && before == AURALIS_PHASE_WAIT_SIGNAL) Serial.println("[3/4] EDA contact: 60 s warm-up, sit still.");
+    if (IP.phase == AURALIS_PHASE_CALIBRATING) Serial.println("[3/4] CALIBRATION 300 s: sit still and relaxed, hand still, no talking.");
+    if (IP.phase == AURALIS_PHASE_RUNNING) Serial.println("[4/4] RUNNING. LED on = ACTIVE alert (valid windows only).");
+    if (IP.phase == AURALIS_PHASE_WARMUP && before == AURALIS_PHASE_CALIBRATING) Serial.println("Calibration interrupted or rejected: back to warm-up.");
+  }
+  if (IP.phase == AURALIS_PHASE_CALIBRATING) digitalWrite(PIN_ALERT, ((tick / EDA_TICK_US) % 8) == 0);   // blink every 2 s
+  else if (IP.phase != AURALIS_PHASE_RUNNING) digitalWrite(PIN_ALERT, LOW);
 }
