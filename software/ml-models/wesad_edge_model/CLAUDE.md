@@ -3,12 +3,22 @@
 Standing rules for all work in this folder.
 
 ## Project
-- Auralis wrist wearable: ESP32-WROOM-32E. Breadboard and perfboard prototypes: MAX30100 (PPG), ADS1115 EDA front
-  end (replacing the Grove GSR module), 10 kOhm NTC skin temperature on the ADS1115 (replacing the MAX30205),
-  MPU6500 (IMU, on a GY-521 board sold as MPU6050). Planned custom PCB: MAX30102 (PPG); no MAX30102 driver exists,
-  and a sensor change needs renewed sampling, signal-quality, feature-parity and physical validation.
+- Auralis wrist wearable. Hardware configuration:
+  - MCU: the current perfboard prototype uses the Seeed Studio XIAO ESP32-C3 (primary target); the planned custom
+    PCB uses an ESP32-C3; the generic ESP32 DevKit (ESP32-WROOM-32E, original breadboard) is retained as the backup
+    deployment target.
+  - PPG: MAX30100 now; MAX30102 planned for the custom PCB. No MAX30102 driver exists.
+  - IMU: MPU6500 now (on a GY-521 board sold as MPU6050); LSM6DS3TR-C planned for the custom PCB. No LSM6DS3TR-C
+    driver exists.
+  - Also on the prototypes: ADS1115 EDA front end (replacing the Grove GSR module) and a 10 kOhm NTC skin
+    temperature on the ADS1115 (replacing the MAX30205).
+  - A sensor or MCU change needs renewed sampling, signal-quality, feature-parity and physical validation.
+  - The actual perfboard GPIO assignments remain **unconfirmed**; the XIAO builds use a compile-test pin profile
+    with the actuator disabled (`firmware/esp32/auralis_model_d/board_config.h`).
+  - ESP32-C3 compatibility is **compile-verified only**; physical validation is pending.
   Details: "Hardware and paper alignment".
-- Goal: a stress detection model trained on public WESAD wrist (Empatica E4) data, later deployed on the ESP32.
+- Goal: a stress detection model trained on public WESAD wrist (Empatica E4) data, later deployed on the ESP32-C3
+  (XIAO perfboard; backup: ESP32 DevKit). Frozen Model D is unchanged by the hardware target.
 - WESAD stress = lab stressor (TSST), NOT panic or anxiety. Every report and plot says "stress detection".
   (External presentation material and the IEC proforma use "panic/anxiety" wording; this model does not support
   that claim.)

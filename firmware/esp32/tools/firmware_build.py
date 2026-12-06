@@ -1,0 +1,428 @@
+"""Reproducible builds of firmware/esp32/auralis_model_d (normal and diagnostic) with a build manifest.
+
+    python firmware/esp32/tools/firmware_build.py                         # XIAO ESP32-C3, both builds + manifest
+    python firmware/esp32/tools/firmware_build.py --mode diagnostic
+    python firmware/esp32/tools/firmware_build.py --board esp32_devkit    # legacy breadboard board
+    python firmware/esp32/tools/firmware_build.py --digest                # print the source digest only
+    python firmware/esp32/tools/firmware_build.py --list-ports            # arduino-cli board list (read-only)
+    python firmware/esp32/tools/firmware_build.py --print-upload-command --mode diagnostic --port COM5
+
+Boards (BOARDS below; each with a fully pinned FQBN, every menu option stated):
+  xiao_esp32c3   Seeed Studio XIAO ESP32-C3, perfboard prototype           PRIMARY (default)
+  esp32_devkit   generic ESP32 Dev Module, breadboard schematic v0.3       legacy, comparison builds only
+
+What it does
+  * checks the pinned toolchain (arduino-cli 1.6.0, core esp32:esp32 3.1.3) and that the board's expanded build
+    properties (MCU, CPU clock, flash mode / frequency / size, partitions, USB CDC) are the expected ones;
+  * computes the source digest: SHA-256 over the sketch's compiled source files (*.ino, *.h, *.c, *.cpp in the sketch
+    folder, sorted by name, LF line endings); its first 32 bits are compiled in as AURALIS_SOURCE_DIGEST and reported
+    by the firmware at boot, so device evidence can be tied to this manifest;
+  * reads the pin configuration the firmware is built with (board_config.h through the board's own preprocessor);
+  * compiles each build with --warnings all into firmware/esp32/build/<board>/<mode>/ (gitignored) and fails on any
+    compiler warning;
+  * writes firmware/esp32/build/<board>/build_manifest.json: firmware, model and reference identities, board, pin
+    profile, toolchain and compiler versions, flash / static RAM use (compile-time figures, not runtime
+    measurements), model parameter bytes, artifact hashes and the git commit / working-tree state.
+
+It never uploads or flashes. --print-upload-command only PRINTS the command for a person to run after approval.
+Standard library only.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+SKETCH = ROOT / "firmware" / "esp32" / "auralis_model_d"
+BUILD_ROOT = ROOT / "firmware" / "esp32" / "build"
+REFERENCE = ROOT / "firmware" / "esp32" / "verification" / "device_reference_v1.json"
+PINNED = {"cli": "1.6.0", "core": "esp32:esp32", "core_version": "3.1.3"}
+BOARDS = {
+    "xiao_esp32c3": {
+        "label": "Seeed Studio XIAO ESP32-C3", "role": "primary (perfboard prototype)",
+        "fqbn": "esp32:esp32:XIAO_ESP32C3",
+        "options": {"CDCOnBoot": "default", "PartitionScheme": "default", "CPUFreq": "160", "FlashMode": "qio",
+                    "FlashFreq": "80", "FlashSize": "4M", "UploadSpeed": "921600", "DebugLevel": "none",
+                    "EraseFlash": "none"},
+        "expect": {"build.board": "XIAO_ESP32C3", "build.mcu": "esp32c3", "build.f_cpu": "160000000L",
+                   "build.boot": "qio", "build.flash_freq": "80m", "build.flash_size": "4MB",
+                   "build.partitions": "default", "build.cdc_on_boot": "1",
+                   "compiler.c.cmd": "riscv32-esp-elf-gcc"},
+        "architecture": "RISC-V RV32IMC, single core, no FPU (float32 in software)",
+        "serial": "native USB Serial/JTAG controller, CDC on boot (GPIO18/19)",
+    },
+    "esp32_devkit": {
+        "label": "generic ESP32 Dev Module", "role": "legacy (breadboard schematic v0.3)",
+        "fqbn": "esp32:esp32:esp32",
+        "options": {"JTAGAdapter": "default", "PSRAM": "disabled", "PartitionScheme": "default", "CPUFreq": "240",
+                    "FlashMode": "qio", "FlashFreq": "80", "FlashSize": "4M", "UploadSpeed": "921600",
+                    "LoopCore": "1", "EventsCore": "1", "DebugLevel": "none", "EraseFlash": "none",
+                    "ZigbeeMode": "default"},
+        "expect": {"build.board": "ESP32_DEV", "build.mcu": "esp32", "build.f_cpu": "240000000L",
+                   "build.boot": "qio", "build.flash_freq": "80m", "build.flash_size": "4MB",
+                   "build.partitions": "default", "compiler.c.cmd": "xtensa-esp32-elf-gcc"},
+        "architecture": "Xtensa LX6, dual core, single-precision FPU",
+        "serial": "UART0 through the DevKit's USB-UART bridge",
+    },
+}
+DEFAULT_BOARD = "xiao_esp32c3"
+SOURCE_SUFFIXES = (".ino", ".h", ".c", ".cpp")
+MODES = ("normal", "diagnostic")
+WARNING_RE = re.compile(r"\bwarning:", re.IGNORECASE)
+SIZE_RE = {"flash": re.compile(r"Sketch uses (\d+) bytes .*?Maximum is (\d+) bytes"),
+           "ram": re.compile(r"Global variables use (\d+) bytes .*?Maximum is (\d+) bytes")}
+PARAM_RE = re.compile(r"static const auralis_real (AURALIS_\w+)(?:\[(\w+)\])?\s*=")
+MODEL_SYMBOLS = ("AURALIS_WEIGHTS", "AURALIS_BIAS", "AURALIS_IMPUTER_MEDIANS", "AURALIS_THRESHOLD_OP1",
+                 "AURALIS_LOGIT_THRESHOLD_OP1")
+PIN_MACROS = ("AURALIS_BOARD_ID", "AURALIS_PIN_PROFILE", "AURALIS_PINS_CONFIRMED", "AURALIS_PIN_SDA",
+              "AURALIS_PIN_SCL", "AURALIS_PIN_ALERT", "AURALIS_PIN_PPG_INT", "AURALIS_PIN_MPU_INT")
+
+
+# ---------------------------------------------------------------- pure functions (unit-tested on the host)
+def fqbn(board: str) -> str:
+    """Fully specified FQBN: every board menu option stated, so a changed core default cannot change the build."""
+    b = BOARDS[board]
+    return b["fqbn"] + ":" + ",".join(f"{k}={v}" for k, v in b["options"].items())
+
+
+def board_property_mismatches(board: str, props: dict) -> list:
+    """Expected build properties of the board that the expanded arduino-cli properties do not match."""
+    return [(k, want, props.get(k)) for k, want in BOARDS[board]["expect"].items() if props.get(k) != want]
+
+
+def parse_properties(text: str) -> dict:
+    return dict(ln.split("=", 1) for ln in text.splitlines() if "=" in ln)
+
+
+def parse_pin_macros(text: str) -> dict:
+    """Pin configuration from preprocessor output (gcc -E -dM of board_config.h). Integers stay integers."""
+    found = {}
+    for ln in text.splitlines():
+        m = re.match(r"#define (\w+) (.+)$", ln.strip())
+        if m and m.group(1) in PIN_MACROS:
+            v = m.group(2).strip()
+            while v.startswith("(") and v.endswith(")"):
+                v = v[1:-1].strip()
+            found[m.group(1)] = v[1:-1] if v.startswith('"') else int(v)
+    missing = [k for k in PIN_MACROS if k not in found]
+    if missing:
+        raise ValueError(f"board_config.h did not define {missing}")
+    pin = lambda k: found[k] if found[k] >= 0 else None
+    return {"board": found["AURALIS_BOARD_ID"], "profile": found["AURALIS_PIN_PROFILE"],
+            "confirmed": bool(found["AURALIS_PINS_CONFIRMED"]), "sda": pin("AURALIS_PIN_SDA"),
+            "scl": pin("AURALIS_PIN_SCL"), "alert": pin("AURALIS_PIN_ALERT"),
+            "ppg_int": pin("AURALIS_PIN_PPG_INT"), "mpu_int": pin("AURALIS_PIN_MPU_INT")}
+
+
+def actuator_state(mode: str, pins: dict) -> str:
+    if pins.get("alert") is None:
+        return "disabled: no alert pin configured (board_config.h)"
+    if mode == "diagnostic":
+        return f"disabled at compile time (setAlertOutput holds GPIO{pins['alert']} LOW)"
+    return f"enabled on GPIO{pins['alert']} (valid-window alerts only)"
+
+
+def source_files(sketch: Path = SKETCH) -> list:
+    """Files the Arduino builder compiles from the sketch folder (top level only; test/ is not compiled)."""
+    return sorted((p for p in sketch.iterdir() if p.is_file() and p.suffix in SOURCE_SUFFIXES), key=lambda p: p.name)
+
+
+def normalised_bytes(path: Path) -> bytes:
+    return path.read_bytes().replace(b"\r\n", b"\n")
+
+
+def source_digest(files) -> tuple:
+    """SHA-256 over (name, length, LF-normalised content) of each file in order. Returns (hex, per-file list)."""
+    h, per = hashlib.sha256(), []
+    for p in files:
+        data = normalised_bytes(p)
+        h.update(p.name.encode("utf-8") + b"\0" + str(len(data)).encode("ascii") + b"\0" + data)
+        per.append({"file": p.name, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)})
+    return h.hexdigest(), per
+
+
+def build_defines(mode: str, digest32: str) -> str:
+    if mode not in MODES:
+        raise ValueError(mode)
+    d = [f"-DAURALIS_SOURCE_DIGEST=0x{digest32}u"]
+    if mode == "diagnostic":
+        d.insert(0, "-DAURALIS_DIAGNOSTIC_BUILD=1")
+    return " ".join(d)
+
+
+def count_warnings(text: str) -> list:
+    return [ln for ln in text.splitlines() if WARNING_RE.search(ln)]
+
+
+def parse_sizes(text: str) -> dict:
+    out = {}
+    for k, rx in SIZE_RE.items():
+        m = rx.search(text)
+        if m:
+            out[f"{k}_bytes"], out[f"{k}_max_bytes"] = int(m.group(1)), int(m.group(2))
+    return out
+
+
+def model_parameter_bytes(header_text: str) -> dict:
+    """Bytes of the frozen model's stored constants (float32 on the ESP32), from stress_lr_D_w30.h."""
+    n_feat = int(re.search(r"#define AURALIS_N_FEATURES\s+(\d+)", header_text).group(1))
+    out = {}
+    for name, dim in PARAM_RE.findall(header_text):
+        count = 1 if not dim else (n_feat if dim == "AURALIS_N_FEATURES" else int(dim))
+        out[name] = 4 * count
+    return {"constants": out, "total_bytes": sum(out.values()), "dtype": "float32"}
+
+
+def firmware_version(identity_text: str) -> str:
+    return re.search(r'#define AURALIS_FIRMWARE_VERSION\s+"([^"]+)"', identity_text).group(1)
+
+
+def build_dir(board: str, mode: str) -> Path:
+    return BUILD_ROOT / board / mode
+
+
+def upload_command(cli: str, config, board: str, mode: str, port: str) -> list:
+    cmd = [cli]
+    if config:
+        cmd += ["--config-file", str(config)]
+    return cmd + ["upload", "--fqbn", fqbn(board), "--port", port, "--input-dir", str(build_dir(board, mode)),
+                  str(SKETCH)]
+
+
+# ---------------------------------------------------------------- toolchain
+def find_cli(explicit=None) -> str:
+    cands = [explicit, os.environ.get("AURALIS_ARDUINO_CLI")]
+    la = os.environ.get("LOCALAPPDATA")
+    if la:
+        cands.append(str(Path(la) / "auralis-toolchain" / "arduino-cli" / PINNED["cli"] / "arduino-cli.exe"))
+    cands.append(shutil.which("arduino-cli"))
+    for c in cands:
+        if c and Path(c).is_file():
+            return c
+    raise SystemExit("arduino-cli not found: pass --cli or set AURALIS_ARDUINO_CLI")
+
+
+def find_config(explicit=None):
+    for c in (explicit, os.environ.get("AURALIS_ARDUINO_CONFIG"),
+              str(Path(os.environ["LOCALAPPDATA"]) / "auralis-toolchain" / "arduino-cli.yaml")
+              if os.environ.get("LOCALAPPDATA") else None):
+        if c and Path(c).is_file():
+            return Path(c)
+    return None
+
+
+def run(cmd, check=True, env=None) -> subprocess.CompletedProcess:
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
+    if check and r.returncode != 0:
+        raise SystemExit(f"command failed ({r.returncode}): {' '.join(map(str, cmd))}\n{r.stdout}\n{r.stderr}")
+    return r
+
+
+def cli_base(cli, config) -> list:
+    return [cli] + (["--config-file", str(config)] if config else [])
+
+
+def _tool(pmap: dict, key: str, default: str) -> Path:
+    return Path(pmap.get("compiler.path", "")) / (pmap.get(key, default) + (".exe" if os.name == "nt" else ""))
+
+
+def toolchain_info(cli, config, board) -> dict:
+    base = cli_base(cli, config)
+    ver = json.loads(run(base + ["version", "--json"]).stdout)
+    cli_ver = ver.get("VersionString") or ver.get("version_string") or ver.get("version")
+    cores = json.loads(run(base + ["core", "list", "--json"]).stdout)
+    plats = cores.get("platforms", cores) if isinstance(cores, dict) else cores
+    core_ver = None
+    for p in plats or []:
+        pid = p.get("id") or p.get("metadata", {}).get("id")
+        if pid == PINNED["core"]:
+            core_ver = p.get("installed_version") or p.get("installed")
+    pmap = parse_properties(run(base + ["compile", "--fqbn", fqbn(board), "--show-properties=expanded",
+                                        str(SKETCH)]).stdout)
+    gcc, gxx = _tool(pmap, "compiler.c.cmd", "gcc"), _tool(pmap, "compiler.cpp.cmd", "g++")
+    gcc_ver = run([str(gcc), "--version"]).stdout.splitlines()[0] if gcc.is_file() else None
+    shown = ("build.board", "build.mcu", "build.f_cpu", "build.boot", "build.flash_mode", "build.flash_freq",
+             "build.flash_size", "build.partitions", "build.cdc_on_boot", "upload.maximum_size",
+             "upload.maximum_data_size")
+    return {"arduino_cli": cli_ver, "core": PINNED["core"], "core_version": core_ver, "fqbn": fqbn(board),
+            "compiler": gcc_ver, "compiler_path_name": gcc.name,
+            "idf_libs": Path(pmap.get("compiler.sdk.path", "")).parent.name or None,
+            "board_properties": {k: pmap.get(k) for k in shown},
+            "board_property_mismatches": board_property_mismatches(board, pmap),
+            "host": f"{platform.system()} {platform.release()} {platform.machine()}", "_gcc": gcc, "_gxx": gxx,
+            "_board_macro": "ARDUINO_" + pmap.get("build.board", "")}
+
+
+def pin_configuration(gxx: Path, board_macro: str) -> dict:
+    """board_config.h as the firmware sees it: the board's C++ preprocessor with the board's Arduino macro."""
+    r = run([str(gxx), "-E", "-dM", "-x", "c++", f"-D{board_macro}", str(SKETCH / "board_config.h")], check=False)
+    if r.returncode != 0:
+        raise SystemExit(f"board_config.h rejected for {board_macro}:\n{r.stderr}")
+    return parse_pin_macros(r.stdout)
+
+
+def nm_model_symbols(gcc: Path, elf: Path) -> dict:
+    nm = gcc.with_name(gcc.name.replace("gcc", "nm"))
+    if not nm.is_file() or not elf.is_file():
+        return {"status": "not available"}
+    out = run([str(nm), "-S", "--defined-only", str(elf)], check=False).stdout
+    found = {}
+    for ln in out.splitlines():
+        parts = ln.split()
+        if len(parts) == 4 and parts[3] in MODEL_SYMBOLS:
+            found[parts[3]] = found.get(parts[3], 0) + int(parts[1], 16)
+    return {"status": "ok", "symbols": found,
+            "note": "constants the compiler folded into code (no symbol) do not appear; see model_parameters"}
+
+
+def git_state() -> dict:
+    head = run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], check=False).stdout.strip() or None
+    branch = run(["git", "-C", str(ROOT), "rev-parse", "--abbrev-ref", "HEAD"], check=False).stdout.strip() or None
+    dirty = run(["git", "-C", str(ROOT), "status", "--porcelain", "--", str(SKETCH.relative_to(ROOT))], check=False).stdout
+    return {"commit": head, "branch": branch, "sketch_dirty": bool(dirty.strip()),
+            "note": "sketch_dirty: the sketch folder differs from the commit; the source digest identifies the files"}
+
+
+def file_hashes(path: Path) -> dict:
+    data = path.read_bytes()
+    return {"file": path.name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+            "md5": hashlib.md5(data).hexdigest()}
+
+
+def source_date_epoch() -> int:
+    """Commit time of HEAD. GCC uses SOURCE_DATE_EPOCH for __DATE__ / __TIME__ (the core's chip report embeds them),
+    so clean builds of the same commit and toolchain give the same binary."""
+    out = run(["git", "-C", str(ROOT), "log", "-1", "--format=%ct"], check=False).stdout.strip()
+    return int(out) if out.isdigit() else 0
+
+
+def compile_mode(cli, config, board, mode, digest32, pins, clean=False, epoch=0) -> dict:
+    out_dir = build_dir(board, mode)
+    cmd = cli_base(cli, config) + ["compile", "--fqbn", fqbn(board), "--warnings", "all", "--build-path", str(out_dir),
+                                   "--build-property", f"build.defines={build_defines(mode, digest32)}"]
+    cmd += (["--clean"] if clean else []) + [str(SKETCH)]
+    r = run(cmd, check=False, env={**os.environ, "SOURCE_DATE_EPOCH": str(epoch)})
+    text = r.stdout + "\n" + r.stderr
+    warnings = count_warnings(text)
+    res = {"mode": mode, "defines": build_defines(mode, digest32), "clean": clean, "source_date_epoch": epoch,
+           "returncode": r.returncode,
+           "warnings": len(warnings), "warning_lines": warnings[:50], **parse_sizes(text),
+           "actuator": actuator_state(mode, pins)}
+    if r.returncode != 0:
+        res["error_tail"] = text[-4000:]
+        return res
+    res["artifacts"] = [file_hashes(out_dir / f"auralis_model_d.ino.{ext}") for ext in ("bin", "elf")
+                        if (out_dir / f"auralis_model_d.ino.{ext}").is_file()]
+    return res
+
+
+# ---------------------------------------------------------------- main
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--board", choices=tuple(BOARDS), default=DEFAULT_BOARD)
+    ap.add_argument("--mode", choices=MODES + ("both",), default="both")
+    ap.add_argument("--cli")
+    ap.add_argument("--config")
+    ap.add_argument("--digest", action="store_true", help="print the source digest and exit")
+    ap.add_argument("--list-ports", action="store_true", help="run 'arduino-cli board list' (read-only)")
+    ap.add_argument("--print-upload-command", action="store_true", help="print (never run) the upload command")
+    ap.add_argument("--port", default="<PORT>")
+    ap.add_argument("--clean", action="store_true", help="rebuild everything (core included) from scratch")
+    ap.add_argument("--allow-toolchain-mismatch", action="store_true")
+    a = ap.parse_args(argv)
+
+    files = source_files()
+    digest, per_file = source_digest(files)
+    digest32 = digest[:8]
+    if a.digest:
+        print(digest32, digest)
+        return 0
+    cli = find_cli(a.cli)
+    config = find_config(a.config)
+    if a.list_ports:
+        print(run(cli_base(cli, config) + ["board", "list"], check=False).stdout)
+        return 0
+    if a.print_upload_command:
+        mode = "diagnostic" if a.mode == "both" else a.mode
+        print("# NOT EXECUTED. Run manually only after approval, with the board and port verified (see the guide):")
+        print(" ".join(f'"{c}"' if " " in str(c) else str(c) for c in upload_command(cli, config, a.board, mode, a.port)))
+        return 0
+
+    tc = toolchain_info(cli, config, a.board)
+    gcc, gxx, board_macro = tc.pop("_gcc"), tc.pop("_gxx"), tc.pop("_board_macro")
+    mismatch = [k for k, want in (("arduino_cli", PINNED["cli"]), ("core_version", PINNED["core_version"]))
+                if tc.get(k) != want]
+    if tc["board_property_mismatches"]:
+        mismatch.append("board_properties")
+    if mismatch and not a.allow_toolchain_mismatch:
+        print(f"toolchain or board configuration differs from the pinned one: {mismatch} "
+              f"{tc['board_property_mismatches']}", file=sys.stderr)
+        return 2
+    pins = pin_configuration(gxx, board_macro)
+    if pins["board"] != a.board:
+        print(f"board_config.h selected profile {pins['board']!r} for {a.board!r}", file=sys.stderr)
+        return 2
+
+    ref = json.loads(REFERENCE.read_text(encoding="utf-8"))
+    header = (SKETCH / "stress_lr_D_w30.h").read_text(encoding="utf-8")
+    bdef = BOARDS[a.board]
+    manifest = {
+        "schema": "auralis.firmware-build-manifest", "version": 2,
+        "firmware": {"name": "auralis_model_d", "version": firmware_version((SKETCH / "firmware_identity.h").read_text(encoding="utf-8"))},
+        "board": {"id": a.board, "label": bdef["label"], "role": bdef["role"], "fqbn": fqbn(a.board),
+                  "architecture": bdef["architecture"], "serial": bdef["serial"], "arduino_macro": board_macro},
+        "pins": {**pins, "note": "confirmed=false: compile-test or schematic configuration, not physically approved"},
+        "source_digest": digest, "source_digest32": digest32, "source_files": per_file,
+        "model": {"config": "D", "features": ["hr_mean", "eda_slope_rel", "scr_count_rel"], "window_s": 30, "step_s": 5,
+                  "fs_bvp_hz": 64, "fs_eda_hz": 4, "arithmetic": "float32", "smoothing": "4 of 5",
+                  "model_digest": ref["model_digest"], "parameters": model_parameter_bytes(header),
+                  "model_header_sha256": hashlib.sha256(normalised_bytes(SKETCH / "stress_lr_D_w30.h")).hexdigest()},
+        "reference_digest": ref["digest"], "toolchain": tc, "toolchain_mismatch": mismatch, "git": git_state(),
+        "builds": {},
+        "notes": ["flash_bytes / ram_bytes are compile-time figures from the linker (static allocation only); heap, "
+                  "stack and latency are runtime measurements reported by the diagnostic firmware",
+                  "the .bin md5 can be compared with the diagnostic firmware's identity record (app_md5); this and "
+                  "the source digest are build-consistency checks, not proof of which physical device produced a log",
+                  "nothing was uploaded or flashed by this tool"],
+    }
+    epoch = source_date_epoch()
+    modes = MODES if a.mode == "both" else (a.mode,)
+    ok = True
+    print(f"board {a.board} ({fqbn(a.board)}); pin profile {pins['profile']}, "
+          f"{'confirmed' if pins['confirmed'] else 'NOT confirmed'}: SDA {pins['sda']}, SCL {pins['scl']}, "
+          f"alert {pins['alert'] if pins['alert'] is not None else 'disabled'}")
+    for mode in modes:
+        print(f"compiling {mode} ...", flush=True)
+        b = compile_mode(cli, config, a.board, mode, digest32, pins, a.clean, epoch)
+        if b["returncode"] == 0:
+            b["model_symbols"] = nm_model_symbols(gcc, build_dir(a.board, mode) / "auralis_model_d.ino.elf")
+        manifest["builds"][mode] = b
+        state = "OK" if b["returncode"] == 0 and b["warnings"] == 0 else "FAILED"
+        ok &= state == "OK"
+        print(f"  {mode}: {state}, warnings {b['warnings']}, flash {b.get('flash_bytes')} / {b.get('flash_max_bytes')} B, "
+              f"static RAM {b.get('ram_bytes')} / {b.get('ram_max_bytes')} B")
+        for w in b["warning_lines"][:10]:
+            print("   ", w)
+        if b["returncode"] != 0:
+            print(b.get("error_tail", ""))
+    out = BUILD_ROOT / a.board / "build_manifest.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if a.mode != "both" and out.is_file():                 # keep the other build's entry
+        old = json.loads(out.read_text(encoding="utf-8"))
+        if old.get("source_digest") == digest:
+            manifest["builds"] = {**old.get("builds", {}), **manifest["builds"]}
+    out.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    print(f"source digest {digest32}; manifest {out.relative_to(ROOT)}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

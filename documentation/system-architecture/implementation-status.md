@@ -30,11 +30,16 @@ detect panic attacks or anxiety disorders, its score is not a probability, and i
 | Firmware v0.3 front end (ADS1115 EDA, NTC), merged into `main` 2026-12-06 | Conversions host-verified; ADS1115 circuit not built | `eda-front-end-v03-integration.md` |
 | **Embedded signal-quality and inference-safety pipeline** (own MAX30100 driver, sample-clock estimation, EDA frame checks, window gating, calibration rules, alert policy) | Host-verified (synthetic unit and mutation checks; WESAD replay parity); ESP32 build compiles without warnings; **not run on the ESP32** | `embedded-signal-quality-pipeline.md`; branch `feature/embedded-signal-quality-pipeline` |
 | Signal-quality gate on the device | Host-verified: the `src/predict.py` rules, the flat/railed check (G1) and acquisition-integrity checks. The periodicity checks (G2/G3) are deliberately absent | same, section 5 |
-| Inference latency, stack, heap and loop timing on ESP32 | Not measured | flash and static RAM are compiler figures (332,832 B / 64,312 B) |
-| Haptic alert (ERM motor, MOSFET) | Planned; schematic only | alert is an LED on GPIO25; integration unverified |
+| **ESP32 deployment and benchmarking infrastructure** (reproducible normal and diagnostic builds with a manifest; on-device parity harness; latency benchmarks; sensor, fault and soak diagnostics; evidence parser; telemetry contract v1) | Host-verified (2026-12-07); both builds compile without warnings for both boards; **not run on any board** | `esp32-deployment-and-validation.md`; device steps: `../setup-guides/esp32-hardware-validation-guide.md` |
+| **Seeed Studio XIAO ESP32-C3 as the primary target** (perfboard prototype; pinned FQBN, board profiles in `board_config.h`, RISC-V cycle-counter timing with a run-time check, USB CDC serial handling) | **Compile-verified only** (2026-12-07): normal and diagnostic builds, 0 warnings, byte-identical clean builds. Nothing has run on the ESP32-C3 | perfboard wiring **not confirmed**: compile-test I2C pins GPIO6/7, actuator disabled |
+| Generic ESP32 DevKit (legacy breadboard) | Compile-verified only; kept for comparison builds | breadboard schematic v0.3 pins (21 / 22 / 25) |
+| Inference latency, stack, heap and loop timing on the ESP32-C3 (and ESP32) | Not measured; the diagnostic firmware measures them. On the C3 float32 runs in software (no FPU) | compile-time figures (2026-12-07, digest `68069868`): XIAO normal 321,556 B flash / 55,944 B static RAM, diagnostic 378,090 B / 103,328 B; DevKit normal 334,360 / 64,344 B, diagnostic 382,216 / 111,896 B |
+| Haptic alert (ERM motor, MOSFET) | Planned; schematic only | breadboard: LED on GPIO25 (no GPIO25 on the ESP32-C3); XIAO: no actuator pin configured until its wiring and driver are confirmed |
 | Event button, battery sense, charger | Planned; schematic and BOM only | |
-| Bluetooth Low Energy link | Planned; per-window status record defined (`inference_status.h`) | |
-| Calibration storage across power cycles, task watchdog, endurance test | Planned | |
+| Bluetooth Low Energy link | Planned (not linked); per-window telemetry contract v1 defined and validated on synthetic fixtures. On the C3 it would share the single core and 400 KB SRAM: size and timing effect to be measured | `telemetry/telemetry-contract-v1.md` |
+| Calibration storage across power cycles | Planned | |
+| Task watchdog for the loop task | Assessed, not enabled; behaviour preserved in this milestone; reset reason reported at boot. C3-compatible watchdog integration, safe reset recovery and actuator fail-safe are requirements for the next reliability milestone | `esp32-deployment-and-validation.md` section 8.1 |
+| Endurance test (120 min bench soak) | Implemented, not run | diagnostic firmware command `s 120` |
 | Backend, dashboard, mobile application | Planned (placeholder folders) | |
 | Custom PCB | Planned | schematic script and BOM exist; no KiCad capture |
 
@@ -56,14 +61,17 @@ detect panic attacks or anxiety disorders, its score is not a probability, and i
   sensitivity (paired mean difference -0.052, 95 % CI [-0.093, -0.018]; 11 of 15 subjects worse, none better), loses 1
   of 15 stress episodes, splits alerts into more events and leaves the false-alarm rate essentially unchanged. Whether
   that cost is acceptable on the fingertip prototype is unknown.
+- Fixed on the deployment branch (host-verified only): after a loop stall the sketch pushed missed EDA periods with
+  timestamps earlier than the tick already processed, and windows closed by them did not update the alert output.
 - Unvalidated configuration and design values: the PPG contact level, the PPG polarity on the prototype, the EDA
   conversion and zero step, the 60 s warm-up, the recalibration policy and the alert persistence and suspension.
 
 ## Unresolved hardware questions
 - **Device-run record.** `NOTES.md` records developer bench runs of the v0.2 firmware on 2026-11-12 (plausible resting
   heart rate; 8-14 EDA responses per window at rest from GSR noise). Nothing from v0.3 or the pipeline branch has run on
-  the ESP32. Neither record is a validation.
-- Physical state of the v0.3 build (the hardware is held by a teammate).
+  the ESP32 or the ESP32-C3. Neither record is a validation.
+- Physical state of the v0.3 build and the XIAO ESP32-C3 perfboard wiring: I2C GPIOs, INT lines, actuator and its
+  driver (the hardware is held by a teammate; checklist in the hardware validation guide, stage A).
 - Whether the haptic driver is assembled.
 - Delivered MAX30100 sample rate (the data sheet gives no accuracy figure).
 - Thermistor B value and temperature offset (not stated by the seller; needs a reference thermometer).

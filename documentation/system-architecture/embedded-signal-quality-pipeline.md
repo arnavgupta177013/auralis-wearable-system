@@ -47,7 +47,7 @@ MPU6500 |acc| --(sketch: Wire)---------------------------------------------->|  
 | `inference_status.h` (new) | per-window status record, reason, calibration and state codes, diagnostic counters (integration interface) |
 | `signal_quality_checks.h` (new) | thresholds with their sources, the G1 rule |
 | `auralis_features.h` (extended) | validity-aware split API (`fe_push_eda_sample`, `fe_push_eda_invalid`, `fe_compute_window`, filter resets, run counters). The original `fe_push_eda` path is kept and is bit-identical (unit check `compat`) |
-| `auralis_model_d.ino` (rewritten) | hardware glue: own MAX30100 register driver, ADS1115 scheduler, MPU6500, serial status, LED |
+| `auralis_model_d.ino` (rewritten) | hardware glue: own MAX30100 register driver, ADS1115 scheduler, MPU6500, serial status, LED. Since 2026-12-06 also the diagnostic build switch and the EDA tick schedule (`acquisition_schedule.h`), see [esp32-deployment-and-validation.md](esp32-deployment-and-validation.md) |
 | `stress_lr_D_w30.h`, `dsp_consts.h` | **unchanged** (byte-equality and SHA-256 asserted by tests) |
 | `test/pipeline_unit_tests.c`, `test/pipeline_replay.c` (new) | synthetic unit checks; WESAD replay, emulated MAX30100 acquisition and the peak-tie harness |
 
@@ -352,6 +352,10 @@ This measures the resampling and clock layer on real pulse shapes. **It says not
 fingertip site or skin contact.**
 
 ### 9.4 ESP32 build (compile only; nothing flashed)
+Update 2026-12-06: builds now go through `firmware/esp32/tools/firmware_build.py`, which produces a normal and a
+diagnostic build and a manifest. Current figures: normal 333,964 B flash / 64,344 B static RAM; diagnostic 381,136 B /
+111,888 B; 0 warnings each. Details in [esp32-deployment-and-validation.md](esp32-deployment-and-validation.md),
+section 3. The original figures for this branch follow.
 - **Toolchain:** arduino-cli 1.6.0, core esp32:esp32 3.1.3 (xtensa gcc esp-13.2.0), FQBN `esp32:esp32:esp32`, default
   options, `--warnings all`.
 - **Result:** 0 warnings. Flash 332,832 B (25 % of 1,310,720). Static RAM 64,312 B (19 % of 327,680). Clean rebuild
@@ -365,8 +369,8 @@ fingertip site or skin contact.**
 |---|---|---|
 | flash / static RAM of the sketch | 332,832 B / 64,312 B (was 325,936 B / 53,072 B with MAX30100lib and the old front end) | measured (compiler report) |
 | state sizes on the host (x64) | `inference_pipeline` 9,608 B, `ppg_frontend` 9,944 B, `fe_state` 9,280 B | measured on PC; ESP32 sizes differ (32-bit) |
-| stack and heap use on the ESP32 | none | not measured |
-| per-window compute time, loop timing, I2C bus load on the ESP32 | none | not measured |
+| stack and heap use on the ESP32 | none | not measured (the diagnostic firmware reports them; no device log yet) |
+| per-window compute time, loop timing, I2C bus load on the ESP32 | none | not measured (diagnostic benchmarks defined in `esp32-deployment-and-validation.md` section 6; no device log yet) |
 | MAX30100 delivered sample rate | none | not measured (no data-sheet figure); estimator checked on simulation only |
 | PPG polarity, contact level, false-flag rate of G1 on MAX30100 data | none | not measured |
 | EDA conductance accuracy (known-resistor test) | none | not measured |
@@ -536,11 +540,14 @@ non-stress windows.
 
 ## 12. Remaining validation before any deployment claim
 Bench work, no participants:
+The diagnostic firmware and the hardware validation guide (`../setup-guides/esp32-hardware-validation-guide.md`)
+now implement steps 1 to 4. None of them has been run.
 1. Flash the sketch only with approval. Check the serial status, the measured sample rate, FIFO behaviour (no
    overflows at the 20 ms poll) and I2C error counts over hours.
 2. EDA known-resistor test of the conversion and the zero step.
 3. Measure stack, heap, loop and window compute time on the ESP32.
-4. Long-run endurance and a task watchdog (not implemented).
+4. Long-run endurance (120 min bench soak). The loop task is not subscribed to the task watchdog; that is a team
+   decision (deployment document, section 8).
 
 Decisions for the project team (not made here): whether the PPG quality rule is too strict for deployment (it removed 62
 of 68 window alerts that were true stress windows on WESAD), and whether an alert should survive a short withheld

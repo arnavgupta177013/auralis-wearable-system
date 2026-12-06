@@ -8,6 +8,8 @@ Environment: Windows 11, MSVC 2022 (`cl /O2 /fp:precise /W4 /WX`), Python 3.11.6
 with esp32:esp32 3.1.3. Branch `feature/embedded-signal-quality-pipeline` from `main` at 896b54b (uncommitted working tree).
 Commands are run from `software/ml-models/wesad_edge_model/`.
 
+Later results (ESP32 builds, device harness on the host, test tiers with 242 tests): `esp32-deployment-test-record.md`.
+
 ## 1. Synthetic unit checks: `pipeline_unit_tests all` (built by `tests/embedded_build.py`)
 ```
 PASS max30100_fifo_empty
