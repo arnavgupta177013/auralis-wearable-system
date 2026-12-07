@@ -53,6 +53,7 @@ def _c_names(header: str, table: str) -> list:
 class ReliabilityUnitGroups(unittest.TestCase):
     # exact number of CHECK statements per group (a smaller count means checks were silently skipped)
     MIN_CHECKS = {"state": 31, "calibration": 24, "sensors": 13, "watchdog": 20, "alerts": 34, "actuator": 15,
+                  "timer": 27,
                   "integration": 2, "invariants": 10, "flat-ppg": 11,
                   "integrity": 37}
 
@@ -85,6 +86,9 @@ class ReliabilityUnitGroups(unittest.TestCase):
     def test_actuator_fail_safe(self):
         self._group("actuator")
 
+    def test_actuator_off_timer_fail_safe(self):
+        self._group("timer")
+
     def test_reliability_layer_leaves_pipeline_outputs_bit_identical(self):
         self._group("integration")
 
@@ -115,6 +119,39 @@ class ReliabilityUnitGroups(unittest.TestCase):
         pulse = next(i for i in r["info"] if i.startswith("integrity_pulse_chain"))
         self.assertLess(float(re.search(r"max_ratio ([\d.]+)", null).group(1)), 1.0, null)
         self.assertGreater(float(re.search(r"min_ratio ([\d.]+)", pulse).group(1)), 1.0, pulse)
+
+
+@host_compiler
+class ActuatorGlue(unittest.TestCase):
+    """The production actuator code of the sketch with a fake esp_timer and GPIO, under the real board_config.h."""
+
+    NORMAL = {"normal": 5, "create_fail": 3, "start_fail": 3, "stop_fail": 3, "stop_not_running_early": 2,
+              "stop_after_expiry": 2, "stale_callback": 2, "cap_trip": 3, "expiry_while_arming": 1,
+              "reboot_recovery": 2}
+    HELD = {"devkit_default": ("ARDUINO_ESP32_DEV", "AURALIS_DIAGNOSTIC_BUILD=0"),
+            "devkit_diagnostic": ("ARDUINO_ESP32_DEV", "AURALIS_DIAGNOSTIC_BUILD=1"),
+            "devkit_led_diagnostic": ("ARDUINO_ESP32_DEV", "AURALIS_DIAGNOSTIC_BUILD=1",
+                                      "AURALIS_DEVKIT_ACTUATOR_CONFIRMED=1"),
+            "xiao_default": ("ARDUINO_XIAO_ESP32C3", "AURALIS_DIAGNOSTIC_BUILD=0"),
+            "xiao_flag_without_wiring": ("ARDUINO_XIAO_ESP32C3", "AURALIS_DIAGNOSTIC_BUILD=0",
+                                         "AURALIS_XIAO_ACTUATOR_CONFIRMED=1")}
+
+    def _run(self, exe, scenario, n):
+        r = EB.run_groups(exe, scenario)
+        self.assertFalse(r["fail"], chr(10).join(f"{k}: {d}" for k, d in r["fail"]))
+        self.assertEqual((r["returncode"], len(r["pass"])), (0, n), r["stdout"] + r["stderr"])
+
+    def test_enabled_led_build_fails_closed(self):
+        exe = EB.build_actuator_glue("glue_enabled", ("ARDUINO_ESP32_DEV", "AURALIS_DIAGNOSTIC_BUILD=0",
+                                                      "AURALIS_DEVKIT_ACTUATOR_CONFIRMED=1"))
+        for scenario, n in self.NORMAL.items():
+            with self.subTest(scenario):
+                self._run(exe, scenario, n)
+
+    def test_default_and_diagnostic_builds_never_drive_the_pin(self):
+        for name, defines in self.HELD.items():
+            with self.subTest(name):
+                self._run(EB.build_actuator_glue(f"glue_{name}", defines), "held", 3)
 
 
 @host_compiler

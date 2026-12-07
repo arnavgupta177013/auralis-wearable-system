@@ -25,6 +25,7 @@
     max30100_fifo.h        register map, configuration bytes, FIFO pointer / overflow arithmetic
     ppg_frontend.h         sample clock (host timestamps), validity, polarity, resampling to the 64 Hz grid, G1 ring
     eda_frontend.h         ADS1115 frame -> one 4 Hz EDA sample in uS, integrity checks
+    actuator_output.h      fail-closed actuator output (HIGH only with an armed off-timer)
     inference_pipeline.h   warm-up, calibration validity, window gating with reason codes, alert policy
     auralis_features.h     C port of src/stream_ref.py (unchanged feature arithmetic)
     stress_lr_D_w30.h      model D, copied unchanged from software/ml-models/wesad_edge_model/models/
@@ -74,6 +75,7 @@
 #include "inference_pipeline.h"
 #include "reliability_manager.h"
 #include "alert_manager.h"
+#include "actuator_output.h"
 #include "progress_watchdog.h"
 
 #if AURALIS_DIAGNOSTIC_BUILD
@@ -124,19 +126,34 @@ static esp_reset_reason_t bootReason = ESP_RST_UNKNOWN;
 static esp_task_wdt_user_handle_t wdtUser = NULL;
 static bool wdtSubscribed = false, resetCountCleared = false;
 uint32_t edaEmptyFrames = 0;                                // consecutive ADS1115 frames without any conversion
-volatile unsigned long actuatorCapTrips = 0;                         // hardware off-timer trips (expected 0)
-
+// >>> actuator glue (host-tested: test/actuator_glue_host.cpp compiles exactly this region)
 // The only path to the alert actuator. Without a configured pin nothing is driven at all; the diagnostic build and
 // any build whose actuator wiring is not confirmed in board_config.h (AURALIS_ACTUATOR_ENABLED) hold it LOW. Only
-// the normal build with a confirmed actuator can drive it HIGH, and then an esp_timer one-shot forces it LOW after
-// the alert manager's continuous-on cap even if the loop stops (the progress watchdog resets the device later).
+// the normal build with a confirmed actuator can drive it HIGH, and only through actuator_output.h: an esp_timer
+// one-shot is armed first and forces the pin LOW at the alert manager's continuous-on cap even if the loop stops
+// (the progress watchdog resets the device later). A timer error latches the pin LOW until reset. This is a software
+// cut-off: it depends on the MCU, on esp_timer task dispatch and on the external circuit.
 #if AURALIS_PIN_ALERT >= 0 && AURALIS_ACTUATOR_ENABLED && !AURALIS_DIAGNOSTIC_BUILD
+static_assert(AO_ERR_NOT_RUNNING == ESP_ERR_INVALID_STATE, "actuator_output.h expects the esp_timer error code");
 static esp_timer_handle_t actuatorCapTimer = NULL;
-static volatile bool actuatorPinOn = false, actuatorCapTripped = false;
+static actuator_output ACT;                       // zeroed: nothing is driven before actuatorCapInit()
+static portMUX_TYPE actuatorMux = portMUX_INITIALIZER_UNLOCKED;   // loop task <-> esp_timer task (either core)
+static void actPinLow() { digitalWrite(PIN_ALERT, LOW); }
+static void actPinHigh() { digitalWrite(PIN_ALERT, HIGH); }
+static int actTimerStart(uint64_t us) { return esp_timer_start_once(actuatorCapTimer, us); }
+static int actTimerStop() { return esp_timer_stop(actuatorCapTimer); }
+static int64_t actNowUs() { return esp_timer_get_time(); }
+static void actLock() { portENTER_CRITICAL(&actuatorMux); }
+static void actUnlock() { portEXIT_CRITICAL(&actuatorMux); }
+static const ao_hal actuatorHal = { actPinLow, actPinHigh, actTimerStart, actTimerStop, actNowUs, actLock, actUnlock };
 static void actuatorCapExpired(void *arg) {
   (void)arg;
-  digitalWrite(PIN_ALERT, LOW);
-  actuatorPinOn = false; actuatorCapTripped = true; actuatorCapTrips++;
+  ao_timer_expired(&ACT);
+}
+static void actuatorFaultService() {
+  if (ao_take_fault(&ACT, &AM))
+    Serial.printf("ACTUATOR TIMER FAULT: %s failed (esp_err 0x%X). Output held LOW; actuator disabled until reset.\n",
+                  AO_FAULT_NAMES[ACT.fault], (unsigned)ACT.fault_rc);
 }
 #endif
 static inline void setAlertOutput(bool on) {
@@ -146,21 +163,27 @@ static inline void setAlertOutput(bool on) {
   (void)on;
   digitalWrite(PIN_ALERT, LOW);
 #else
-  if (!on) {
-    actuatorCapTripped = false;                       // re-armed only by an explicit off command
-    if (actuatorPinOn) { actuatorPinOn = false; digitalWrite(PIN_ALERT, LOW); esp_timer_stop(actuatorCapTimer); }
-  } else if (!actuatorPinOn && !actuatorCapTripped && actuatorCapTimer) {
-    actuatorPinOn = true;
-    esp_timer_start_once(actuatorCapTimer, (uint64_t)AM.cfg.max_continuous_on_ms * 1000ULL);
-    digitalWrite(PIN_ALERT, HIGH);
-  }
+  ao_set(&ACT, on, (uint64_t)AM.cfg.max_continuous_on_ms * 1000ULL);
+  actuatorFaultService();
 #endif
 }
 static inline void actuatorCapInit() {
 #if AURALIS_PIN_ALERT >= 0 && AURALIS_ACTUATOR_ENABLED && !AURALIS_DIAGNOSTIC_BUILD
   esp_timer_create_args_t a = {};
   a.callback = actuatorCapExpired; a.dispatch_method = ESP_TIMER_TASK; a.name = "auralis_act_cap";
-  if (esp_timer_create(&a, &actuatorCapTimer) != ESP_OK) actuatorCapTimer = NULL;   // no timer: never driven HIGH
+  actuatorCapTimer = NULL;
+  ao_init(&ACT, &actuatorHal, esp_timer_create(&a, &actuatorCapTimer));
+  actuatorFaultService();
+#endif
+}
+// Text appended to the actuator part of the STATUS line.
+static inline const char *actuatorNote() {
+#if !AURALIS_ACTUATOR_ENABLED
+  return " (not configured)";
+#elif AURALIS_PIN_ALERT >= 0 && !AURALIS_DIAGNOSTIC_BUILD
+  return ACT.fault != AO_FAULT_NONE ? " (TIMER FAULT: held LOW until reset)" : ACT.cap_trips ? " (off-timer cap tripped)" : "";
+#else
+  return "";
 #endif
 }
 
@@ -173,6 +196,8 @@ static inline void alertOutputInit() {
   digitalWrite(PIN_ALERT, LOW);
 #endif
 }
+
+// <<< actuator glue
 
 #if AURALIS_DIAGNOSTIC_BUILD   // hooks implemented in diagnostic_firmware.h (live measurements, telemetry)
 void diagOnPpgPoll(int64_t now, int available, const uint32_t *raw, int n, uint32_t durUs);
@@ -485,7 +510,7 @@ void printStatus() {
                 rel_calibration_valid(&IP) ? "valid" : "not valid", (unsigned long)f);
   for (int b = 0; b < REL_F_COUNT; b++) if (f & (1u << b)) Serial.printf(" %s", REL_FAULT_NAMES[b]);
   Serial.printf(" | inhibit 0x%lX | actuator %s%s | watchdog %s | resets in a row %lu\n", (unsigned long)AM.inhibit,
-                AM.commanded_on ? "ON" : "off", AURALIS_ACTUATOR_ENABLED ? "" : " (not configured)",
+                AM.commanded_on ? "ON" : "off", actuatorNote(),
                 wdtSubscribed ? "active" : "inactive", (unsigned long)REL.consecutive_abnormal_resets);
 }
 
@@ -514,7 +539,7 @@ void printIdentity() {
   Serial.printf("Board %s, pin profile %s (%s): SDA GPIO%d, SCL GPIO%d, alert output %s\n", AURALIS_BOARD_ID,
                 AURALIS_PIN_PROFILE, AURALIS_PINS_CONFIRMED ? "wiring confirmed" : "wiring NOT confirmed",
                 PIN_SDA, PIN_SCL, PIN_ALERT < 0 ? "DISABLED (no pin)" : AURALIS_DIAGNOSTIC_BUILD ? "held LOW (diagnostic build)"
-                : AURALIS_ACTUATOR_ENABLED ? "enabled (bounded pattern, hardware off-timer)" : "held LOW (actuator not confirmed)");
+                : AURALIS_ACTUATOR_ENABLED ? "enabled (bounded pattern, esp_timer off-timer)" : "held LOW (actuator not confirmed)");
 }
 
 // ------------------------------------------------------------------ sensors (both builds)

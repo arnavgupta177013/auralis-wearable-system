@@ -286,12 +286,77 @@ stage 6 set-up, and keep one log file running across resets: the parser needs th
 
 **Stage 8b (actuator), only after separate approval.** Do this only once the motor or LED driver, the flyback diode
 and an **external pull-down on the driver input** have been checked and the actuator flag has been set in
-`board_config.h` by the firmware owner. Connect a scope to the driver input:
+`board_config.h` by the firmware owner. (The DevKit's resistor-and-LED output has no driver or motor: see "ESP32
+DevKit" below.) Connect a scope to the driver input:
 
 - **R6:** in the normal build, every pulse is at most 2 s long and the gaps are at least 4 s.
 - **R7:** while you press reset, power-cycle and flash, the driver input stays LOW throughout.
 
 Without the pull-down the pin floats during reset. Report that as a FAIL; do not work around it in software.
+
+## ESP32 DevKit (backup board, breadboard v0.3)
+
+The stages above apply with these differences. **Bench only, USB from a laptop: no electrodes on skin, nothing worn,
+no person's signals.** Still open for this breadboard, to be measured and recorded, not assumed: whether the MAX30100
+board's own 1.8 V pull-ups are still fitted; that they are compatible with the external 2.2 kΩ pull-ups to 3V3; the
+SDA and SCL idle voltages; the 3V3 supply voltage; the EDA (330 kΩ) and NTC (10 kΩ) fixed resistors; the MPU6500 INT
+wiring; the GPIO25 → 330 Ω → LED path. Measure these before the sensors are used.
+
+Pins: SDA GPIO21, SCL GPIO22, alert LED GPIO25; MAX30100 0x57, ADS1115 0x48, MPU6500 0x68.
+
+**Build** (default: GPIO25 held LOW). Build from the committed revision; the manifest must show `git.sketch_dirty`
+false and each build's `actuator_config.firmware_may_drive` false:
+
+```
+python firmware/esp32/tools/firmware_build.py --board esp32_devkit --clean
+```
+
+**Upload** (after approval). The tool only prints the command; check the port, then run the printed command:
+
+```
+python firmware/esp32/tools/firmware_build.py --list-ports
+python firmware/esp32/tools/firmware_build.py --board esp32_devkit --print-upload-command --mode diagnostic --port COM5
+```
+
+Use `--mode normal` for the normal build.
+
+**Capture** diagnostic serial output from Git Bash (stage 1, step 4). The DevKit's serial port is a USB-UART bridge;
+if the boot records were missed, send `i`.
+
+```
+mkdir -p firmware/esp32/evidence
+arduino-cli monitor -p COM5 --config baudrate=115200 | tee firmware/esp32/evidence/YYYY-MM-DD_devkit_stage1.log
+```
+
+Do **not** use `tee` in Windows PowerShell 5.1: it writes UTF-16, which the parser cannot read. PuTTY session logging
+also works.
+
+**Parse:**
+
+```
+python firmware/esp32/tools/device_evidence.py firmware/esp32/evidence/YYYY-MM-DD_devkit_stage1.log --manifest firmware/esp32/build/esp32_devkit/build_manifest.json --out-dir firmware/esp32/evidence/YYYY-MM-DD_devkit_stage1
+```
+
+The boot line shows `Board esp32_devkit`, `alert output held LOW (diagnostic build)` (diagnostic) or
+`held LOW (actuator not confirmed)` (normal).
+
+**LED-only GPIO25 test** (separate approval, after the LED path has been checked; no motor, no driver):
+
+1. In `firmware/esp32/auralis_model_d/board_config.h` change `#define AURALIS_DEVKIT_ACTUATOR_CONFIRMED 0` to `1`.
+   Do not commit this change.
+2. Build with the command above. The manifest now shows a different source digest, `git.sketch_dirty` true,
+   `builds.normal.actuator_config.firmware_may_drive` true and `builds.diagnostic...firmware_may_drive` false. These
+   are compile-time settings, not a check of the wiring. Keep a copy of this manifest with the test record.
+3. Upload the **normal** build (`--mode normal`). The LED can light only during an active alert, which needs a valid
+   calibration and fresh valid windows. There is no command that forces it on. With cards and resistors only
+   (no person) calibration is normally rejected, so the LED may never light: record that as NOT RUN, and do not
+   attach electrodes or a finger to make it light.
+4. Afterwards restore the default and rebuild, so that no enabled binary is left in the build folder, then upload
+   the default build again:
+   ```
+   git restore firmware/esp32/auralis_model_d/board_config.h
+   python firmware/esp32/tools/firmware_build.py --board esp32_devkit --clean
+   ```
 
 ## Hardware details that are still open
 

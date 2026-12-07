@@ -12,8 +12,9 @@ compatibility is not physical validation. Full design, gating rules and verifica
 ## Files
 | file | what it is |
 |---|---|
-| `auralis_model_d.ino` | hardware glue only: own MAX30100 register driver, ADS1115 scheduler, MPU6500, serial status, sensor recovery attempts, task-watchdog user, actuator output with hardware off-timer (only with a confirmed actuator) |
+| `auralis_model_d.ino` | hardware glue only: own MAX30100 register driver, ADS1115 scheduler, MPU6500, serial status, sensor recovery attempts, task-watchdog user, actuator output through `actuator_output.h` (only with a confirmed actuator) |
 | `reliability_manager.h` | reliability state machine (10 states, transition table), calibration lifecycle (event categories 1-3), bounded sensor recovery with back-off, reset history and latch |
+| `actuator_output.h` | fail-closed actuator output: HIGH only with an armed `esp_timer` off-timer; a timer error holds the pin LOW until reset. A software cut-off, not a validated electrical one |
 | `alert_manager.h` | alert lifecycle downstream of the frozen decision chain (idle / active / inhibited / dismissed / cooldown), fresh-evidence, cooldown, rate limit, bounded output pattern, the single actuator permission decision |
 | `ppg_integrity.h` | PPG acquisition integrity: per 2.5 s block, pulse-band power must exceed the broadband noise floor (design-derived ratio 1); a failed block withholds windows for the PPG event horizon and is a signal-loss event for the reliability layer |
 | `progress_watchdog.h` | progress checkpoints that decide whether the task watchdog may be fed |

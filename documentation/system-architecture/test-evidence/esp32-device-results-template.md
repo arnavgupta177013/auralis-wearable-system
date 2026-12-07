@@ -23,6 +23,7 @@ Fill this in while following
 | manifest board (`board.id`, expected xiao_esp32c3) and pin profile (`pins.profile`) | |
 | git commit (manifest `git.commit`) | |
 | manifest source digest (`source_digest32`) | |
+| manifest actuator (`builds.<mode>.actuator_config`: gpio, board_confirmation, firmware_may_drive) | |
 | device-reported source digest (boot line) | |
 | device model digest (expected f52d357a) | |
 | device CPU frequency (MHz, `hello.cpu_mhz`, expected 160) and timer (`hello.timer`, expected riscv_pccr) | |

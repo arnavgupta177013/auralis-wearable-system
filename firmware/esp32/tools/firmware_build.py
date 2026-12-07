@@ -17,7 +17,9 @@ What it does
   * computes the source digest: SHA-256 over the sketch's compiled source files (*.ino, *.h, *.c, *.cpp in the sketch
     folder, sorted by name, LF line endings); its first 32 bits are compiled in as AURALIS_SOURCE_DIGEST and reported
     by the firmware at boot, so device evidence can be tied to this manifest;
-  * reads the pin configuration the firmware is built with (board_config.h through the board's own preprocessor);
+  * reads the pin configuration the firmware is built with (board_config.h through the board's own preprocessor),
+    and from it whether each build permits driving the actuator: that needs a pin AND the board's actuator
+    confirmation AND the normal build. These are compile-time settings; no wiring or electrical safety is checked;
   * compiles each build with --warnings all into firmware/esp32/build/<board>/<mode>/ (gitignored) and fails on any
     compiler warning;
   * writes firmware/esp32/build/<board>/build_manifest.json: firmware, model and reference identities, board, pin
@@ -38,6 +40,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -58,6 +61,7 @@ BOARDS = {
                    "compiler.c.cmd": "riscv32-esp-elf-gcc"},
         "architecture": "RISC-V RV32IMC, single core, no FPU (float32 in software)",
         "serial": "native USB Serial/JTAG controller, CDC on boot (GPIO18/19)",
+        "actuator_macro": "AURALIS_XIAO_ACTUATOR_CONFIRMED",
     },
     "esp32_devkit": {
         "label": "generic ESP32 Dev Module", "role": "legacy (breadboard schematic v0.3)",
@@ -71,6 +75,7 @@ BOARDS = {
                    "build.partitions": "default", "compiler.c.cmd": "xtensa-esp32-elf-gcc"},
         "architecture": "Xtensa LX6, dual core, single-precision FPU",
         "serial": "UART0 through the DevKit's USB-UART bridge",
+        "actuator_macro": "AURALIS_DEVKIT_ACTUATOR_CONFIRMED",
     },
 }
 DEFAULT_BOARD = "xiao_esp32c3"
@@ -122,12 +127,51 @@ def parse_pin_macros(text: str) -> dict:
             "ppg_int": pin("AURALIS_PIN_PPG_INT"), "mpu_int": pin("AURALIS_PIN_MPU_INT")}
 
 
-def actuator_state(mode: str, pins: dict) -> str:
-    if pins.get("alert") is None:
+# Preprocessed with the board's macro: board_config.h's own AURALIS_ACTUATOR_ENABLED expression is evaluated by the
+# compiler, not re-implemented here.
+ACTUATOR_PROBE = """#include "board_config.h"
+#if AURALIS_ACTUATOR_ENABLED
+auralis_probe enabled 1
+#else
+auralis_probe enabled 0
+#endif
+auralis_probe AURALIS_XIAO AURALIS_XIAO_ACTUATOR_CONFIRMED
+auralis_probe AURALIS_DEVKIT AURALIS_DEVKIT_ACTUATOR_CONFIRMED
+"""
+
+
+def parse_actuator_probe(text: str, board: str) -> dict:
+    """The board's actuator confirmation flag and AURALIS_ACTUATOR_ENABLED from the preprocessed ACTUATOR_PROBE."""
+    # "auralis_probe AURALIS_XIAO <value>": the label is not a macro, so only the value is expanded
+    found = dict(re.findall(r"^\s*auralis_probe\s+(\w+)\s+\(?\s*(\d+)\s*\)?\s*$", text, re.M))
+    macro = BOARDS[board]["actuator_macro"]
+    key = macro.replace("_ACTUATOR_CONFIRMED", "")
+    if "enabled" not in found or key not in found:
+        raise ValueError(f"actuator probe output incomplete for {board}: {found}")
+    return {"macro": macro, "confirmed": found[key] != "0", "enabled": found["enabled"] != "0"}
+
+
+def actuator_config(mode: str, pins: dict, probe: dict) -> dict:
+    """What one build permits, from compile-time configuration only."""
+    gpio = pins.get("alert")
+    return {"gpio": gpio, "build_mode": mode, "board_confirmation_macro": probe["macro"],
+            "board_confirmation": probe["confirmed"], "enabled_by_board_config": probe["enabled"],
+            "firmware_may_drive": gpio is not None and probe["enabled"] and mode == "normal",
+            "basis": "compile-time configuration", "physical_verification": "not performed by this tool"}
+
+
+def actuator_state(mode: str, pins: dict, probe: dict) -> str:
+    c = actuator_config(mode, pins, probe)
+    gpio, macro = c["gpio"], probe["macro"]
+    if gpio is None:
         return "disabled: no alert pin configured (board_config.h)"
     if mode == "diagnostic":
-        return f"disabled at compile time (setAlertOutput holds GPIO{pins['alert']} LOW)"
-    return f"enabled on GPIO{pins['alert']} (valid-window alerts only)"
+        return f"disabled at compile time (setAlertOutput holds GPIO{gpio} LOW)"
+    if not c["firmware_may_drive"]:
+        why = f"{macro}=0" if not probe["confirmed"] else "pin wiring not confirmed"
+        return f"disabled: GPIO{gpio} held LOW ({why})"
+    return (f"permitted by compile-time configuration ({macro}=1): GPIO{gpio} may be driven for valid-window alerts; "
+            "physical wiring and electrical safety not verified")
 
 
 def source_files(sketch: Path = SKETCH) -> list:
@@ -269,6 +313,14 @@ def pin_configuration(gxx: Path, board_macro: str) -> dict:
     return parse_pin_macros(r.stdout)
 
 
+def actuator_probe(gxx: Path, board_macro: str, board: str) -> dict:
+    with tempfile.TemporaryDirectory() as d:
+        probe = Path(d) / "actuator_probe.cpp"
+        probe.write_text(ACTUATOR_PROBE, encoding="utf-8")
+        r = run([str(gxx), "-E", "-P", "-x", "c++", f"-D{board_macro}", f"-I{SKETCH}", str(probe)])
+    return parse_actuator_probe(r.stdout, board)
+
+
 def nm_model_symbols(gcc: Path, elf: Path) -> dict:
     nm = gcc.with_name(gcc.name.replace("gcc", "nm"))
     if not nm.is_file() or not elf.is_file():
@@ -304,7 +356,7 @@ def source_date_epoch() -> int:
     return int(out) if out.isdigit() else 0
 
 
-def compile_mode(cli, config, board, mode, digest32, pins, clean=False, epoch=0) -> dict:
+def compile_mode(cli, config, board, mode, digest32, pins, probe, clean=False, epoch=0) -> dict:
     out_dir = build_dir(board, mode)
     cmd = cli_base(cli, config) + ["compile", "--fqbn", fqbn(board), "--warnings", "all", "--build-path", str(out_dir),
                                    "--build-property", f"build.defines={build_defines(mode, digest32)}"]
@@ -315,7 +367,7 @@ def compile_mode(cli, config, board, mode, digest32, pins, clean=False, epoch=0)
     res = {"mode": mode, "defines": build_defines(mode, digest32), "clean": clean, "source_date_epoch": epoch,
            "returncode": r.returncode,
            "warnings": len(warnings), "warning_lines": warnings[:50], **parse_sizes(text),
-           "actuator": actuator_state(mode, pins)}
+           "actuator": actuator_state(mode, pins, probe), "actuator_config": actuator_config(mode, pins, probe)}
     if r.returncode != 0:
         res["error_tail"] = text[-4000:]
         return res
@@ -370,6 +422,7 @@ def main(argv=None) -> int:
     if pins["board"] != a.board:
         print(f"board_config.h selected profile {pins['board']!r} for {a.board!r}", file=sys.stderr)
         return 2
+    probe = actuator_probe(gxx, board_macro, a.board)
 
     ref = json.loads(REFERENCE.read_text(encoding="utf-8"))
     header = (SKETCH / "stress_lr_D_w30.h").read_text(encoding="utf-8")
@@ -398,10 +451,11 @@ def main(argv=None) -> int:
     ok = True
     print(f"board {a.board} ({fqbn(a.board)}); pin profile {pins['profile']}, "
           f"{'confirmed' if pins['confirmed'] else 'NOT confirmed'}: SDA {pins['sda']}, SCL {pins['scl']}, "
-          f"alert {pins['alert'] if pins['alert'] is not None else 'disabled'}")
+          f"alert pin {pins['alert'] if pins['alert'] is not None else 'none'}, "
+          f"{probe['macro']}={int(probe['confirmed'])}")
     for mode in modes:
         print(f"compiling {mode} ...", flush=True)
-        b = compile_mode(cli, config, a.board, mode, digest32, pins, a.clean, epoch)
+        b = compile_mode(cli, config, a.board, mode, digest32, pins, probe, a.clean, epoch)
         if b["returncode"] == 0:
             b["model_symbols"] = nm_model_symbols(gcc, build_dir(a.board, mode) / "auralis_model_d.ino.elf")
         manifest["builds"][mode] = b
@@ -409,6 +463,7 @@ def main(argv=None) -> int:
         ok &= state == "OK"
         print(f"  {mode}: {state}, warnings {b['warnings']}, flash {b.get('flash_bytes')} / {b.get('flash_max_bytes')} B, "
               f"static RAM {b.get('ram_bytes')} / {b.get('ram_max_bytes')} B")
+        print(f"  {mode} actuator: {b['actuator']}")
         for w in b["warning_lines"][:10]:
             print("   ", w)
         if b["returncode"] != 0:

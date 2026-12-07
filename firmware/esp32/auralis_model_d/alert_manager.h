@@ -45,7 +45,7 @@ static const char *const AM_STATE_NAMES[AM_STATE_COUNT] = { "idle", "active", "i
 
 /* Why the physical actuator is not commanded (bit mask; 0 with an ACTIVE alert in the on phase = commanded). */
 enum {
-    AM_I_NO_ACTUATOR      = 1u << 0,   /* no confirmed actuator configuration (board_config.h)          */
+    AM_I_NO_ACTUATOR      = 1u << 0,   /* no confirmed actuator (board_config.h), or timer fault        */
     AM_I_DIAGNOSTIC_BUILD = 1u << 1,   /* diagnostic firmware: actuator never energised                  */
     AM_I_NOT_READY        = 1u << 2,   /* reliability state is not monitoring_ready                       */
     AM_I_INVALID_WINDOW   = 1u << 3,   /* the latest window is not VALID                                 */

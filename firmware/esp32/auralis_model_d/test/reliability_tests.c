@@ -7,7 +7,7 @@
  * Every input is SYNTHETIC with a virtual clock. These tests check software behaviour only. They are not evidence
  * about sensors, the ESP32 watchdog hardware, actuator electronics, skin or physiology.
  *
- *   usage: reliability_tests <group>   groups: state calibration sensors watchdog alerts actuator integration
+ *   usage: reliability_tests <group>   groups: state calibration sensors watchdog alerts actuator timer integration
  *                                              invariants flat-ppg integrity all
  *          reliability_tests fixture       synthetic device-status records (documentation fixture, AUR1 lines)
  *          reliability_tests status-max    the longest possible device-status record (line-length check)
@@ -24,6 +24,7 @@
 #include "../ppg_frontend.h"
 #include "../reliability_manager.h"
 #include "../alert_manager.h"
+#include "../actuator_output.h"
 #include "../progress_watchdog.h"
 #include "../device_verification.h"
 
@@ -1135,6 +1136,148 @@ static void run_status_max(void) {
     dv_emit_device_status(&g_fx, &rm, &ip, &am, &pw, &wd, "diagnostic", "synthetic", 0xFFFFFFFFu, 0xFFFFFFFFu, 2147483647L, 1u);
 }
 
+/* ------------------------------------------------------------------ actuator output: off-timer fail-safe
+   (actuator_output.h, the production path of the sketch) with a fake timer and pin */
+static struct {
+    int level, highs, armed, locked, high_unsafe, starts, stops;
+    int start_rc, stop_rc, fire_in_start;
+    int64_t now, expiry;
+    actuator_output *ao;
+} T;
+static void t_low(void) { T.level = 0; }
+static void t_high(void) { T.level = 1; T.highs++; if (!T.armed || !T.locked) T.high_unsafe++; }
+static int t_start(uint64_t us) {
+    T.starts++;
+    if (T.start_rc) return T.start_rc;
+    if (T.armed) return AO_ERR_NOT_RUNNING;
+    T.armed = 1; T.expiry = T.now + (int64_t)us;
+    if (T.fire_in_start) { T.now = T.expiry; T.armed = 0; ao_timer_expired(T.ao); }
+    return 0;
+}
+static int t_stop(void) {
+    T.stops++;
+    if (T.stop_rc) return T.stop_rc;
+    if (!T.armed) return AO_ERR_NOT_RUNNING;
+    T.armed = 0; return 0;
+}
+static int64_t t_now(void) { return T.now; }
+static void t_lock(void) { T.locked++; }
+static void t_unlock(void) { T.locked--; }
+static const ao_hal T_HAL = { t_low, t_high, t_start, t_stop, t_now, t_lock, t_unlock };
+static void t_boot(actuator_output *ao, int create_rc) {
+    memset(&T, 0, sizeof T); T.now = 1000; T.ao = ao; T.level = 1;      /* init must drive the pin LOW */
+    ao_init(ao, &T_HAL, create_rc);
+}
+static void t_expire(void) { T.now = T.expiry; T.armed = 0; ao_timer_expired(T.ao); }
+static int t_latched(actuator_output *ao) {
+    int highs = T.highs; T.start_rc = T.stop_rc = 0;
+    for (int k = 0; k < 4; k++) { ao_set(ao, 0, 2000000u); T.now += 10000000; ao_set(ao, 1, 2000000u); }
+    return T.level == 0 && T.highs == highs;
+}
+
+static void test_timer(void) {
+    static actuator_output ao;
+    const uint64_t cap = 2000000u;
+    { actuator_output z; memset(&z, 0, sizeof z); memset(&T, 0, sizeof T); ao_set(&z, 1, cap); ao_timer_expired(&z);
+      CHECK("timer: uninitialised output never energises", T.highs == 0 && T.starts == 0, "highs %d", T.highs); }
+    t_boot(&ao, 0);
+    CHECK("timer: init drives LOW without fault", T.level == 0 && ao.fault == AO_FAULT_NONE, "level %d", T.level);
+    ao_set(&ao, 1, cap);
+    CHECK("timer: HIGH only with the cap armed, under the lock", T.level == 1 && T.expiry == T.now + (int64_t)cap &&
+          !T.high_unsafe && !T.locked, "unsafe %d", T.high_unsafe);
+    T.now += 1000000; ao_set(&ao, 0, cap);
+    CHECK("timer: off drives LOW and stops", T.level == 0 && !T.armed && ao.fault == AO_FAULT_NONE, "level %d", T.level);
+
+    t_boot(&ao, 0x101); ao_set(&ao, 1, cap);
+    CHECK("timer: creation failure never energises", T.highs == 0 && T.starts == 0 && ao.fault == AO_FAULT_TIMER_CREATE &&
+          ao.fault_rc == 0x101, "fault %d", (int)ao.fault);
+    CHECK("timer: creation failure latched", t_latched(&ao), "highs %d", T.highs);
+
+    t_boot(&ao, 0); T.start_rc = 0x103; ao_set(&ao, 1, cap);
+    CHECK("timer: arm failure never energises", T.level == 0 && T.highs == 0 && ao.fault == AO_FAULT_TIMER_START,
+          "level %d fault %d", T.level, (int)ao.fault);
+    CHECK("timer: arm failure latched", t_latched(&ao), "highs %d", T.highs);
+
+    t_boot(&ao, 0); ao_set(&ao, 1, cap); T.stop_rc = 0x102; T.now += 1000000; ao_set(&ao, 0, cap);
+    CHECK("timer: stop error is a fault, pin LOW", T.level == 0 && ao.fault == AO_FAULT_TIMER_STOP, "fault %d", (int)ao.fault);
+    CHECK("timer: stop error latched", t_latched(&ao), "highs %d", T.highs);
+
+    t_boot(&ao, 0); ao_set(&ao, 1, cap); T.armed = 0; T.now += (int64_t)cap - 1; ao_set(&ao, 0, cap);
+    CHECK("timer: not running before its deadline is a fault", T.level == 0 && ao.fault == AO_FAULT_TIMER_STOP,
+          "fault %d", (int)ao.fault);
+    t_boot(&ao, 0); ao_set(&ao, 1, cap); T.armed = 0; T.now += (int64_t)cap; ao_set(&ao, 0, cap);
+    CHECK("timer: not running at its deadline is the expiry race", T.level == 0 && ao.fault == AO_FAULT_NONE,
+          "fault %d", (int)ao.fault);
+    ao_timer_expired(&ao); ao_set(&ao, 1, cap);
+    CHECK("timer: callback after off does not latch", T.level == 1 && ao.cap_trips == 0 && ao.stale_callbacks == 1,
+          "trips %u stale %u", ao.cap_trips, ao.stale_callbacks);
+
+    t_boot(&ao, 0); ao_set(&ao, 1, cap); T.now += 1000000; ao_set(&ao, 0, cap); T.now += 4000000; ao_set(&ao, 1, cap);
+    T.now = T.expiry - 1; ao_timer_expired(&ao);
+    CHECK("timer: stale callback leaves the new activation", T.level == 1 && T.armed && ao.cap_trips == 0, "level %d", T.level);
+    t_expire();
+    CHECK("timer: own expiry forces LOW", T.level == 0 && ao.cap_trips == 1, "level %d", T.level);
+    T.now += 10000000; ao_set(&ao, 1, cap);
+    CHECK("timer: no re-arm after a trip without off", T.level == 0 && T.starts == 2, "starts %d", T.starts);
+    ao_set(&ao, 0, cap); ao_set(&ao, 1, cap);
+    CHECK("timer: off then on re-arms after a trip", T.level == 1 && T.starts == 3 && ao.fault == AO_FAULT_NONE, "starts %d", T.starts);
+    T.now += 100; ao_set(&ao, 1, cap);
+    CHECK("timer: repeated on never extends the cap", T.starts == 3, "starts %d", T.starts);
+
+    t_boot(&ao, 0); T.fire_in_start = 1; ao_set(&ao, 1, cap);
+    CHECK("timer: expiry while arming never energises", T.level == 0 && T.highs == 0, "level %d highs %d", T.level, T.highs);
+
+    /* the alert manager loses its actuator permission with the timer */
+    {
+        static alert_manager a; am_init(&a, NULL, 1, 0, 0);
+        am_context c; memset(&c, 0, sizeof c);
+        c.state = REL_MONITORING_READY; c.window_valid = 1; c.cal_valid = 1;
+        auralis_inference_status w; memset(&w, 0, sizeof w);
+        w.inference = AURALIS_INFERENCE_VALID; w.smoothed_alert = 1; w.window_alert = 1;
+        t_boot(&ao, 0); T.start_rc = 0x103;
+        uint32_t ms = 0; int on = 0;
+        for (int k = 0; k < 12 && !on; k++) { ms += 5000; am_on_window(&a, &c, &w, ms); on = am_service(&a, &c, ms); }
+        ao_set(&ao, on, cap);
+        CHECK("timer: fault is taken once", ao_take_fault(&ao, &a) == 1 && ao_take_fault(&ao, &a) == 0, "fault %d", (int)ao.fault);
+        CHECK("timer: fault withdraws the command at once", !a.commanded_on && !am_actuator_permitted(&a) &&
+              (a.inhibit & AM_I_NO_ACTUATOR), "inhibit 0x%x", (unsigned)a.inhibit);
+        int again = 0;
+        for (int k = 0; k < 200; k++) { ms += 250; again |= am_service(&a, &c, ms); }
+        CHECK("timer: no automatic reactivation", on && !again && T.highs == 0, "again %d", again);
+        CHECK("timer: episode, dismissal and cool-down unaffected", a.state == AM_ACTIVE && am_dismiss(&a, ms) == 1 &&
+              a.state == AM_DISMISSED, "state %s", AM_STATE_NAMES[a.state]);
+    }
+
+    /* randomised commands, time, expiries, stale callbacks and timer errors */
+    {
+        unsigned long steps = 0, highs = 0, faults = 0; int bad_cap = 0, bad_fault = 0, bad_unsafe = 0;
+        g_rng = 909;
+        for (int run = 0; run < 400; run++) {
+            t_boot(&ao, urand() < 0.02 ? 0x101 : 0);
+            int64_t high_since = -1;
+            for (int k = 0; k < 400; k++, steps++) {
+                double u = urand();
+                T.start_rc = urand() < 0.004 ? 0x103 : 0;
+                T.stop_rc = urand() < 0.004 ? 0x102 : 0;
+                T.fire_in_start = urand() < 0.01;
+                if (u < 0.40) ao_set(&ao, 1, cap);
+                else if (u < 0.55) ao_set(&ao, 0, cap);
+                else if (u < 0.60) ao_timer_expired(&ao);                    /* spurious / stale callback */
+                else T.now += (int64_t)(urand() * 700000.0);
+                if (T.armed && T.now >= T.expiry) t_expire();                /* the timer fires when due */
+                if (!T.level) high_since = -1; else if (high_since < 0) high_since = T.now;
+                if (T.level && T.now - high_since >= (int64_t)cap) bad_cap++;
+                if (T.level && ao.fault != AO_FAULT_NONE) bad_fault++;
+            }
+            highs += (unsigned long)T.highs; faults += ao.fault != AO_FAULT_NONE; bad_unsafe += T.high_unsafe;
+        }
+        CHECK("timer: random - never HIGH for the cap or longer", bad_cap == 0, "%d", bad_cap);
+        CHECK("timer: random - never HIGH after a fault", bad_fault == 0, "%d", bad_fault);
+        CHECK("timer: random - never HIGH without an armed timer and the lock", bad_unsafe == 0, "%d", bad_unsafe);
+        CHECK("timer: random - exercised", highs > 1000 && faults > 100, "highs %lu faults %lu steps %lu", highs, faults, steps);
+    }
+}
+
 int main(int argc, char **argv) {
     const char *g = argc > 1 ? argv[1] : "all";
     if (!strcmp(g, "fixture")) { run_fixture(); return 0; }
@@ -1146,6 +1289,7 @@ int main(int argc, char **argv) {
     if (all || !strcmp(g, "watchdog"))    test_watchdog();
     if (all || !strcmp(g, "alerts"))      test_alerts();
     if (all || !strcmp(g, "actuator"))    test_actuator();
+    if (all || !strcmp(g, "timer"))       test_timer();
     if (all || !strcmp(g, "integration")) test_integration();
     if (all || !strcmp(g, "invariants"))  test_invariants();
     if (all || !strcmp(g, "flat-ppg"))    test_flat_ppg();

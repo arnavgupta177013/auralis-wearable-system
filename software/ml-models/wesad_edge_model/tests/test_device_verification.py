@@ -519,9 +519,12 @@ class FirmwareBuildTool(unittest.TestCase):
         p = self.B.parse_pin_macros(text)
         self.assertEqual(p, {"board": "xiao_esp32c3", "profile": "compile_test", "confirmed": False, "sda": 6,
                              "scl": 7, "alert": None, "ppg_int": None, "mpu_int": None})
-        self.assertEqual(self.B.actuator_state("normal", p), "disabled: no alert pin configured (board_config.h)")
-        self.assertIn("LOW", self.B.actuator_state("diagnostic", {**p, "alert": 3}))
-        self.assertIn("enabled on GPIO3", self.B.actuator_state("normal", {**p, "alert": 3}))
+        off = {"macro": "AURALIS_XIAO_ACTUATOR_CONFIRMED", "confirmed": False, "enabled": False}
+        self.assertEqual(self.B.actuator_state("normal", p, off), "disabled: no alert pin configured (board_config.h)")
+        self.assertIn("LOW", self.B.actuator_state("diagnostic", {**p, "alert": 3}, off))
+        pinned = self.B.actuator_state("normal", {**p, "alert": 3}, off)      # a pin number alone enables nothing
+        self.assertTrue(pinned.startswith("disabled: GPIO3 held LOW"), pinned)
+        self.assertIn("AURALIS_XIAO_ACTUATOR_CONFIRMED=0", pinned)
         with self.assertRaises(ValueError):
             self.B.parse_pin_macros(text.replace("#define AURALIS_PIN_SCL 7\n", ""))
 
@@ -630,6 +633,90 @@ class BoardConfiguration(unittest.TestCase):
             self.assertRegex(t, r"#define AURALIS_XIAO_CONFIRMED_ALERT\s+\(-1\)")
 
 
+# ================================================================== actuator status in the build manifest
+@host_compiler
+class ActuatorManifest(unittest.TestCase):
+    """The manifest's actuator fields, from the real board_config.h through the host preprocessor (as shipped and
+    with the one-line edits that confirm an actuator), for both boards and both build modes."""
+
+    @classmethod
+    def setUpClass(cls):
+        from src import export_esp32
+        cls.B = _load("firmware_build")
+        text = (SKETCH / "board_config.h").read_text(encoding="utf-8")
+        wired = _set(_set(_set(_set(text, "AURALIS_XIAO_WIRING_CONFIRMED", 1), "AURALIS_XIAO_CONFIRMED_SDA", 6),
+                          "AURALIS_XIAO_CONFIRMED_SCL", 7), "AURALIS_XIAO_CONFIRMED_ALERT", 3)
+        led = text.replace("#define AURALIS_DEVKIT_ACTUATOR_CONFIRMED 0", "#define AURALIS_DEVKIT_ACTUATOR_CONFIRMED 1")
+        flag_only = text.replace("#define AURALIS_XIAO_ACTUATOR_CONFIRMED 0", "#define AURALIS_XIAO_ACTUATOR_CONFIRMED 1")
+        confirmed = wired.replace("#define AURALIS_XIAO_ACTUATOR_CONFIRMED 0", "#define AURALIS_XIAO_ACTUATOR_CONFIRMED 1")
+        assert led != text and flag_only != text and confirmed != wired
+        dev, xiao = ("esp32_devkit", "ARDUINO_ESP32_DEV"), ("xiao_esp32c3", "ARDUINO_XIAO_ESP32C3")
+        cls.variants = {"devkit_default": (text, *dev), "devkit_led": (led, *dev), "xiao_default": (text, *xiao),
+                        "xiao_flag_only": (flag_only, *xiao), "xiao_wired": (wired, *xiao),
+                        "xiao_confirmed": (confirmed, *xiao)}
+        cc = export_esp32.find_host_compiler()
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            lines = ["@echo off"] + ([f'call "{cc[1]}" >nul'] if cc[0] == "msvc" and cc[1] else [])
+            for name, (header, _, macro) in cls.variants.items():
+                d = tmp / name
+                d.mkdir()
+                (d / "board_config.h").write_text(header, encoding="utf-8")
+                (d / "probe.cpp").write_text(cls.B.ACTUATOR_PROBE, encoding="utf-8")
+                lines.append(f'cl /nologo /std:c++17 /EP /TP /D{macro} /I"{d}" "{d / "probe.cpp"}" >"{d / "out.txt"}" 2>nul')
+            if cc[0] == "msvc":
+                (tmp / "run.bat").write_text("\r\n".join(lines) + "\r\n", encoding="ascii")
+                subprocess.run(["cmd", "/c", str(tmp / "run.bat")], capture_output=True, text=True)
+            else:
+                cxx = shutil.which("g++" if cc[0] == "gcc" else "clang++")
+                for name, (_, _, macro) in cls.variants.items():
+                    d = tmp / name
+                    with open(d / "out.txt", "w", encoding="utf-8") as f:
+                        subprocess.run([cxx, "-std=c++17", "-E", "-P", f"-D{macro}", f"-I{d}", str(d / "probe.cpp")],
+                                       stdout=f, check=True)
+            cls.probe = {n: cls.B.parse_actuator_probe((tmp / n / "out.txt").read_text(errors="replace"), v[1])
+                         for n, v in cls.variants.items()}
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    PIN = {"devkit_default": 25, "devkit_led": 25, "xiao_default": None, "xiao_flag_only": None, "xiao_wired": 3,
+           "xiao_confirmed": 3}
+
+    def cfg(self, variant, mode):
+        return self.B.actuator_config(mode, {"alert": self.PIN[variant]}, self.probe[variant])
+
+    def test_confirmation_and_permission_read_from_the_header(self):
+        got = {n: (p["macro"].split("_")[1], p["confirmed"], p["enabled"]) for n, p in self.probe.items()}
+        self.assertEqual(got, {"devkit_default": ("DEVKIT", False, False), "devkit_led": ("DEVKIT", True, True),
+                               "xiao_default": ("XIAO", False, False), "xiao_flag_only": ("XIAO", True, False),
+                               "xiao_wired": ("XIAO", False, False), "xiao_confirmed": ("XIAO", True, True)})
+
+    def test_only_a_confirmed_normal_build_may_drive_the_pin(self):
+        for variant in self.PIN:
+            for mode in self.B.MODES:
+                with self.subTest(variant=variant, mode=mode):
+                    c = self.cfg(variant, mode)
+                    allowed = mode == "normal" and variant in ("devkit_led", "xiao_confirmed")
+                    self.assertEqual((c["firmware_may_drive"], c["gpio"], c["build_mode"]), (allowed, self.PIN[variant], mode))
+                    self.assertEqual(c["physical_verification"], "not performed by this tool")
+                    state = self.B.actuator_state(mode, {"alert": self.PIN[variant]}, self.probe[variant])
+                    self.assertEqual(state.startswith("disabled"), not allowed, state)
+                    self.assertNotIn("enabled on GPIO", state)
+
+    def test_default_devkit_reports_gpio25_held_low(self):
+        state = self.B.actuator_state("normal", {"alert": 25}, self.probe["devkit_default"])
+        self.assertEqual(state, "disabled: GPIO25 held LOW (AURALIS_DEVKIT_ACTUATOR_CONFIRMED=0)")
+
+    def test_led_variant_names_the_flag_and_claims_no_physical_check(self):
+        state = self.B.actuator_state("normal", {"alert": 25}, self.probe["devkit_led"])
+        for part in ("GPIO25", "compile-time", "AURALIS_DEVKIT_ACTUATOR_CONFIRMED=1", "not verified"):
+            self.assertIn(part, state)
+
+    def test_incomplete_probe_output_is_refused(self):
+        with self.assertRaises(ValueError):
+            self.B.parse_actuator_probe("auralis_probe enabled 0\n", "esp32_devkit")
+
+
 # ================================================================== static safety checks on the sketch
 class DiagnosticBuildSafety(unittest.TestCase):
     @classmethod
@@ -639,7 +726,9 @@ class DiagnosticBuildSafety(unittest.TestCase):
 
     def test_actuator_only_through_set_alert_output(self):
         writes = re.findall(r"digitalWrite\(PIN_ALERT, ([^)]*)\)", self.ino)
-        self.assertEqual(sorted(writes), ["HIGH"] + ["LOW"] * 5)                  # one HIGH path only
+        self.assertEqual(sorted(writes), ["HIGH"] + ["LOW"] * 4)                  # one HIGH path only
+        self.assertIn("static void actPinHigh() { digitalWrite(PIN_ALERT, HIGH); }", self.ino)
+        self.assertEqual(len(re.findall(r"\bactPinHigh\b", self.ino)), 2)           # defined, and given to the HAL
         body = re.search(r"static inline void setAlertOutput\(bool on\) \{(.*?)\n\}", self.ino, re.S).group(1)
         no_pin, rest = body.split("#elif AURALIS_DIAGNOSTIC_BUILD || !AURALIS_ACTUATOR_ENABLED")
         held_branch, normal_branch = rest.split("#else")
@@ -647,13 +736,17 @@ class DiagnosticBuildSafety(unittest.TestCase):
         self.assertNotIn("digitalWrite", no_pin)
         self.assertIn("digitalWrite(PIN_ALERT, LOW)", held_branch)  # diagnostic build or unconfirmed actuator
         self.assertNotIn("HIGH", held_branch)
-        self.assertIn("digitalWrite(PIN_ALERT, HIGH)", normal_branch)
-        # the hardware off-timer is armed before the pin goes HIGH, and no timer means never HIGH
-        self.assertLess(normal_branch.index("esp_timer_start_once(actuatorCapTimer"),
-                        normal_branch.index("digitalWrite(PIN_ALERT, HIGH)"))
-        self.assertIn("!actuatorCapTripped && actuatorCapTimer", normal_branch)
+        self.assertIn("ao_set(&ACT, on,", normal_branch)            # only through the fail-closed output stage
+        self.assertNotIn("digitalWrite", normal_branch)
+        # the off-timer is armed before the pin goes HIGH, and a timer that did not arm means never HIGH
+        ao = (SKETCH / "actuator_output.h").read_text(encoding="utf-8")
+        self.assertEqual(ao.count("h->pin_high()"), 1)
+        arm, high = ao.index("h->timer_start(max_on_us)"), ao.index("h->pin_high()")
+        self.assertLess(arm, high)
+        self.assertRegex(ao[arm:high], r"if \(rc != 0\)[\s\S]*return;")
         cap = re.search(r"static void actuatorCapExpired\(void \*arg\) \{(.*?)\n\}", self.ino, re.S).group(1)
-        self.assertIn("digitalWrite(PIN_ALERT, LOW)", cap)
+        self.assertIn("ao_timer_expired(&ACT)", cap)
+        self.assertNotRegex(ao, r"digitalWrite|pinMode|delay\(|while\s*\(")
         self.assertIn("#if AURALIS_PIN_ALERT >= 0 && AURALIS_ACTUATOR_ENABLED && !AURALIS_DIAGNOSTIC_BUILD", self.ino)
         # every command comes from the alert manager (or is an explicit off)
         calls = re.findall(r"setAlertOutput\(([^;]*)\);", self.ino + self.diag)
