@@ -245,6 +245,10 @@ class StoredPipelineParity(unittest.TestCase):
         _assert_parity(self, s)
         self.assertEqual(s["cal_reject_bits_c_vs_py_mismatch_subjects"], 0)
         self.assertEqual(s["cal_windows_c_vs_py_mismatch_subjects"], 0)
+        # PPG acquisition integrity (ppg_integrity.h): no WESAD block fails, none lies near the limit
+        self.assertEqual((s["integrity_blocks"], s["integrity_blocks_failed"], s["integrity_blocks_near_limit"]), (34734, 0, 0))
+        self.assertGreater(s["integrity_ratio_min_subject_min"], 1.0)
+        self.assertEqual(s["withheld_after_cal_by_reason"]["ppg_no_pulse_evidence"], 0)
 
 
 class HeldOutGatingMachinery(unittest.TestCase):

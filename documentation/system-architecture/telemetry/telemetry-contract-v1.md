@@ -77,3 +77,41 @@ from the host build of the firmware harness on integer-exact synthetic signals. 
 
 Together they contain every inference state (`not_ready`, `withheld`, `valid`) and every alert state. A test checks
 both, and checks that all three files pass the validator with provenance `synthetic`.
+
+## Companion record: device status, version 1
+
+Telemetry v1 above is unchanged. Since the reliability milestone, the firmware also defines a **device-status** record
+(`schema` `auralis.device_status`, `v` 1). The diagnostic firmware prints it inside evidence lines of type
+`device_status` (`AUR1 {"seq":..,"type":"device_status","ds":{...}} *crc32`) during live runs: on every change of
+state, alert state, faults or calibration outcome, with each soak health record, and on the `u` command.
+
+| what | where |
+|---|---|
+| machine-readable schema | [device-status-v1.schema.json](device-status-v1.schema.json) |
+| validator | the same `telemetry_contract.py`; device-status files are recognised by their first record |
+| synthetic fixture | [fixtures/device_status/reliability_session.jsonl](fixtures/device_status/reliability_session.jsonl) (22 records; regenerate with `python -m src.device_status_fixtures --write`) |
+| design | [embedded-reliability-and-alert-management.md](../embedded-reliability-and-alert-management.md) |
+
+It contains these groups:
+
+- **reliability:** one of ten states, the faults with their raw bits, and whether inference is eligible (true only in
+  `monitoring_ready`).
+- **calibration:** validity, progress in permille or null, warm-up permille, the last outcome and the last
+  invalidation.
+- **sensors:** ok / fault / recovering / not_present / needs_attention, plus counters.
+- **motion_quality:** always `unvalidated` or `unavailable`; it never gates.
+- **alert:** idle / active / inhibited / dismissed / cooldown; inhibit reasons; `actuator_permitted`,
+  `policy_output` and `actuator_commanded`; the cooldown remaining or null.
+- **watchdog** and **reset**.
+
+Rules for a frontend, in addition to the six above:
+
+7. The device's real actuator decision is `device_status.alert.actuator_commanded`. Telemetry v1
+   `alert.actuator_requested` is the frozen policy's request before the reliability layer and the alert manager;
+   show it as a model output, not as "the device is vibrating".
+8. Show the reliability state. Anything other than `monitoring_ready` means "not monitoring" (calibrating,
+   recovering, sensor fault, and so on), even when the last telemetry window looked valid.
+9. Null means unavailable. Never show 0 for a null progress, cooldown or timeout.
+10. `latched_fault` and `needs_attention` ask a person to check the device. Show them as such, not as a stress state.
+
+Version 1 fields are integers, booleans and strings only.

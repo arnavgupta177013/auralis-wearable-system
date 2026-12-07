@@ -22,7 +22,12 @@
  *   t            temperature (NTC) and motion (MPU6500) interface readings
  *   f <fault>    guided PHYSICAL fault step: ppg_unplug, ppg_contact, eda_open, eda_short, ads_unplug
  *   s [minutes]  continuous-operation soak (default 120 min), x stops it
- *   w            watchdog and reset-reason report
+ *   w            watchdog and reset-reason report (task watchdog configuration, progress watchdog, reset history)
+ *   W            watchdog stall bench test: 10 s live, then acquisition stops while the loop keeps running; the
+ *                progress watchdog withholds its feed and the task watchdog must reset the device (~5-7.5 s)
+ *   u            device-status record (contract auralis.device_status v1)
+ * The progress watchdog (task-watchdog user "auralis_progress") is subscribed only during live runs (liveReset()
+ * until the end of the command); the verification and benchmark runs keep the pre-existing watchdog behaviour.
  * Bench use only: no worn or participant testing, no stress induction (see the hardware validation guide).
  */
 #ifndef AURALIS_DIAGNOSTIC_FIRMWARE_H
@@ -56,6 +61,8 @@ SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 static dv_out dvo;
 static bool sensorsOk = false;
 static uint32_t bootId = 0;
+static bool liveActive = false;                 // a live run owns the progress watchdog until the command ends
+static uint32_t statusSeq = 0, statusSig = 0xFFFFFFFFu;
 
 static void diagSink(const char *line, void *ctx) {
   (void)ctx;
@@ -235,6 +242,35 @@ static void liveReset() {
   i2cErrorsPpg = i2cErrorsAds = ppgReinits = 0; edaTicksMissed = edaTicksSkipped = 0;
   accReset();
   liveStartUs = now;
+  uint32_t ms = millis();                        // reliability layer: fresh managers, same reset history
+  rel_init(&REL, REL.reset_class, REL.consecutive_abnormal_resets, mpuOk, ms);
+  am_init(&AM, NULL, AURALIS_ACTUATOR_ENABLED, 1, ms);
+  edaEmptyFrames = 0;
+  rel_set_startup_complete(&REL, &IP, ms);       // the zero from boot (or 'z') applies to this run
+  liveActive = true; statusSeq = 0; statusSig = 0xFFFFFFFFu;
+  watchdogStart(PW_CP_ACQUISITION);
+}
+
+static long statusWindowIndex() { return acc.windows ? (long)st.window_index : -1; }
+
+static void emitDeviceStatus(uint32_t nowMs) {
+#ifdef CONFIG_ESP_TASK_WDT_TIMEOUT_S
+  dv_wdt_info wd = { wdtSubscribed ? 1 : 0, (long)CONFIG_ESP_TASK_WDT_TIMEOUT_S, resetReasonName(bootReason) };
+#else
+  dv_wdt_info wd = { wdtSubscribed ? 1 : 0, -1L, resetReasonName(bootReason) };
+#endif
+  dv_emit_device_status(&dvo, &REL, &IP, &AM, &PW, &wd, "diagnostic", "live",
+                        (uint32_t)((esp_timer_get_time() - liveStartUs) / 1000), statusSeq++, statusWindowIndex(), nowMs);
+}
+
+// device_status on every change of state, alert state, faults or calibration outcome during live runs.
+void diagOnStatus(uint32_t nowMs) {
+  if (!liveActive) return;
+  uint32_t sig = (uint32_t)REL.state | ((uint32_t)AM.state << 4) | (rel_faults(&REL) << 8) |
+                 ((uint32_t)REL.last_cal_outcome << 16) | ((uint32_t)REL.last_invalidation << 20);
+  if (sig == statusSig) return;
+  statusSig = sig;
+  emitDeviceStatus(nowMs);
 }
 
 static bool needSensors() {
@@ -312,6 +348,19 @@ static void emitPpgStats(const char *phase) {
   dv_b(&dvo, "flat_railed", ppg_fe_flat_railed(&PPG));
   dv_u(&dvo, "timing_resyncs", PPG.diag.timing_resyncs); dv_u(&dvo, "config_changes", PPG.diag.config_changes);
   dv_u(&dvo, "i2c_errors", i2cErrorsPpg); dv_u(&dvo, "reinits", ppgReinits);
+  // acquisition integrity (ppg_integrity.h) and the frozen beat rule on the latest 30 s: bench procedure R8
+  const ppg_integrity *pi = &IP.pi; bool anyBlock = pi->blocks_pass + pi->blocks_fail > 0;
+  dv_u(&dvo, "pulse_blocks_pass", pi->blocks_pass); dv_u(&dvo, "pulse_blocks_fail", pi->blocks_fail);
+  dv_u(&dvo, "pulse_blocks_unevaluated", pi->blocks_unevaluated);
+  if (anyBlock) { dv_f(&dvo, "pulse_ratio_min", pi->ratio_min); dv_f(&dvo, "pulse_ratio_max", pi->ratio_max); dv_f(&dvo, "pulse_ratio_last", pi->last_ratio); }
+  else { dv_null(&dvo, "pulse_ratio_min"); dv_null(&dvo, "pulse_ratio_max"); dv_null(&dvo, "pulse_ratio_last"); }
+  if (IP.fe.bvp_run >= FE_N_BVP) {
+    for (int i = 0; i < FE_N_BVP; i++) fe_bvp_win[i] = IP.fe.r_bvp[(IP.fe.h_bvp + i) % FE_N_BVP];
+    int nb = 0; float q = 0.0f; float hr = fe_hr_window(fe_bvp_win, FE_N_BVP, &nb, &q);
+    if (isfinite(hr)) dv_f(&dvo, "beat_rule_hr_bpm", hr); else dv_null(&dvo, "beat_rule_hr_bpm");
+    dv_i(&dvo, "beat_rule_n_beats", nb); dv_f(&dvo, "beat_rule_quality", q);
+    dv_b(&dvo, "beat_rule_accepts", isfinite(hr) && (double)q >= AURALIS_PPG_QUALITY_MIN && nb >= AURALIS_MIN_BEATS_PER_WINDOW);
+  } else { dv_null(&dvo, "beat_rule_hr_bpm"); dv_null(&dvo, "beat_rule_n_beats"); dv_null(&dvo, "beat_rule_quality"); dv_null(&dvo, "beat_rule_accepts"); }
   dv_end(&dvo);
 }
 
@@ -395,8 +444,12 @@ static void edaZero() {
   liveReset();
   zeroSum = 0; zeroN = 0; sketchPhase = ZEROING; phaseStartUs = esp_timer_get_time();
   Serial.println("EDA zero: electrode terminals OPEN (nothing connected), 3.5 s");
-  while (sketchPhase == ZEROING) liveStep();
-  dv_begin(&dvo, "eda_zero"); dv_f(&dvo, "zero_us", edaCfg.zero_us); dv_u(&dvo, "frames", zeroN); dv_end(&dvo);
+  int64_t end = esp_timer_get_time() + 10000000;          // bounded: 10 s without enough valid frames fails
+  while (sketchPhase == ZEROING && esp_timer_get_time() < end) liveStep();
+  bool done = sketchPhase != ZEROING;
+  if (!done) sketchPhase = PIPELINE;                      // previous zero kept
+  dv_begin(&dvo, "eda_zero"); dv_f(&dvo, "zero_us", edaCfg.zero_us); dv_u(&dvo, "frames", zeroN);
+  dv_b(&dvo, "completed", done); dv_end(&dvo);
 }
 
 static void testResistor(double ohms) {
@@ -552,7 +605,7 @@ static void soak(long minutes) {
   soakActive = true; telemetrySeq = 0;
   Serial.printf("Soak %ld min: telemetry per window, health every 60 s, x stops\n", minutes);
   bool done = true;
-  for (long m = 0; m < minutes && done; m++) { done = liveRun(60000); emitHealth("health", false); }
+  for (long m = 0; m < minutes && done; m++) { done = liveRun(60000); emitHealth("health", false); emitDeviceStatus(millis()); }
   soakActive = false;
   emitHealth("soak_end", done);
 }
@@ -597,7 +650,41 @@ static void watchdogReport() {
   dv_b(&dvo, "freertos_unicore", 0);
 #endif
   dv_b(&dvo, "loop_task_watched", 0);
-  dv_s(&dvo, "note", "loop task not subscribed to the task watchdog (enableLoopWDT not called); see the deployment doc");
+  dv_b(&dvo, "progress_user_subscribed", wdtSubscribed);
+  dv_s(&dvo, "progress_user_scope", "normal build: always after setup; diagnostic build: live runs only");
+  dv_u(&dvo, "progress_stale_limit_ms", PW_STALE_MS);
+  dv_u(&dvo, "progress_feeds", PW.feeds); dv_u(&dvo, "progress_withheld", PW.withheld);
+  dv_u(&dvo, "progress_stall_events", PW.stall_events);
+  dv_s(&dvo, "reset_class", REL_RESET_CLASS_NAMES[REL.reset_class % 3]);
+  dv_u(&dvo, "consecutive_abnormal_resets", REL.consecutive_abnormal_resets);
+  dv_b(&dvo, "repeated_reset_latched", REL.latched);
+  dv_s(&dvo, "note", "loop task not subscribed (enableLoopWDT not called); the task-watchdog user auralis_progress is fed "
+                     "only while acquisition makes progress; see the reliability design document");
+  dv_end(&dvo);
+}
+
+// Bench test: the loop keeps running and keeps calling the watchdog service, but acquisition stops, so the progress
+// checkpoints go stale and the feed is withheld. Expected: task-watchdog reset ~PW_STALE_MS + 5 s after the stop.
+static void testWatchdogStall() {
+  if (!needSensors()) return;
+  liveReset();
+  if (!wdtSubscribed) {
+    dv_begin(&dvo, "error"); dv_s(&dvo, "error", "watchdog_stall_not_run: task-watchdog user not subscribed"); dv_end(&dvo);
+    return;
+  }
+  Serial.println("Watchdog stall test: 10 s live, then acquisition stops. Expected: reset by the task watchdog.");
+  if (!liveRun(10000)) return;
+  dv_begin(&dvo, "watchdog_stall_begin"); dv_u(&dvo, "stale_limit_ms", PW_STALE_MS);
+#ifdef CONFIG_ESP_TASK_WDT_TIMEOUT_S
+  dv_i(&dvo, "timeout_s", CONFIG_ESP_TASK_WDT_TIMEOUT_S);
+#else
+  dv_null(&dvo, "timeout_s");
+#endif
+  dv_end(&dvo);
+  Serial.flush();
+  int64_t t0 = esp_timer_get_time();
+  while (esp_timer_get_time() - t0 < 20000000) { vTaskDelay(10); watchdogService(millis()); }   // no checkpoint marks
+  dv_begin(&dvo, "watchdog_stall_end"); dv_b(&dvo, "reset_occurred", 0); dv_u(&dvo, "withheld", PW.withheld);
   dv_end(&dvo);
 }
 
@@ -607,6 +694,7 @@ static void printHelp() {
   Serial.println("  a tests 1-4 | m model parity | g rule checks | e end-to-end | b benchmarks");
   Serial.println("  z EDA zero | p MAX30100 60 s | o <label> polarity step | d ADS1115/EDA 30 s | r <ohms> resistor step");
   Serial.println("  t temperature/motion | f <fault> physical fault | s [min] soak (x stops) | w watchdog | i identity | h help");
+  Serial.println("  W watchdog stall test (resets the device) | u device status");
 }
 
 void diagSetup() {          // the alert pin (if any) was already driven LOW by setup()
@@ -624,6 +712,7 @@ void diagSetup() {          // the alert pin (if any) was already driven LOW by 
   dv_out_init(&dvo, diagSink, 0);
   bootId = esp_random();
   emitHello();
+  reliabilityInit();
   sensorsOk = sensorsInit();
   emitIdentity();
   emitMemory("boot");
@@ -656,8 +745,11 @@ void diagLoop() {
     case 'f': testFault(arg); break;
     case 's': soak(atol(arg)); break;
     case 'w': watchdogReport(); break;
+    case 'W': testWatchdogStall(); break;
+    case 'u': emitDeviceStatus(millis()); break;
     default: Serial.println("unknown command (h for help)");
   }
+  if (liveActive) { liveActive = false; watchdogStop(); }   // the progress watchdog belongs to live runs only
   emitMemory("after_command");
 }
 

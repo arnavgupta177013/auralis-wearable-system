@@ -44,6 +44,13 @@
  "cal_windows_py": 810,
  "valid_c": 15259,
  "eligible_py": 15259,
+ "integrity_blocks": 34734,
+ "integrity_blocks_failed": 0,
+ "integrity_blocks_near_limit": 0,
+ "integrity_ratio_min_subject_min": 37.445401678093766,
+ "integrity_ratio_p01_subject_min": 215.82865270898736,
+ "windows_withheld_only_by_integrity": 0,
+ "windows_withheld_only_by_integrity_after_cal": 0,
  "valid_set_mismatch": 0,
  "windows_after_calibration": 15914,
  "window_alert_diff_eligible_f32": 0,
@@ -129,6 +136,8 @@
   "ppg_rate_implausible": 0,
   "ppg_rate_implausible__ref_alert": 0,
   "ppg_clock_unlocked": 0,
-  "ppg_clock_unlocked__ref_alert": 0
+  "ppg_clock_unlocked__ref_alert": 0,
+  "ppg_no_pulse_evidence": 0,
+  "ppg_no_pulse_evidence__ref_alert": 0
  }
 }

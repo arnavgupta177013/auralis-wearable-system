@@ -550,9 +550,9 @@ Without a configured alert pin, no build drives any pin. With a pin configured:
 - a halted start-up (missing sensor) leaves it LOW;
 - benchmarks and the synthetic harness never touch it.
 
-### 8.1 Watchdog and reset reason (unchanged in this milestone)
+### 8.1 Watchdog and reset reason
 
-The current watchdog behaviour is **preserved**. Settings checked in the core's `sdkconfig.h` (esp32-arduino-libs
+The pinned watchdog **configuration** is unchanged. Settings checked in the core's `sdkconfig.h` (esp32-arduino-libs
 `idf-release_v5.3-489d7a2b-v1`):
 
 | setting | ESP32 DevKit | ESP32-C3 (XIAO) |
@@ -563,11 +563,18 @@ The current watchdog behaviour is **preserved**. Settings checked in the core's 
 | FreeRTOS | dual core | unicore, 1000 Hz tick |
 | loop task stack | 8 KB (diagnostic build 16 KB) | 8 KB (diagnostic build 16 KB) |
 
-The Arduino loop task is **not** subscribed to the task watchdog (`enableLoopWDT()` is not called) on either board.
-A hang inside `loop()` therefore causes no reset. Both builds report the reset reason at boot; `w` reports the
-configuration, including `freertos_unicore`, as a record.
+The Arduino loop task is still **not** subscribed (`enableLoopWDT()` is not called). Since the reliability milestone
+the firmware adds one task-watchdog **user**, `auralis_progress`, fed only while acquisition makes progress
+(`progress_watchdog.h`; design: `embedded-reliability-and-alert-management.md` section 5). Scope:
 
-**Requirements for the next reliability milestone (not implemented here):**
+- the normal build: always, after `setup()`;
+- the diagnostic build: during live runs only.
+
+Effect: a hung loop, or a loop that stops acquiring, resets the device within 7.5 s. Repeated abnormal resets latch a
+fault. Both builds report the reset reason at boot. `w` reports the configuration, the progress watchdog and the reset
+history.
+
+The four requirements recorded at the end of the previous milestone, with their status:
 
 1. C3-compatible watchdog integration. Decide whether to subscribe the loop task (or a dedicated acquisition task) to
    the task watchdog. On the C3 only an explicit subscription detects a hung loop, because the idle task is not
@@ -579,6 +586,31 @@ configuration, including `freertos_unicore`, as a record.
    an input. That needs an external pull-down on the driver input (section 9). The actuator pin must stay off
    strapping and boot-log pins (enforced at compile time).
 4. Verify each of these on the bench with deliberately induced hangs and resets before relying on them.
+
+Status: items 1-3 are implemented in software (`embedded-reliability-and-alert-management.md`). The pull-down in
+item 3 remains an electrical requirement. Item 4 is section 8.2, NOT RUN.
+
+### 8.2 Hardware validation of the reliability layer (all NOT RUN)
+
+Bench only: no worn testing, no human testing, and nothing is attached to a person. USB power from a laptop on
+battery or an isolated supply. Record the serial log with `device_evidence.py` and keep it outside the repository
+until reviewed. Owner: hardware (Arnav). Results go into the device results template.
+
+| # | procedure | build | pass criterion |
+|---|---|---|---|
+| R1 | **Watchdog stall:** command `W`. 10 s live, then acquisition stops while the loop keeps running. Keep logging across the reset. | diagnostic | the parser reports `watchdog_stall` PASS (new boot, reset reason `task_wdt`); the reset comes about 7.5 s after the stall begins |
+| R2 | **Reset latch:** repeat R1 three times without power-cycling. Then power-cycle once. | diagnostic, then normal | after the third abnormal reset, `w` shows `repeated_reset_latched` true; the normal build prints LATCHED FAULT and never drives the actuator; `L` clears it and a new calibration follows; a power-on reset clears the count |
+| R3 | **Sensor unplug and replug, MAX30100:** during a live run, disconnect the PPG board's SDA for 30 s, then reconnect it. | diagnostic `s 5` | a fault within about 2 s; first recovery attempt at once, then at intervals of 2, 4, 8, 16, 32 s (no tight loop; loop progress continues, so no watchdog reset); data again within one attempt after reconnecting; `device_status` shows `sensor_fault`, then `recovery`, then `monitoring_ready` after a valid window |
+| R4 | **Sensor unplug and replug, ADS1115:** same as R3 on the ADS1115's SDA. Separately, remove one EDA electrode for 70 s. | diagnostic `s 5` | the bus fault gives `eda_sensor` and bounded recovery; electrode removal gives NO sensor fault, but after 60 s `last_invalidation` = `prolonged_eda_loss` and recalibration is required |
+| R5 | **Boot without a sensor:** power on with the MAX30100 unplugged, then plug it in. | normal | no halt; STATUS shows the `ppg_sensor` fault; recovery when plugged; zero, warm-up and calibration follow |
+| R6 | **Actuator off-timer (scope on the driver input, LED or motor):** only after the driver, flyback diode and **external pull-down** have been inspected and the actuator flag set (`AURALIS_DEVKIT_ACTUATOR_CONFIRMED=1`, or the XIAO pins confirmed plus `AURALIS_XIAO_ACTUATOR_CONFIRMED=1`). | normal | every pulse ≤ 2.0 s, gaps ≥ 4 s, at most 4 episodes per hour; `actuatorCapTrips` 0 in normal operation |
+| R7 | **Pin state during reset, boot and flashing:** scope the driver input while pressing reset, power-cycling and flashing. | any | the driver input stays LOW throughout (needs the external pull-down; the firmware drives the pin only after `setup()` begins) |
+| R8 | **PPG acquisition integrity, non-human bench** (measurement; no person, no skin in the optical path, no threshold change). EDA on the fixed bench resistor. Run `p` (60 s) once per condition: (a) white card fixed 5 mm above the sensor; (b) black card pressed on the sensor (obstruction); (c) sensor uncovered, steady room light; (d) uncovered, desk lamp switched on and off every ~5 s (ambient light); (e) uncovered, under a mains-powered LED lamp at 10 cm (flicker); (f) white card slid slowly back and forth on the sensor (surface motion); (g) during (a), disconnect the MAX30100 SDA for 20 s and reconnect it. Then, in the normal build with `v` (CSV), leave condition (a) for 10 min after calibration (recovery eligibility). | diagnostic `p`; normal `v` | per condition, record from the final `ppg_stats`: `pulse_blocks_pass` / `_fail`, `pulse_ratio_min` / `_max`, `beat_rule_accepts`, `beat_rule_hr_bpm`, `flat_railed`, `below_contact`. PASS for (a), (b), (c), (g): `pulse_blocks_pass` = 0 (for (g): no block evaluated while disconnected, sensor fault then recovery). (d), (e), (f) are measurements: any passing block is a documented limitation, reported, never answered by changing the limit without review. Normal build: no VALID window, `reliability_state` never `monitoring_ready`, `actuator_commanded` 0 throughout, `ppg_no_pulse_evidence` in every withheld window's reasons. Recovery with a real pulse is NOT RUN (needs an IEC-approved protocol or a validated optical pulse simulator) |
+
+Until R1-R7 pass on a board, its reliability layer is **software-verified only**. Telemetry and app integration
+(Rohan): the `device_status` contract is `telemetry/device-status-v1.schema.json`, validated by
+`tools/telemetry_contract.py`. A sample is `telemetry/fixtures/device_status/reliability_session.jsonl`. Telemetry v1
+is unchanged.
 
 ## 9. Electrical assumptions software cannot verify
 
@@ -632,7 +664,8 @@ measurement on the perfboard (the guide's wiring checklist):
 4. PPG physiological polarity: needs an approved protocol with an independent reference.
 5. PPG contact threshold: stays provisional.
 6. NTC β value: needs calibration against a reference thermometer.
-7. Watchdog policy: the next reliability milestone (section 8.1).
+7. Reliability layer bench tests R1-R8 (section 8.2), and the actuator driver review before any actuator flag is
+   set.
 
 Software acceptance (this document) is not physical device acceptance. Neither board may be described as validated
 until a parsed DEVICE log from it has been reviewed and signed off in the results template.

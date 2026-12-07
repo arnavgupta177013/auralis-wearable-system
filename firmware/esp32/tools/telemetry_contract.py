@@ -1,4 +1,4 @@
-"""Validator for AURALIS window telemetry, contract v1 (documentation/system-architecture/telemetry/).
+"""Validator for AURALIS window telemetry v1 and device status v1 (documentation/system-architecture/telemetry/).
 
     python firmware/esp32/tools/telemetry_contract.py <file.jsonl> [...] [--expect-provenance synthetic]
 
@@ -10,6 +10,12 @@ the synthetic fixtures). Checks, without third-party packages:
     (an invalid score is null, never 0); reasons empty exactly when valid and equal to the names of the reasons_raw
     bits; calibration flags equal to the flags_raw bits; seq consecutive; t_ms and window_index increasing; health
     counters consistent; one provenance per file.
+Device-status files (records with "schema": "auralis.device_status", the "ds" object of device_status evidence
+records) are recognised by their first record and checked against device-status-v1.schema.json plus its rules:
+fault and inhibit names equal to the raw bits; inference eligible exactly in monitoring_ready; ready only with a
+valid calibration and no fault; actuator commanded only when permitted, requested by the pattern and the alert is
+active; permitted exactly when no permission bit is set; no actuator in diagnostic builds; cooldown time only in
+cooldown; latched exactly in latched_fault; seq consecutive, t_ms non-decreasing; one provenance per file.
 Exit status 0 when every file passes.
 """
 from __future__ import annotations
@@ -22,6 +28,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 SCHEMA_PATH = ROOT / "documentation" / "system-architecture" / "telemetry" / "telemetry-v1.schema.json"
+STATUS_SCHEMA_PATH = SCHEMA_PATH.with_name("device-status-v1.schema.json")
+AM_PERMISSION_BITS = 7                      # alert inhibit bits 0-6 are permission conditions (alert_manager.h)
 REFERENCE = ROOT / "firmware" / "esp32" / "verification" / "device_reference_v1.json"
 CAL_FLAG_BITS = {0: "sigma_invalid", 1: "eda_flat", 2: "eda_low", 3: "ppg_poor", 4: "motion", 5: "sigma_out_of_range",
                  16: "warn_sigma_outside_wesad", 17: "warn_motion_unchecked"}
@@ -148,6 +156,93 @@ def validate_lines(lines, schema: dict, reason_names: list, expect_provenance=No
     return {"records": n, "errors": errors, "status": "PASS" if n and not errors else "FAIL"}
 
 
+def _bit_names(raw: int, names: list) -> list:
+    return [names[b] for b in range(len(names)) if raw >> b & 1]
+
+
+def check_status_rules(r: dict, schema: dict) -> list:
+    """Contract rules of one device-status record that JSON Schema cannot express."""
+    err, P = [], schema["properties"]
+    rel, cal, al, rs = r["reliability"], r["calibration"], r["alert"], r["reset"]
+    fnames = P["reliability"]["properties"]["faults"]["items"]["enum"]      # enum order = bit order
+    inames = P["alert"]["properties"]["inhibit"]["items"]["enum"]
+    for raw, names, got, what in ((rel["faults_raw"], fnames, rel["faults"], "faults"),
+                                  (al["inhibit_raw"], inames, al["inhibit"], "inhibit")):
+        if raw >> len(names):
+            err.append(f"{what}_raw has unknown bits: {raw:#x}")
+        if _bit_names(raw, names) != got:
+            err.append(f"{what} {got} != bits of {what}_raw {_bit_names(raw, names)}")
+    ready = rel["state"] == "monitoring_ready"
+    if rel["inference_eligible"] != ready:
+        err.append("inference_eligible must be true exactly in monitoring_ready")
+    if ready and (not cal["valid"] or rel["faults_raw"]):
+        err.append("monitoring_ready without a valid calibration or with a fault")
+    if cal["progress_permille"] is not None and (cal["valid"] or not 0 <= cal["progress_permille"] <= 1000):
+        err.append("calibration progress present with a valid calibration, or outside 0-1000")
+    if not 0 <= cal["warmup_permille"] <= 1000:
+        err.append("warmup_permille outside 0-1000")
+    permitted = not (al["inhibit_raw"] & ((1 << AM_PERMISSION_BITS) - 1))
+    if al["actuator_permitted"] != permitted:
+        err.append("actuator_permitted inconsistent with the permission bits of inhibit_raw")
+    if al["actuator_commanded"] and not (permitted and al["policy_output"] and al["state"] == "active"):
+        err.append("actuator commanded without permission, policy request and an active alert")
+    if al["actuator_commanded"] and not ready:
+        err.append("actuator commanded outside monitoring_ready")
+    if r["build"] == "diagnostic" and "diagnostic_build" not in al["inhibit"]:
+        err.append("diagnostic build without the diagnostic_build inhibit")
+    if (al["cooldown_remaining_ms"] is not None) != (al["state"] == "cooldown"):
+        err.append("cooldown_remaining_ms must be present exactly in cooldown")
+    if (rel["state"] == "latched_fault") != rs["latched"]:
+        err.append("reset.latched must hold exactly in latched_fault")
+    if rs["latched"] != ("repeated_reset_latched" in rel["faults"]):
+        err.append("reset.latched inconsistent with the repeated_reset_latched fault")
+    if (r["motion_quality"] == "unavailable") != (r["sensors"]["imu"]["status"] == "not_present"):
+        err.append("motion_quality inconsistent with the IMU status")
+    if r["watchdog"]["subscribed"] and r["watchdog"]["timeout_s"] is None:
+        err.append("watchdog subscribed without a timeout")
+    return err
+
+
+def validate_status_lines(lines, schema: dict, expect_provenance=None) -> dict:
+    errors, prev, provs, n = [], None, set(), 0
+    for i, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        n += 1
+        try:
+            r = json.loads(line, parse_constant=lambda c: (_ for _ in ()).throw(ValueError(f"non-JSON constant {c}")))
+        except ValueError as e:
+            errors.append(f"line {i}: not JSON ({e})")
+            continue
+        e = check_schema(r, schema, schema)
+        if not e:
+            e = check_status_rules(r, schema)
+            provs.add(r["provenance"])
+            if prev is not None:
+                if r["seq"] != prev["seq"] + 1:
+                    e.append(f"seq {r['seq']} after {prev['seq']}")
+                if r["t_ms"] < prev["t_ms"]:
+                    e.append(f"t_ms {r['t_ms']} before {prev['t_ms']}")
+            prev = r
+        errors += [f"line {i}: {x}" for x in e]
+    if len(provs) > 1:
+        errors.append(f"several provenances in one file: {sorted(provs)}")
+    if expect_provenance and provs and provs != {expect_provenance}:
+        errors.append(f"provenance {sorted(provs)} != expected {expect_provenance}")
+    return {"records": n, "errors": errors, "status": "PASS" if n and not errors else "FAIL"}
+
+
+def load_status_schema() -> dict:
+    return json.loads(STATUS_SCHEMA_PATH.read_text(encoding="utf-8"))
+
+
+def is_status_file(lines) -> bool:
+    for line in lines:
+        if line.strip():
+            return '"auralis.device_status"' in line
+    return False
+
+
 def load_contract():
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
     reason_names = json.loads(REFERENCE.read_text(encoding="utf-8"))["reason_names"]
@@ -160,9 +255,14 @@ def main(argv=None) -> int:
     ap.add_argument("--expect-provenance", choices=("live", "replay", "synthetic"))
     a = ap.parse_args(argv)
     schema, reason_names = load_contract()
+    status_schema = load_status_schema()
     ok = True
     for f in a.files:
-        res = validate_lines(f.read_text(encoding="utf-8").splitlines(), schema, reason_names, a.expect_provenance)
+        lines = f.read_text(encoding="utf-8").splitlines()
+        if is_status_file(lines):
+            res = validate_status_lines(lines, status_schema, a.expect_provenance)
+        else:
+            res = validate_lines(lines, schema, reason_names, a.expect_provenance)
         ok &= res["status"] == "PASS"
         print(f"{f.name}: {res['status']} ({res['records']} records, {len(res['errors'])} errors)")
         for e in res["errors"][:20]:

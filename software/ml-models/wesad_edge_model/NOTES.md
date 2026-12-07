@@ -1911,3 +1911,50 @@ unchanged (`stress_lr_D_w30.h`, `dsp_consts.h`, `models/` and all pipeline heade
 - Tests: `tests/test_device_verification.py` 48 -> 60. Selfcontained tier 201 -> 213 (PASS, 1 expected failure);
   full tier 254 / 254, 0 skips (PASS; 542 restricted artifacts copied to ignored paths and deleted by inventory
   afterwards); C unit checks 110 / 110; mutation check 18 / 18.
+
+## Embedded reliability, calibration lifecycle and alert management (2026-12-07; host-verified, not run on a device)
+Design: `documentation/system-architecture/embedded-reliability-and-alert-management.md`; record:
+`documentation/system-architecture/test-evidence/embedded-reliability-test-record.md`. Model D, its float32 arithmetic,
+threshold, 4-of-5 smoothing, gating and calibration acceptance rules are unchanged (frozen headers byte-identical;
+`inference_pipeline.h` +28 / -0: invalidate / progress helpers only).
+- New headers: `reliability_manager.h` (10-state machine with transition table; calibration event categories 1-3;
+  bounded sensor recovery 2 s doubling to 32 s, needs_attention after 6 failures; reset history in RTC no-init memory,
+  latch after 3 abnormal resets, cleared by `L`), `alert_manager.h` (idle / active / inhibited / dismissed / cooldown;
+  fresh evidence 5 valid windows; PROVISIONAL pattern 1 s on, cap 2 s, >= 4 s off, 60 s episode, 300 s cooldown,
+  4 alerts / h), `progress_watchdog.h` (TWDT user `auralis_progress` fed only while PPG service and EDA ticks are
+  fresh, 2500 ms; worst-case reset 7.5 s; TWDT configuration untouched).
+- Sketch: sensors never halt the device (bounded recovery); actuator only through the alert manager, only with
+  `AURALIS_ACTUATOR_ENABLED` (0 on both boards; DevKit LED no longer lights by default), esp_timer off-timer caps each
+  activation; calibration blink removed; commands c / z / d / s / L / v; STATUS line on change. Diagnostic build:
+  watchdog user during live runs only, `W` stall bench test, `u` and on-change `device_status` records.
+- New companion record `auralis.device_status` v1 (telemetry v1 unchanged): schema, validator rules, synthetic fixture
+  (`python -m src.device_status_fixtures --write | --check`); longest record 2005 chars < 2032.
+- Known gap (characterised, not fixed, no threshold invented): flat mid-range PPG is not caught by contact / G1;
+  synthetic noise later yields VALID windows at 119-135 bpm. Bench measurement R8 (no person involved).
+- Tests: C reliability checks 153 / 153; pipeline unit checks 110 / 110; mutation 32 / 32 (18 + 14 new);
+  `test_device_verification.py` 60 -> 62, new `test_embedded_reliability.py` 16. Selfcontained 213 -> 231 (PASS,
+  1 expected failure); full 272 / 272, 0 skips (PASS; same 542 restricted artifacts copied with hash checks and deleted
+  by inventory).
+- Compile (digest a11d0834, 0 warnings): XIAO normal 330,232 / 56,424 B (+8,676 / +480), diagnostic 392,620 /
+  103,808 B; DevKit normal 340,896 / 64,816 B, diagnostic 393,064 / 112,376 B; two clean XIAO builds byte-identical.
+  Bench procedures R1-R8 and all runtime figures: NOT RUN.
+
+## PPG acquisition integrity and false-ready prevention (2026-12-07; host-verified, not run on a device)
+Supersedes the "known gap" line of the previous entry. Design: `embedded-reliability-and-alert-management.md` 8.1;
+record: `embedded-reliability-test-record.md` section 7.
+- Root cause: after the contact and G1 checks every PPG rule is scale-invariant (prominence 0.3 x window SD, interval
+  rules relative to the median), so band-passed noise of any amplitude yields "beats" near the band centre; 9 / 10
+  synthetic noise windows passed the frozen beat rules at 108-143 bpm. A plausible HR is not pulse evidence.
+- Fix: `ppg_integrity.h` (separate header): per 2.5 s block, pulse-band power / broadband noise variance
+  (second-difference estimate) must exceed 1 (design-derived; white-noise expectation 0.0914 = band-pass noise gain).
+  A failed block = acquisition event: reason bit 17 `ppg_no_pulse_evidence` for the 36 s PPG horizon, signal loss in
+  the reliability layer (READY left, actuator inhibited at once, alert not resumed). Frozen model, features,
+  threshold, smoothing and calibration criteria unchanged; calibration kept.
+- Reproduction (seed 77): withheld 24.8 -> 4.8 s; VALID windows 18 -> 0; READY steps 342 -> 0. Worst detection
+  latency 6.75 s over all onset phases.
+- WESAD replay (15 subjects, pooled): 34,734 blocks, 0 fail, minimum ratio 37.4; eligibility unchanged
+  (15,259 VALID; 5,394 / 5,509 scored); parity C == Python reference. E4 BVP is not MAX30100 validation.
+- Tests: C reliability 197 / 197; pipeline 110 / 110; mutation 43 / 43; selfcontained 232 PASS; full 273 / 273,
+  0 skips (542 restricted artifacts staged with hashes and removed). Builds 0 warnings, XIAO normal 331,514 / 56,520 B.
+- Limits: ambient-light changes, surface motion, flicker or drift can put power in the pulse band and pass. Bench R8
+  (cards, lamps, SDA disconnect; no person) is NOT RUN; recovery with a real pulse needs an IEC-approved protocol.

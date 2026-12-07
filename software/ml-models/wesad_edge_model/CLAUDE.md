@@ -25,6 +25,11 @@ Standing rules for all work in this folder.
 - Confirmed target hardware baseline (2026-12-05): the v0.3 ADS1115 EDA front end (merged into `main` 2026-12-06).
 - Embedded pipeline (signal-quality gating, calibration rules, alert policy):
   `documentation/system-architecture/embedded-signal-quality-pipeline.md`; tests in `tests/test_embedded_pipeline.py`.
+- Embedded reliability layer (state machine, calibration lifecycle, progress watchdog, alert manager, actuator
+  fail-safe, sensor recovery, device-status record): `documentation/system-architecture/embedded-reliability-and-alert-management.md`;
+  tests in `tests/test_embedded_reliability.py`. PPG acquisition integrity (`ppg_integrity.h`, reason bit 17
+  `ppg_no_pulse_evidence`): a noise-only PPG cannot become VALID; MAX30100 behaviour unmeasured (bench R8).
+  Actuator disabled by default on both boards (`AURALIS_ACTUATOR_ENABLED`).
 
 ## Data and target
 - Dataset at `C:\datasets\WESAD` (outside the repo; also junction `data\raw\WESAD`). Never commit it.

@@ -34,11 +34,19 @@
   After power-on (Serial Monitor 115200):
     1. ZERO, 3 s: keep the EDA electrodes OFF the skin and apart (measures the circuit's offset; subtracted later).
     2. Put the EDA electrodes on and a fingertip on the pulse sensor.
-    3. 60 s of valid EDA (filter warm-up), then 5 min CALIBRATION: sit still, relaxed, no talking (the alert LED, if
-       configured, blinks). A rejected calibration is repeated automatically (reason printed).
-    4. RUNNING: one line every 5 s with the window status and reasons. Alert LED (if configured) on = ACTIVE alert
-       (valid windows only).
-  Serial commands:  c = recalibrate   z = redo the zero step (restarts the pipeline)   v = toggle CSV output
+    3. 60 s of valid EDA (filter warm-up), then 5 min CALIBRATION: sit still, relaxed, no talking. A rejected
+       calibration is repeated automatically (reason printed). The actuator stays off during calibration.
+    4. RUNNING: one line every 5 s with the window status, reasons, reliability state and alert state.
+  Reliability layer (reliability_manager.h, alert_manager.h, progress_watchdog.h; design document
+  documentation/system-architecture/embedded-reliability-and-alert-management.md): a reliability state machine
+  decides when inference results may drive an alert (monitoring_ready only); a downstream alert manager applies
+  fresh-evidence, cool-down, rate-limit, dismissal and a bounded output pattern; the actuator is driven only when the
+  board configuration confirms it (AURALIS_ACTUATOR_ENABLED, off by default on both boards) and an esp_timer
+  off-timer caps every activation; missing or failing sensors are retried with bounded back-off instead of halting;
+  a task-watchdog user is fed only while acquisition makes progress; repeated abnormal resets latch a fault that
+  inhibits alerts until cleared. A STATUS line is printed on every state change.
+  Serial commands:  c = recalibrate   z = redo the zero step (restarts the pipeline)   d = dismiss the active alert
+                    s = status        L = clear a latched fault                         v = toggle CSV output
 
   Two builds of this one sketch (firmware/esp32/tools/firmware_build.py; see README.md in this folder):
     normal       (default)                     the behaviour above
@@ -54,6 +62,9 @@
 #include <Wire.h>
 #include "esp_timer.h"
 #include "esp_system.h"
+#include "esp_attr.h"
+#include "esp_task_wdt.h"
+#include "sdkconfig.h"
 #include "board_config.h"
 #include "firmware_identity.h"
 #include "max30100_fifo.h"
@@ -61,6 +72,9 @@
 #include "eda_frontend.h"
 #include "acquisition_schedule.h"
 #include "inference_pipeline.h"
+#include "reliability_manager.h"
+#include "alert_manager.h"
+#include "progress_watchdog.h"
 
 #if AURALIS_DIAGNOSTIC_BUILD
 #define DIAG(x) x
@@ -99,16 +113,54 @@ unsigned long i2cErrorsPpg = 0, i2cErrorsAds = 0, ppgReinits = 0;
 unsigned long edaTicksMissed = 0, edaTicksSkipped = 0;     // EDA periods without a frame (loop stalls), dropped periods
 static eda_tick_clock edaClock;
 
-// The only path to the alert actuator. The diagnostic build holds it off unconditionally; without a configured
-// (confirmed) pin nothing is driven at all.
+// Reliability layer (reliability_manager.h, alert_manager.h, progress_watchdog.h; design document
+// documentation/system-architecture/embedded-reliability-and-alert-management.md). The pipeline above is unchanged;
+// these managers only observe it and decide whether the actuator may be driven.
+static reliability_manager REL;
+static alert_manager AM;
+static progress_watchdog PW;
+RTC_NOINIT_ATTR static rel_reset_record resetRecord;      // survives software / watchdog / panic / brownout resets
+static esp_reset_reason_t bootReason = ESP_RST_UNKNOWN;
+static esp_task_wdt_user_handle_t wdtUser = NULL;
+static bool wdtSubscribed = false, resetCountCleared = false;
+uint32_t edaEmptyFrames = 0;                                // consecutive ADS1115 frames without any conversion
+volatile unsigned long actuatorCapTrips = 0;                         // hardware off-timer trips (expected 0)
+
+// The only path to the alert actuator. Without a configured pin nothing is driven at all; the diagnostic build and
+// any build whose actuator wiring is not confirmed in board_config.h (AURALIS_ACTUATOR_ENABLED) hold it LOW. Only
+// the normal build with a confirmed actuator can drive it HIGH, and then an esp_timer one-shot forces it LOW after
+// the alert manager's continuous-on cap even if the loop stops (the progress watchdog resets the device later).
+#if AURALIS_PIN_ALERT >= 0 && AURALIS_ACTUATOR_ENABLED && !AURALIS_DIAGNOSTIC_BUILD
+static esp_timer_handle_t actuatorCapTimer = NULL;
+static volatile bool actuatorPinOn = false, actuatorCapTripped = false;
+static void actuatorCapExpired(void *arg) {
+  (void)arg;
+  digitalWrite(PIN_ALERT, LOW);
+  actuatorPinOn = false; actuatorCapTripped = true; actuatorCapTrips++;
+}
+#endif
 static inline void setAlertOutput(bool on) {
 #if AURALIS_PIN_ALERT < 0
   (void)on;
-#elif AURALIS_DIAGNOSTIC_BUILD
+#elif AURALIS_DIAGNOSTIC_BUILD || !AURALIS_ACTUATOR_ENABLED
   (void)on;
   digitalWrite(PIN_ALERT, LOW);
 #else
-  digitalWrite(PIN_ALERT, on ? HIGH : LOW);
+  if (!on) {
+    actuatorCapTripped = false;                       // re-armed only by an explicit off command
+    if (actuatorPinOn) { actuatorPinOn = false; digitalWrite(PIN_ALERT, LOW); esp_timer_stop(actuatorCapTimer); }
+  } else if (!actuatorPinOn && !actuatorCapTripped && actuatorCapTimer) {
+    actuatorPinOn = true;
+    esp_timer_start_once(actuatorCapTimer, (uint64_t)AM.cfg.max_continuous_on_ms * 1000ULL);
+    digitalWrite(PIN_ALERT, HIGH);
+  }
+#endif
+}
+static inline void actuatorCapInit() {
+#if AURALIS_PIN_ALERT >= 0 && AURALIS_ACTUATOR_ENABLED && !AURALIS_DIAGNOSTIC_BUILD
+  esp_timer_create_args_t a = {};
+  a.callback = actuatorCapExpired; a.dispatch_method = ESP_TIMER_TASK; a.name = "auralis_act_cap";
+  if (esp_timer_create(&a, &actuatorCapTimer) != ESP_OK) actuatorCapTimer = NULL;   // no timer: never driven HIGH
 #endif
 }
 
@@ -127,6 +179,7 @@ void diagOnPpgPoll(int64_t now, int available, const uint32_t *raw, int n, uint3
 void diagOnEdaFrame(const eda_frame &f, const eda_sample &s, int64_t tick);
 void diagOnWindow(const auralis_inference_status &s, uint32_t pushUs);
 void diagOnLoop(uint32_t loopUs, int ticks, int64_t skipped);
+void diagOnStatus(uint32_t nowMs);
 void diagSetup();
 void diagLoop();
 #endif
@@ -171,34 +224,53 @@ int64_t ppgLastPollUs = 0, ppgLastSampleUs = 0;
 uint32_t ppgRaw[MAX30100_FIFO_DEPTH];
 ppg_out_sample ppgOut[PPG_FE_MAX_OUT_PER_BURST];
 
+// Bounded recovery (reliability_manager.h): during a fault the bus is not polled; one re-initialisation is attempted
+// when due (2 s, then exponential back-off to 32 s), and the fault clears only when samples arrive again.
 void ppgService(int64_t now) {
   if (now - ppgLastPollUs < (int64_t)PPG_POLL_US) return;
   ppgLastPollUs = now;
+  uint32_t nowMs = millis();
+  pw_mark(&PW, PW_CP_PPG_SERVICE, nowMs);                              // loop progress, whatever the sensor state
+  if (REL.ppg.fault && !REL.ppg.awaiting_data) {
+    if (!rsh_recovery_due(&REL.ppg, nowMs)) return;
+    bool ok = ppgInit();
+    rsh_recovery_result(&REL.ppg, ok, millis());
+    ppgReinits++;
+    Serial.printf("MAX30100: recovery attempt %lu %s (next in %lu s if needed)\n", (unsigned long)REL.ppg.attempts,
+                  ok ? "re-initialised, waiting for samples" : "FAILED", (unsigned long)(REL.ppg.backoff_ms / 1000));
+    if (!ok) return;
+    ppg_fe_note_config_change(&PPG, esp_timer_get_time());
+    ppgLastSampleUs = esp_timer_get_time();
+    return;
+  }
   uint8_t p[3];
-  if (regRead(MAX30100_I2C_ADDR, MAX30100_REG_FIFO_WR_PTR, p, 3) != 3) { i2cErrorsPpg++; return; }   // WR, OVF, RD
+  if (regRead(MAX30100_I2C_ADDR, MAX30100_REG_FIFO_WR_PTR, p, 3) != 3) {   // WR, OVF, RD
+    i2cErrorsPpg++; rsh_comm_error(&REL.ppg, 0, nowMs); return;            // count only; silence declares the fault
+  }
   int64_t tRead = esp_timer_get_time();                                // samples counted at this instant
   max30100_fifo_status fs = max30100_fifo_decode(p[0], p[1], p[2]);
   int n = 0;
   if (fs.available > 0) {
     uint8_t b[4 * MAX30100_FIFO_DEPTH];
     if (regRead(MAX30100_I2C_ADDR, MAX30100_REG_FIFO_DATA, b, (uint8_t)(4 * fs.available)) != 4 * fs.available) {
-      i2cErrorsPpg++;
+      i2cErrorsPpg++; rsh_comm_error(&REL.ppg, 0, nowMs);
       ppg_fe_note_config_change(&PPG, tRead);                          // samples lost on the bus: discontinuity
       return;
     }
     for (int i = 0; i < fs.available; i++) ppgRaw[i] = max30100_decode_ir(b + 4 * i);
     n = fs.available;
     ppgLastSampleUs = tRead;
+    rsh_data_ok(&REL.ppg);                                             // samples flow: healthy (clears a fault)
   }
   int m = ppg_fe_push_burst(&PPG, ppgRaw, n, fs.lost, fs.lost_unknown, tRead, ppgOut, PPG_FE_MAX_OUT_PER_BURST);
   for (int i = 0; i < m; i++) ip_push_bvp(&IP, &ppgOut[i]);
   DIAG(diagOnPpgPoll(now, fs.available, ppgRaw, n, (uint32_t)(esp_timer_get_time() - now)));
-  if (now - ppgLastSampleUs > (int64_t)PPG_SILENCE_REINIT_US) {         // sensor silent: re-initialise
-    ppgReinits++;
-    Serial.println("MAX30100: no samples for 2 s - re-initialising (check SDA/SCL wires and R5/R6 pull-ups)");
-    if (!ppgInit()) Serial.println("MAX30100 NOT FOUND on I2C");
-    ppg_fe_note_config_change(&PPG, now);
+  if (now - ppgLastSampleUs > (int64_t)PPG_SILENCE_REINIT_US) {         // sensor silent for 2 s: fault
+    bool first = !REL.ppg.fault;
+    rsh_fault(&REL.ppg, nowMs);                                        // while awaiting data: a failed recovery
     ppgLastSampleUs = now;
+    if (first) Serial.println("MAX30100: no samples for 2 s - SENSOR FAULT, bounded recovery started "
+                              "(check SDA/SCL wires and R5/R6 pull-ups)");
   }
 }
 
@@ -223,15 +295,27 @@ bool adsFind() {
 void adsStart(int ch) {
   adsCh = ch;
   if (adsWrite16(0x01, afe_ads_config(ch))) { adsBusy = true; adsT = esp_timer_get_time(); }
-  else { i2cErrorsAds++; eda_frame_add_error(&frame); }
+  else { i2cErrorsAds++; eda_frame_add_error(&frame); rsh_comm_error(&REL.eda, 0, millis()); }
 }
+// During an ADS1115 fault no conversion is started (frames stay empty, so every EDA sample is invalid); one bounded
+// re-detection is attempted when due, and the fault clears only when a frame holds conversions again.
 void adsService(int64_t now) {
+  if (REL.eda.fault && !REL.eda.awaiting_data) {
+    uint32_t nowMs = millis();
+    if (!rsh_recovery_due(&REL.eda, nowMs)) return;
+    bool ok = adsFind();
+    rsh_recovery_result(&REL.eda, ok, millis());
+    adsBusy = false;
+    Serial.printf("ADS1115: recovery attempt %lu %s\n", (unsigned long)REL.eda.attempts,
+                  ok ? "found, waiting for conversions" : "FAILED");
+    return;
+  }
   if (!adsAddr) return;
   if (adsBusy) {
     if (now - adsT < 9000) return;                    // 128 SPS conversion = 7.8 ms
     adsBusy = false;
     uint8_t b[2];
-    if (regRead(adsAddr, 0x00, b, 2) != 2) { i2cErrorsAds++; eda_frame_add_error(&frame); }
+    if (regRead(adsAddr, 0x00, b, 2) != 2) { i2cErrorsAds++; eda_frame_add_error(&frame); rsh_comm_error(&REL.eda, 0, millis()); }
     else {
       int16_t code = (int16_t)((b[0] << 8) | b[1]);
       if (adsCh == 0) eda_frame_add_node_code(&frame, code);
@@ -249,6 +333,14 @@ eda_sample edaFrameEnd(int64_t tick) {
   eda_sample s = eda_frame_finish(&frame, &edaCfg);
   DIAG(diagOnEdaFrame(frame, s, tick));
   (void)tick;
+  // ADS1115 health: conversions arrived (healthy, clears a fault), or REL_EDA_FAULT_FRAMES empty frames in a row
+  // (2 s) declare a fault. Electrode contact problems are signal quality, not a sensor fault: they keep conversions.
+  if (frame.n_node > 0 || frame.have_supply) { edaEmptyFrames = 0; rsh_data_ok(&REL.eda); }
+  else if (++edaEmptyFrames >= REL_EDA_FAULT_FRAMES) {
+    bool first = !REL.eda.fault;
+    rsh_fault(&REL.eda, millis()); edaEmptyFrames = 0;
+    if (first) Serial.println("ADS1115: no conversions for 2 s - SENSOR FAULT, bounded recovery started");
+  }
   eda_frame_reset(&frame);
   needSupply = true;                                  // fresh supply reading every frame
   if (++frameCount % 4 == 0) needTemp = true;         // temperature once a second
@@ -265,7 +357,7 @@ bool mpuInit() {
   Serial.printf("Motion sensor OK (chip ID 0x%02X)\n", id); return true;
 }
 void sampleMotion() {
-  uint8_t b[6]; if (regRead(MPU_ADDR, 0x3B, b, 6) != 6) return;
+  uint8_t b[6]; if (regRead(MPU_ADDR, 0x3B, b, 6) != 6) { REL.imu_read_errors++; return; }   // counted, never gating
   float x = (int16_t)(b[0] << 8 | b[1]) / 8192.0f, y = (int16_t)(b[2] << 8 | b[3]) / 8192.0f, z = (int16_t)(b[4] << 8 | b[5]) / 8192.0f;
   ip_push_motion(&IP, sqrtf(x * x + y * y + z * z));                  // +-4 g range: 8192 LSB/g
 }
@@ -298,19 +390,23 @@ void report(const auralis_inference_status &s) {
     lastCal = s.cal_state;
   }
   if (csvOut) {
-    Serial.printf("%.2f,%d,%d,%d,0x%lX,%.2f,%.5f,%.0f,%.4f,%d,%d,%d,%d,%.3f,%d,%.4f,%.4f,%.4f,%.3f,%.2f,%lu,%lu,%lu,%lu,%lu\n",
+    Serial.printf("%.2f,%d,%d,%d,0x%lX,%.2f,%.5f,%.0f,%.4f,%d,%d,%d,%d,%.3f,%d,%.4f,%.4f,%.4f,%.3f,%.2f,%lu,%lu,%lu,%lu,%lu,"
+                  "%s,%s,%d,0x%lX,%.3f,%lu\n",
                   s.window_end_us * 1e-6, (int)s.phase, (int)s.cal_state, (int)s.inference, (unsigned long)s.reasons,
                   s.hr_mean_bpm, s.eda_slope_rel, s.scr_count_rel, s.logit, s.window_alert, s.smoothed_alert,
                   (int)s.alert_state, s.actuator_on, s.ppg_quality, s.n_beats, s.eda_mean_us, s.eda_range_us, s.motion_sd_g,
                   s.ppg_rate_hz, tempC, PPG.diag.contact_invalid_samples, PPG.diag.overflow_events, PPG.diag.timing_resyncs,
-                  s.diag.eda_invalid_samples, i2cErrorsPpg + i2cErrorsAds);
+                  s.diag.eda_invalid_samples, i2cErrorsPpg + i2cErrorsAds,
+                  REL_STATE_NAMES[REL.state], AM_STATE_NAMES[AM.state], (int)AM.commanded_on, (unsigned long)rel_faults(&REL),
+                  IP.pi.last_ratio, IP.pi.blocks_fail);
     return;
   }
   const char *inf = s.inference == AURALIS_INFERENCE_VALID ? "VALID   " : s.inference == AURALIS_INFERENCE_WITHHELD ? "WITHHELD" : "NOTREADY";
   const char *al = s.alert_state == AURALIS_ALERT_ACTIVE ? "ACTIVE" : s.alert_state == AURALIS_ALERT_SUSPENDED_SIGNAL_LOSS ? "SUSPENDED" : "none";
-  Serial.printf("[%s] t=%5.0f %s HR %5.1f slope %7.4f SCR %2.0f z %6.3f | win %d sm %d alert %s | EDA %.3f uS | %.1f sps | %.2f C | ",
+  Serial.printf("[%s] t=%5.0f %s HR %5.1f slope %7.4f SCR %2.0f z %6.3f | win %d sm %d policy %s alert %s | %s | EDA %.3f uS | %.1f sps | pulse %.2f | %.2f C | ",
                 phaseName(s.phase), s.window_end_us * 1e-6, inf, s.hr_mean_bpm, s.eda_slope_rel, s.scr_count_rel, s.logit,
-                s.window_alert, s.smoothed_alert, al, s.eda_mean_us, s.ppg_rate_hz, tempC);
+                s.window_alert, s.smoothed_alert, al, AM_STATE_NAMES[AM.state], REL_STATE_NAMES[REL.state], s.eda_mean_us,
+                s.ppg_rate_hz, IP.pi.last_ratio, tempC);
   printReasons(s.reasons);
   Serial.println();
 }
@@ -323,8 +419,90 @@ const char *resetReasonName(esp_reset_reason_t r) {
     case ESP_RST_INT_WDT: return "interrupt_wdt"; case ESP_RST_TASK_WDT: return "task_wdt";
     case ESP_RST_WDT: return "other_wdt";        case ESP_RST_DEEPSLEEP: return "deep_sleep";
     case ESP_RST_BROWNOUT: return "brownout";    case ESP_RST_SDIO: return "sdio";
+    case ESP_RST_USB: return "usb";              case ESP_RST_JTAG: return "jtag";
+    case ESP_RST_EFUSE: return "efuse";          case ESP_RST_PWR_GLITCH: return "power_glitch";
+    case ESP_RST_CPU_LOCKUP: return "cpu_lockup";
     default: return "unknown";
   }
+}
+
+// Abnormal resets count towards the repeated-reset latch; power-on clears the history; anything else (software
+// restart, external pin, USB, JTAG, deep sleep, unknown) keeps the count unchanged.
+rel_reset_class resetClass(esp_reset_reason_t r) {
+  switch (r) {
+    case ESP_RST_POWERON: return REL_RESET_POWER_ON;
+    case ESP_RST_PANIC: case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT: case ESP_RST_BROWNOUT:
+    case ESP_RST_PWR_GLITCH: case ESP_RST_CPU_LOCKUP: case ESP_RST_EFUSE: return REL_RESET_ABNORMAL;
+    default: return REL_RESET_OTHER;
+  }
+}
+
+// ------------------------------------------------------------------ reliability layer (both builds)
+// Called once in setup(), before the sensors: reset history, managers, progress watchdog.
+void reliabilityInit() {
+  bootReason = esp_reset_reason();
+  rel_reset_class rc = resetClass(bootReason);
+  uint32_t consecutive = rel_reset_record_update(&resetRecord, rc);
+  uint32_t now = millis();
+  rel_init(&REL, rc, consecutive, 0, now);
+  am_init(&AM, NULL, AURALIS_ACTUATOR_ENABLED, AURALIS_DIAGNOSTIC_BUILD, now);
+  pw_init(&PW, 0, now);                           // nothing required until acquisition starts
+  actuatorCapInit();
+  if (REL.latched)
+    Serial.printf("LATCHED FAULT: %lu abnormal resets in a row (last: %s). Alerts are inhibited; monitoring continues. "
+                  "Check the device, then send 'L' to clear.\n", (unsigned long)consecutive, resetReasonName(bootReason));
+}
+
+// Task watchdog user "auralis_progress" (ESP-IDF task watchdog, pinned sdkconfig: 5 s timeout, panic on timeout).
+// It is fed only while every required progress checkpoint is fresh (progress_watchdog.h), so a loop that keeps
+// running but no longer services the sensors also resets the device. The watchdog itself is not reconfigured.
+void watchdogStart(uint32_t required) {
+  pw_init(&PW, required, millis());
+#if CONFIG_ESP_TASK_WDT_EN
+  if (!wdtSubscribed) wdtSubscribed = esp_task_wdt_add_user("auralis_progress", &wdtUser) == ESP_OK;
+  if (!wdtSubscribed) Serial.println("Task watchdog user could not be added: progress watchdog NOT active.");
+#endif
+}
+void watchdogStop() {
+#if CONFIG_ESP_TASK_WDT_EN
+  if (wdtSubscribed && esp_task_wdt_delete_user(wdtUser) == ESP_OK) { wdtSubscribed = false; wdtUser = NULL; }
+#endif
+  pw_init(&PW, 0, millis());
+}
+void watchdogService(uint32_t nowMs) {
+  int ok = pw_check(&PW, nowMs);
+  REL.progress_stall = PW.stalled_mask;            // reported as a fault while stale (the reset follows)
+#if CONFIG_ESP_TASK_WDT_EN
+  if (ok && wdtSubscribed) esp_task_wdt_reset_user(wdtUser);
+#else
+  (void)ok;
+#endif
+}
+
+void printStatus() {
+  uint32_t f = rel_faults(&REL);
+  Serial.printf("STATUS %s | alert %s | calibration %s | faults 0x%lX", REL_STATE_NAMES[REL.state], AM_STATE_NAMES[AM.state],
+                rel_calibration_valid(&IP) ? "valid" : "not valid", (unsigned long)f);
+  for (int b = 0; b < REL_F_COUNT; b++) if (f & (1u << b)) Serial.printf(" %s", REL_FAULT_NAMES[b]);
+  Serial.printf(" | inhibit 0x%lX | actuator %s%s | watchdog %s | resets in a row %lu\n", (unsigned long)AM.inhibit,
+                AM.commanded_on ? "ON" : "off", AURALIS_ACTUATOR_ENABLED ? "" : " (not configured)",
+                wdtSubscribed ? "active" : "inactive", (unsigned long)REL.consecutive_abnormal_resets);
+}
+
+// Per loop: signal-loss detection, state, alert management, the actuator command and the progress watchdog.
+void reliabilityService(int64_t nowUs) {
+  uint32_t nowMs = millis();
+  ip_ppg_status ps; ip_ppg_status_from_frontend(&PPG, &ps);
+  rel_state before = REL.state; am_state aBefore = AM.state;
+  rel_service(&REL, &IP, &ps, nowUs, nowMs);
+  if (REL.healthy_uptime_reached && !resetCountCleared) {   // 10 min without a reset: the reset series is over
+    rel_reset_record_clear_consecutive(&resetRecord); resetCountCleared = true;
+  }
+  am_context c = am_context_from(&REL, &IP);
+  setAlertOutput(am_service(&AM, &c, nowMs) != 0);
+  watchdogService(nowMs);
+  if (REL.state != before || AM.state != aBefore) printStatus();
+  DIAG(diagOnStatus(nowMs));
 }
 
 void printIdentity() {
@@ -335,83 +513,108 @@ void printIdentity() {
                 resetReasonName(esp_reset_reason()));
   Serial.printf("Board %s, pin profile %s (%s): SDA GPIO%d, SCL GPIO%d, alert output %s\n", AURALIS_BOARD_ID,
                 AURALIS_PIN_PROFILE, AURALIS_PINS_CONFIRMED ? "wiring confirmed" : "wiring NOT confirmed",
-                PIN_SDA, PIN_SCL, PIN_ALERT < 0 ? "DISABLED" : (AURALIS_DIAGNOSTIC_BUILD ? "held LOW" : "enabled"));
+                PIN_SDA, PIN_SCL, PIN_ALERT < 0 ? "DISABLED (no pin)" : AURALIS_DIAGNOSTIC_BUILD ? "held LOW (diagnostic build)"
+                : AURALIS_ACTUATOR_ENABLED ? "enabled (bounded pattern, hardware off-timer)" : "held LOW (actuator not confirmed)");
 }
 
 // ------------------------------------------------------------------ sensors (both builds)
-// Returns false, after printing why, when a required sensor (MAX30100, ADS1115) is missing.
+// Returns false, after printing why, when a required sensor (MAX30100, ADS1115) is missing. The device does not halt:
+// a missing sensor is a fault with bounded recovery (reliabilityInit() must have run).
 bool sensorsInit() {
   Wire.begin(PIN_SDA, PIN_SCL);
   Wire.setClock(400000);
   mpuOk = mpuInit();
   if (!mpuOk) Serial.println("Motion sensor not found: calibration motion check disabled (warning flag set).");
-  if (!ppgInit()) { Serial.println("MAX30100 NOT FOUND (part ID 0x11 at 0x57) - check SDA/SCL, R5/R6 pull-ups."); return false; }
+  REL.imu_present = mpuOk;
   ppg_fe_default_config(&ppgCfg);
   ppgCfg.nominal_rate_hz = max30100_sample_rate_hz(PPG_SR);
   ppgCfg.full_scale_code = max30100_full_scale_code(PPG_PW);
   ppg_fe_init(&PPG, &ppgCfg);
   ppgLastSampleUs = esp_timer_get_time();
-  Serial.println("MAX30100 OK: IR only, 100 sps nominal (rate measured), 16 bit, resampled to the 64 Hz grid");
-  if (!adsFind()) { Serial.println("ADS1115 NOT FOUND (0x48-0x4B) - check its VDD/GND/SDA/SCL."); return false; }
-  Serial.printf("ADS1115 OK at 0x%02X: AIN0 EDA, AIN1 temperature, AIN3 supply\n", adsAddr);
   eda_fe_default_config(&edaCfg);
   edaCfg.r_series_ohm = R_EDA_OHM;
   eda_frame_reset(&frame);
-  return true;
+  bool ok = true;
+  if (ppgInit()) Serial.println("MAX30100 OK: IR only, 100 sps nominal (rate measured), 16 bit, resampled to the 64 Hz grid");
+  else { Serial.println("MAX30100 NOT FOUND (part ID 0x11 at 0x57) - check SDA/SCL, R5/R6 pull-ups. Retrying with back-off.");
+         rsh_fault(&REL.ppg, millis()); rsh_recovery_result(&REL.ppg, 0, millis()); ok = false; }
+  if (adsFind()) Serial.printf("ADS1115 OK at 0x%02X: AIN0 EDA, AIN1 temperature, AIN3 supply\n", adsAddr);
+  else { Serial.println("ADS1115 NOT FOUND (0x48-0x4B) - check its VDD/GND/SDA/SCL. Retrying with back-off.");
+         rsh_fault(&REL.eda, millis()); rsh_recovery_result(&REL.eda, 0, millis()); ok = false; }
+  return ok;
 }
 
 // ------------------------------------------------------------------ pipeline step (both builds)
 float zeroSum = 0; uint32_t zeroN = 0;
+const uint32_t ZERO_MIN_FRAMES = 8;              // valid zero frames needed (3 s normally gives 12)
+bool zeroWaitNoted = false;
 
 void startZero(int64_t now) {
-  zeroSum = 0; zeroN = 0; sketchPhase = ZEROING; phaseStartUs = now; startPipeline();
+  zeroSum = 0; zeroN = 0; zeroWaitNoted = false; sketchPhase = ZEROING; phaseStartUs = now; startPipeline();
   Serial.println("\n[1/4] ZERO: keep the EDA electrodes OFF the skin and apart (3 s)...");
 }
 
+// Serial commands (an internal command interface; a future BLE interface needs authentication first).
 void handleCommand(char c, int64_t now) {
-  if (c == 'c') { ip_request_recalibration(&IP); Serial.println("Recalibration requested."); }
-  if (c == 'z') startZero(now);
+  uint32_t ms = millis();
+  if (c == 'c') Serial.printf("Recalibration request: %s\n", REL_CMD_NAMES[rel_cmd_request_recalibration(&REL, &IP, ms)]);
+  if (c == 'z') { startZero(now); rel_note_pipeline_restart(&REL, &IP, ms); }
+  if (c == 'd') Serial.println(am_dismiss(&AM, ms) ? "Alert dismissed (cool-down follows)." : "No active alert to dismiss.");
+  if (c == 's') printStatus();
+  if (c == 'L') {
+    rel_cmd_result r = rel_cmd_clear_latch(&REL, &IP, ms);
+    if (r == REL_CMD_ACCEPTED) rel_reset_record_clear_consecutive(&resetRecord);
+    Serial.printf("Clear latched fault: %s%s\n", REL_CMD_NAMES[r], r == REL_CMD_ACCEPTED ? " (a new calibration is required)" : "");
+  }
   if (c == 'v') { csvOut = !csvOut; Serial.printf("CSV output %s\n", csvOut ? "on" : "off");
                   if (csvOut) Serial.println("t_s,phase,cal_state,inference,reasons,hr_mean,eda_slope_rel,scr_count_rel,logit,"
                                              "window_alert,smoothed_alert,alert_state,actuator,ppg_quality,n_beats,eda_mean_uS,"
                                              "eda_range_uS,motion_sd_g,ppg_rate_hz,temp_C,ppg_contact_invalid,ppg_overflows,"
-                                             "ppg_timing_resyncs,eda_invalid,i2c_errors"); }
+                                             "ppg_timing_resyncs,eda_invalid,i2c_errors,reliability_state,alert_manager_state,"
+                                             "actuator_commanded,faults,ppg_pulse_ratio,ppg_pulse_blocks_failed"); }
 }
 
-// One EDA sample into the pipeline; a completed window is reported and drives the actuator.
+// One EDA sample into the pipeline. The reliability layer sees every sample; a completed window is classified,
+// handed to the alert manager, reported, and the actuator command is updated at once.
 void pushEdaSample(const eda_sample *e, int64_t t, const ip_ppg_status *ps) {
   DIAG(int64_t t0 = esp_timer_get_time());
-  if (ip_push_eda(&IP, e, t, ps, &st)) {
+  int got = ip_push_eda(&IP, e, t, ps, &st);
+  uint32_t ms = millis();
+  rel_note_eda_sample(&REL, &IP, e->invalid == 0 && isfinite(e->conductance_us), ms);
+  if (got) {
     DIAG(uint32_t pushUs = (uint32_t)(esp_timer_get_time() - t0));
+    rel_on_window(&REL, &IP, ps, &st, ms);
+    am_context c = am_context_from(&REL, &IP);
+    am_on_window(&AM, &c, &st, ms);
     report(st);
-    setAlertOutput(st.actuator_on);
+    reliabilityService(esp_timer_get_time());          // every window updates the actuator command
     DIAG(diagOnWindow(st, pushUs));
   }
 }
 
-void pipelineStep(bool readCommands) {
-  int64_t now = esp_timer_get_time();
-  ppgService(now);
-  if (mpuOk && now - tImu >= 20000) { tImu = now; sampleMotion(); }
-  adsService(now);
-  if (readCommands && Serial.available()) handleCommand(Serial.read(), now);
-
-  // ---- EDA ticks: every 250 ms on the host clock (acquisition_schedule.h). After a loop stall the frame that was
-  //      being accumulated comes first, then one invalid sample per missed period, in time order (at most 40).
+// EDA ticks: every 250 ms on the host clock (acquisition_schedule.h). After a loop stall the frame that was being
+// accumulated comes first, then one invalid sample per missed period, in time order (at most 40).
+void edaTickStep(int64_t now) {
   int64_t tick = 0, skipped = 0;
   int nTicks = eda_tick_poll(&edaClock, now, 41, &tick, &skipped);
   if (nTicks == 0) return;
+  pw_mark(&PW, PW_CP_EDA_TICK, millis());               // loop progress, whatever the ADS1115 state
   edaTicksMissed += (unsigned long)(nTicks - 1); edaTicksSkipped += (unsigned long)skipped;
   eda_sample s = edaFrameEnd(tick);
 
   if (sketchPhase == ZEROING) {
     if (now - phaseStartUs >= 500000 && isfinite(s.raw_us)) { zeroSum += s.raw_us; zeroN++; }   // skip the first 0.5 s
     if (now - phaseStartUs < 3500000) return;
-    edaCfg.zero_us = zeroN ? zeroSum / zeroN : 0.0f;
+    if (zeroN < ZERO_MIN_FRAMES) {                      // ADS1115 missing or faulted: wait (startup state, no alert)
+      if (!zeroWaitNoted) { Serial.println("Zero: waiting for valid ADS1115 frames..."); zeroWaitNoted = true; }
+      return;
+    }
+    edaCfg.zero_us = zeroSum / zeroN;
     Serial.printf("Zero: %.3f uS with nothing connected (subtracted from all EDA). Supply %.3f V.\n", edaCfg.zero_us, supplyV);
     if (edaCfg.zero_us > 1.0f) Serial.println("  WARNING: high zero. Were the electrodes touching skin or each other? Send 'z' to redo.");
     Serial.println("[2/4] Put the EDA electrodes on the skin and a fingertip on the pulse sensor.");
     sketchPhase = PIPELINE;
+    rel_set_startup_complete(&REL, &IP, millis());
     return;
   }
 
@@ -426,14 +629,21 @@ void pipelineStep(bool readCommands) {
     if (IP.phase == AURALIS_PHASE_WARMUP && before == AURALIS_PHASE_WAIT_SIGNAL) Serial.println("[3/4] EDA contact: 60 s warm-up, sit still.");
     if (IP.phase == AURALIS_PHASE_CALIBRATING) Serial.println("[3/4] CALIBRATION 300 s: sit still and relaxed, hand still, no talking.");
     if (IP.phase == AURALIS_PHASE_RUNNING)
-      Serial.println(PIN_ALERT < 0 ? "[4/4] RUNNING. Alert output disabled (no alert pin configured)."
-                                   : "[4/4] RUNNING. LED on = ACTIVE alert (valid windows only).");
+      Serial.println(!AURALIS_ACTUATOR_ENABLED ? "[4/4] RUNNING. Alert output not configured (status and alerts on serial only)."
+                                               : "[4/4] RUNNING. Output on = bounded alert pattern (ready state, valid windows only).");
     if (IP.phase == AURALIS_PHASE_WARMUP && before == AURALIS_PHASE_CALIBRATING) Serial.println("Calibration interrupted or rejected: back to warm-up.");
   }
-  int64_t last = tick + (int64_t)(nTicks - 1) * EDA_TICK_US;
-  if (IP.phase == AURALIS_PHASE_CALIBRATING) setAlertOutput(((last / EDA_TICK_US) % 8) == 0);   // blink every 2 s
-  else if (IP.phase != AURALIS_PHASE_RUNNING) setAlertOutput(false);
   DIAG(diagOnLoop((uint32_t)(esp_timer_get_time() - now), nTicks, skipped));
+}
+
+void pipelineStep(bool readCommands) {
+  int64_t now = esp_timer_get_time();
+  ppgService(now);
+  if (mpuOk && now - tImu >= 20000) { tImu = now; sampleMotion(); }
+  adsService(now);
+  if (readCommands && Serial.available()) handleCommand(Serial.read(), now);
+  edaTickStep(now);
+  reliabilityService(esp_timer_get_time());            // every loop: loss detection, alert manager, actuator, watchdog
 }
 
 // ------------------------------------------------------------------ setup / loop
@@ -451,11 +661,14 @@ void setup() {
   delay(300);
   Serial.println("\nAuralis model D (stress detection; UNVALIDATED on this prototype)");
   printIdentity();
-  if (!sensorsInit()) { Serial.println("Halting."); while (true) delay(1000); }
+  reliabilityInit();
+  if (!sensorsInit()) Serial.println("Continuing: missing sensors are retried with back-off; no alert until all are healthy.");
   eda_tick_reset(&edaClock, EDA_TICK_US);
   startPipeline();
   sketchPhase = ZEROING; phaseStartUs = esp_timer_get_time();
   Serial.println("\n[1/4] ZERO: keep the EDA electrodes OFF the skin and apart (3 s)...");
+  watchdogStart(PW_CP_ACQUISITION);
+  printStatus();
 #endif
 }
 

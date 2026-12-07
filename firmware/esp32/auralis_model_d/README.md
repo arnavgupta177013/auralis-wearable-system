@@ -12,7 +12,11 @@ compatibility is not physical validation. Full design, gating rules and verifica
 ## Files
 | file | what it is |
 |---|---|
-| `auralis_model_d.ino` | hardware glue only: own MAX30100 register driver, ADS1115 scheduler, MPU6500, serial status, alert output (if a pin is configured) |
+| `auralis_model_d.ino` | hardware glue only: own MAX30100 register driver, ADS1115 scheduler, MPU6500, serial status, sensor recovery attempts, task-watchdog user, actuator output with hardware off-timer (only with a confirmed actuator) |
+| `reliability_manager.h` | reliability state machine (10 states, transition table), calibration lifecycle (event categories 1-3), bounded sensor recovery with back-off, reset history and latch |
+| `alert_manager.h` | alert lifecycle downstream of the frozen decision chain (idle / active / inhibited / dismissed / cooldown), fresh-evidence, cooldown, rate limit, bounded output pattern, the single actuator permission decision |
+| `ppg_integrity.h` | PPG acquisition integrity: per 2.5 s block, pulse-band power must exceed the broadband noise floor (design-derived ratio 1); a failed block withholds windows for the PPG event horizon and is a signal-loss event for the reliability layer |
+| `progress_watchdog.h` | progress checkpoints that decide whether the task watchdog may be fed |
 | `max30100_fifo.h` | MAX30100 register map, configuration bytes, FIFO pointer and overflow arithmetic, IR decoding |
 | `ppg_frontend.h` | sensor-independent PPG front end: sample-rate estimate on the host clock, timing faults, per-sample validity (contact, saturation, reconfiguration), polarity, resampling to the 64 Hz grid, flat/railed (G1) ring |
 | `eda_frontend.h` | one ADS1115 frame (250 ms) to one 4 Hz EDA sample in µS, with integrity checks |
@@ -29,7 +33,7 @@ compatibility is not physical validation. Full design, gating rules and verifica
 | `diagnostic_firmware.h` | **diagnostic build only**: serial menu for verification, benchmarks, sensor diagnostics, physical faults and the soak run; actuator held off |
 | `device_verification.h` | **diagnostic build only** (and host test): parity harness, end-to-end synthetic scenarios, latency benchmarks, evidence records |
 | `device_reference_vectors.h` | **generated** synthetic reference vectors and scenarios (`src/device_reference_vectors.py`); no WESAD data |
-| `test/` | host programs: `pipeline_unit_tests.c` (synthetic unit checks), `pipeline_replay.c` (WESAD replay, emulated MAX30100 acquisition, peak ties), `harness.c` + `gen_and_compare.py` (front-end parity), `afe_test.c` (conversions), `device_verification_host.c` (host build of the device harness) |
+| `test/` | host programs: `reliability_tests.c` (reliability, alert-management and watchdog checks; device-status fixture), `pipeline_unit_tests.c` (synthetic unit checks), `pipeline_replay.c` (WESAD replay, emulated MAX30100 acquisition, peak ties), `harness.c` + `gen_and_compare.py` (front-end parity), `afe_test.c` (conversions), `device_verification_host.c` (host build of the device harness) |
 
 All headers are plain C99 without Arduino code. **No third-party library**: the MAX30100, the ADS1115 and the MPU6500
 are read with `Wire`. MAX30100lib is no longer used: its FIFO read returned 0 samples once the 16-sample FIFO was full
@@ -72,8 +76,9 @@ driver feeding `ppg_frontend.h` and renewed validation. No MAX30102 driver is im
 | EDA | ADS1115 AIN0 at 128 SPS, ~25 conversions averaged per 250 ms, ratiometric to AIN3 → µS = (Vs − V0)/(330 kΩ · V0) minus the zero level. Frames with missing supply, too few conversions, an ADC rail code, open circuit, no contact (< 0.05 µS) or a short (> 100 µS) are invalid and never enter a filter |
 | `eda_slope_rel`, `scr_count_rel` | causal low-pass 1 Hz → LS slope / `sigma_lp_cal`; phasic = low-passed − EMA (τ 8 s) → peaks with prominence ≥ `sigma_ph_cal` (unchanged arithmetic) |
 | calibration | 60 s of valid EDA (warm-up), then 300 s seated rest. Accepted only if the `src/predict.py` rules pass (sigma finite and in range, EDA not flat or low, PPG usable, motion low); otherwise repeated automatically |
-| window gating | a window every 5 s; scored only if no reason bit is set (17 reasons, see the design document section 5). A missing heart rate withholds the window; the median imputation in the model header is never acted on |
-| decision | `auralis_window_alert` (OP1) on VALID windows → 4-of-5 smoother (withheld windows enter as 0) → alert state NONE / ACTIVE / SUSPENDED_SIGNAL_LOSS → LED |
+| window gating | a window every 5 s; scored only if no reason bit is set (18 reasons, see the design document section 5; bit 17 `ppg_no_pulse_evidence` is the PPG acquisition-integrity rule of `ppg_integrity.h`). A missing heart rate withholds the window; the median imputation in the model header is never acted on |
+| decision | `auralis_window_alert` (OP1) on VALID windows → 4-of-5 smoother (withheld windows enter as 0) → policy alert state NONE / ACTIVE / SUSPENDED_SIGNAL_LOSS (frozen, unchanged) |
+| alert | reliability state `monitoring_ready` + alert manager (fresh evidence, cooldown, rate limit, dismissal, bounded pattern) → actuator only if `AURALIS_ACTUATOR_ENABLED` (off by default on both boards) |
 
 **Skin temperature** is printed (°C) but is not a model input. `NTC_BETA_K` defaults to 3950 and `TEMP_OFFSET_C` to 0;
 both must be set from a calibration against a reference thermometer.
@@ -84,12 +89,20 @@ about 101 bpm alone crosses the window threshold, so exercise is expected to cau
 ## Operation (Serial Monitor 115200; on the XIAO the native USB port, baud rate ignored)
 1. ZERO, 3 s: EDA electrodes off the skin and apart.
 2. Electrodes on, fingertip on the pulse sensor.
-3. 60 s warm-up, then 5 min calibration (alert LED, if configured, blinks): sit still and relaxed.
-4. RUNNING: one status line every 5 s with reason names. Alert LED (if configured) on = ACTIVE alert.
+3. 60 s warm-up, then 5 min calibration: sit still and relaxed. The actuator stays off.
+4. RUNNING: one status line every 5 s with reason names, reliability state and alert state. A `STATUS` line on every
+   state change. The actuator (only if confirmed in `board_config.h`) runs a bounded pattern during an active alert.
+
+A missing or failing sensor no longer halts the device: it is retried with back-off (2 s doubling to 32 s), and no
+alert is possible until all sensors are healthy and a calibration is valid. Three abnormal resets in a row latch a
+fault (alerts inhibited) until `L`. Design:
+[embedded-reliability-and-alert-management.md](../../../documentation/system-architecture/embedded-reliability-and-alert-management.md).
+**Behaviour change:** the DevKit LED on GPIO25 no longer lights unless `AURALIS_DEVKIT_ACTUATOR_CONFIRMED=1`.
 
 On the XIAO, output written while no terminal is open is dropped, and the normal build never waits for the USB port.
 
-Commands: `c` recalibrate · `z` redo the zero step (restarts the pipeline) · `v` toggle CSV output.
+Commands: `c` recalibrate · `z` redo the zero step (restarts the pipeline) · `d` dismiss the active alert · `s` status ·
+`L` clear a latched fault · `v` toggle CSV output.
 **Do not flash without approval.**
 
 ## Builds (normal and diagnostic)
@@ -103,7 +116,8 @@ pin configuration, source, model and reference digests, toolchain, sizes and art
 
 The **diagnostic build** (`-DAURALIS_DIAGNOSTIC_BUILD=1`) replaces the operating flow with a serial menu: verification
 (`a`, `m`, `g`, `e`), benchmarks (`b`), sensor diagnostics (`p`, `o`, `z`, `d`, `r`, `t`), physical fault steps (`f`),
-a soak run (`s`) and a watchdog report (`w`). Its alert pin, if any, is held LOW at compile time. Results are CRC-checked
+a soak run (`s`), a watchdog report (`w`), the watchdog stall bench test (`W`, resets the device) and a device-status
+record (`u`). Its alert pin, if any, is held LOW at compile time. Results are CRC-checked
 `AUR1` records for `firmware/esp32/tools/device_evidence.py`. Design, benchmark definitions and targets:
 [esp32-deployment-and-validation.md](../../../documentation/system-architecture/esp32-deployment-and-validation.md).
 Device test steps:
@@ -112,7 +126,7 @@ Device test steps:
 ## Verification (on a PC, not on an ESP32)
 From `software/ml-models/wesad_edge_model`:
 ```
-python -m unittest tests.test_embedded_pipeline -v
+python -m unittest tests.test_embedded_pipeline tests.test_embedded_reliability -v
 python -m tests.embedded_mutation_check
 python -m src.firmware_pipeline_parity --data <WESAD folder>
 python -m tests.run_tests selfcontained
@@ -157,6 +171,9 @@ The earlier synthetic front-end parity test (`test/harness.c`, same recording as
   noise. The calibration rejects sigmas more than 10× outside the WESAD range, but values just below it pass.
 - Electrode site and fingertip PPG: domain shift from E4 wrist data, untested.
 - The XIAO perfboard wiring is not confirmed: the XIAO builds use compile-test I2C pins and no actuator.
-- The loop task is not subscribed to the task watchdog on either board (on the C3 the idle task is not watched
-  either); watchdog integration is a requirement for the next reliability milestone. No calibration storage across power cycles.
+- The reliability layer (watchdog user, reset latch, sensor recovery, actuator off-timer) is host-tested and
+  compile-verified only; its bench procedures (R1-R8 in the hardware validation guide) have not been run. No
+  calibration storage across resets (deliberate).
+- A flat mid-range PPG (static reflector) is not detected by the contact check or G1; in a synthetic
+  characterisation noise peaks later produced VALID windows (design document, section 12). Bench measurement R8.
   The endurance test (120 min bench soak) is implemented in the diagnostic build but has not been run.

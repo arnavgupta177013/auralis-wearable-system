@@ -29,15 +29,17 @@ enum {
     AURALIS_R_EDA_LOW               = 1u << 13,  /* training rule: raw EDA mean < 0.05 uS                       */
     AURALIS_R_NONFINITE_FEATURE     = 1u << 14,  /* an EDA feature is not finite although its inputs were valid */
     AURALIS_R_PPG_RATE_IMPLAUSIBLE  = 1u << 15,  /* measured PPG sample rate outside the configured tolerance   */
-    AURALIS_R_PPG_CLOCK_UNLOCKED    = 1u << 16   /* PPG sample-rate estimate not yet established                */
+    AURALIS_R_PPG_CLOCK_UNLOCKED    = 1u << 16,  /* PPG sample-rate estimate not yet established                */
+    AURALIS_R_PPG_NO_PULSE_EVIDENCE = 1u << 17   /* a 2.5 s block without pulse power above the noise floor recently (ppg_integrity.h) */
 };
-#define AURALIS_R_COUNT 17
+#define AURALIS_R_COUNT 18
 
 /* Short stable names for logs and later protocol mapping (index = bit number). */
 static const char *const AURALIS_REASON_NAMES[AURALIS_R_COUNT] = {
     "not_calibrated", "calibrating", "ppg_insufficient_data", "ppg_contact", "ppg_saturated", "ppg_discontinuity",
     "ppg_stale", "ppg_flat_railed", "ppg_low_quality", "hr_missing", "eda_insufficient_data", "eda_invalid_sample",
-    "eda_flat", "eda_low", "nonfinite_feature", "ppg_rate_implausible", "ppg_clock_unlocked"
+    "eda_flat", "eda_low", "nonfinite_feature", "ppg_rate_implausible", "ppg_clock_unlocked",
+    "ppg_no_pulse_evidence"
 };
 
 /* ---- calibration result (bit mask; rejection bits make the calibration invalid, warning bits do not) ---- */

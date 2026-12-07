@@ -163,6 +163,7 @@ drifts. It is **VALID** only if no reason bit is set. Otherwise it is **WITHHELD
 | 14 | `nonfinite_feature` | a feature not finite although its inputs were valid | defensive |
 | 15 | `ppg_rate_implausible` | measured rate outside nominal +-25 % | acquisition integrity |
 | 16 | `ppg_clock_unlocked` | no sample-rate estimate yet | acquisition integrity |
+| 17 | `ppg_no_pulse_evidence` | a 2.5 s block whose pulse-band power did not exceed the broadband noise floor, within the last 36 s (`ppg_integrity.h`; added by the reliability milestone, see `embedded-reliability-and-alert-management.md` section 8.1) | acquisition integrity, design-derived |
 
 **Classification of checks.**
 - **Training-pipeline rules** are the same quality flags that `src/features.py` and `src/predict.py` apply. Tests

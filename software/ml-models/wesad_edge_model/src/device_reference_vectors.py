@@ -57,7 +57,8 @@ TOLERANCES = {"hr_mean_bpm": 1e-3, "eda_slope_rel": 1e-4, "scr_count_rel": 0.0, 
 REASONS = ["not_calibrated", "calibrating", "ppg_insufficient_data", "ppg_contact", "ppg_saturated",
            "ppg_discontinuity", "ppg_stale", "ppg_flat_railed", "ppg_low_quality", "hr_missing",
            "eda_insufficient_data", "eda_invalid_sample", "eda_flat", "eda_low", "nonfinite_feature",
-           "ppg_rate_implausible", "ppg_clock_unlocked"]
+           "ppg_rate_implausible", "ppg_clock_unlocked",
+           "ppg_no_pulse_evidence"]
 R = {n: 1 << i for i, n in enumerate(REASONS)}
 CAL = {"sigma_invalid": 1 << 0, "eda_flat": 1 << 1, "eda_low": 1 << 2, "ppg_poor": 1 << 3, "motion": 1 << 4,
        "sigma_out_of_range": 1 << 5, "warn_sigma_outside_wesad": 1 << 16, "warn_motion_unchecked": 1 << 17}
@@ -407,6 +408,7 @@ PPG_FAULT_REASON = {"ppg_no_contact": "ppg_contact", "ppg_saturate": "ppg_satura
 EDA_FAULTS = ("eda_disconnect", "eda_short", "eda_rail", "eda_frame_errors")
 PPG_HORIZON_MS, EDA_HORIZON_MS, RECOVERY_SLACK_MS = 36_000, 70_000, 20_000   # settle + 30 s (signal_quality_checks.h)
 FIRST_CAL_END_MS, RECAL_MS = 360_000, 360_000        # 60 s warm-up + 300 s calibration (inference_pipeline.h)
+PPGI_BLOCK_MS = 2_500                                 # pulse-evidence block (ppg_integrity.h PPGI_BLOCK_EDA_N)
 
 
 def design_expectations(sc: dict) -> dict:
@@ -420,9 +422,16 @@ def design_expectations(sc: dict) -> dict:
             # are flat (or repeat the window's own max / min), and the beat-count rule withholds a window once fewer
             # than MIN_BEATS (15) beats remain in its 30 s. At the scenario's resting HR that needs 15 beat periods of
             # pulse in the window (5 s slack for the band-pass transient on recovery).
+            # PPG acquisition integrity (ppg_integrity.h): constant codes carry no broadband noise and no pulse-band
+            # power, so every 2.5 s block inside the segment lacks pulse evidence (detected within 3 blocks of the
+            # onset, reported by the next window); windows stay withheld for the PPG event horizon after the last failed
+            # block, which ends within one block of the segment end.
             need = int(MIN_BEATS * beat_s * 1000)
-            withhold.append([s + (30_000 - need), t + need]); reasons.append(["ppg_flat_railed", s + 29_000, t + 1000])
-            recover.append([t + need, t + need + 5000 + RECOVERY_SLACK_MS])
+            detect = 3 * PPGI_BLOCK_MS + 5000
+            hold = max(need, PPG_HORIZON_MS - PPGI_BLOCK_MS)
+            withhold.append([s + min(30_000 - need, detect), t + hold])
+            reasons += [["ppg_flat_railed", s + 29_000, t + 1000], ["ppg_no_pulse_evidence", s, s + detect + 1]]
+            recover.append([t + hold, t + max(need, PPG_HORIZON_MS + PPGI_BLOCK_MS) + 5000 + RECOVERY_SLACK_MS])
         elif k in PPG_FAULT_REASON:
             lo, hi, rec = s, t + PPG_HORIZON_MS, t + PPG_HORIZON_MS
             withhold.append([lo, hi]); reasons.append([PPG_FAULT_REASON[k], s, hi]); recover.append([rec, rec + RECOVERY_SLACK_MS])

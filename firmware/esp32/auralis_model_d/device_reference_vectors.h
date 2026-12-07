@@ -6,7 +6,7 @@
 #ifndef AURALIS_DEVICE_REFERENCE_VECTORS_H
 #define AURALIS_DEVICE_REFERENCE_VECTORS_H
 
-#define DV_REFERENCE_DIGEST 0xC6F09E02u
+#define DV_REFERENCE_DIGEST 0x0D335469u
 #define DV_Z_TOL 0.0001   /* logit tolerance and threshold-ambiguity band (established float32 parity) */
 #define DV_N_MODEL_VECTORS 207
 #define DV_N_GATE_CASES 32
