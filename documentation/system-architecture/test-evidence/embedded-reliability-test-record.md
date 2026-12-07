@@ -186,3 +186,47 @@ more normal-only rebuild. One earlier clean XIAO build, the second of the sessio
 artifact hashes. Its cause was not identified, and it did not recur in a DevKit-then-XIAO repeat.
 
 **NOT RUN:** bench R8 (a)–(g), recovery eligibility on the device, and recovery with a real pulse.
+
+## 8. Correction: actuator off-timer fail-safe and manifest actuator status (2026-12-07)
+
+Baseline `ce931c2`. Found by an independent read-only configuration review; both confirmed in the source.
+
+**Causes.**
+
+- `setAlertOutput()` ignored the result of `esp_timer_start_once()` and then drove the pin HIGH. Stop results were
+  ignored too, and the pin write was not synchronised with the timer callback.
+- `firmware_build.py` derived "enabled on GPIO25" from the pin number and build mode alone, although the firmware also
+  needs `AURALIS_DEVKIT_ACTUATOR_CONFIRMED=1` (default 0). The firmware itself held the pin LOW.
+
+**Correction.** `actuator_output.h` (design section 7). The manifest evaluates `AURALIS_ACTUATOR_ENABLED` with the
+board's preprocessor and adds `builds.<mode>.actuator_config`; schema version 2 and all earlier keys are kept.
+
+| check (host: synthetic, fake timer and pin) | result |
+|---|---|
+| sketch glue harness against the unfixed sketch (enabled build) | 9 of 10 scenarios FAIL, including HIGH after a failed arm |
+| sketch glue harness after the correction | 10 scenarios (enabled) and 5 held configurations PASS |
+| `reliability_tests` all groups | 224 / 224 PASS (new group `timer`: 27) |
+| `pipeline_unit_tests` | 110 / 110 PASS |
+| mutation check | 54 / 54 killed (11 new, on the output stage) |
+| self-contained tier | 240 selected of 281, PASS, 1 expected failure |
+| full tier | NOT RUN: no research code, data dependency or frozen file changed |
+
+Builds (source digest `4fdb5a3f`, from the uncommitted tree, 0 warnings, not flashed):
+
+| build | flash (B) | static RAM (B) | change vs `ce931c2` | manifest actuator |
+|---|---|---|---|---|
+| XIAO normal | 331,514 | 56,520 | 0 / 0 | no pin |
+| XIAO diagnostic | 394,824 | 104,096 | 0 / 0 | no pin |
+| DevKit normal | 342,156 | 64,912 | 0 / 0 | GPIO25 held LOW |
+| DevKit diagnostic | 394,688 | 112,664 | 0 / 0 | GPIO25 held LOW |
+| DevKit normal, actuator flag 1 (scratch copy, digest `61687386`) | 343,408 | 64,968 | +1,040 / +40 | permitted by configuration |
+| DevKit diagnostic, actuator flag 1 (scratch copy) | 394,668 | 112,664 | not recorded before | GPIO25 held LOW |
+
+Frozen model header, DSP constants, features, quality and integrity rules, calibration, reliability layer, models,
+verification reference and telemetry schema: unchanged.
+
+**Limits.** The off-timer is a software cut-off; real `esp_timer` dispatch, GPIO levels and the LED circuit are
+unmeasured. With no person involved, calibration is rejected, so the LED-only bench cannot make GPIO25 go HIGH with
+production firmware.
+
+**NOT RUN:** all physical tests (R6, R7 included). Nothing was flashed.

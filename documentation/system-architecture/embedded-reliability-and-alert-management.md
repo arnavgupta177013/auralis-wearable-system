@@ -34,6 +34,7 @@ the layer over a 30-minute synthetic session.
 |---|---|
 | `reliability_manager.h` | reliability state machine, calibration lifecycle, sensor health with bounded recovery, reset history |
 | `alert_manager.h` | user-facing alert lifecycle, the single actuator permission and output decision |
+| `actuator_output.h` | fail-closed output stage: the pin is HIGH only with an armed off-timer (section 7) |
 | `progress_watchdog.h` | decides whether the ESP-IDF task watchdog may be fed |
 | `device_verification.h` (section 4b) | `device_status` record (contract `auralis.device_status` v1) |
 | `auralis_model_d.ino` | hardware glue: sensors, recovery attempts, watchdog user, actuator off-timer, commands |
@@ -212,7 +213,7 @@ then:
 | parameter | default | rationale |
 |---|---|---|
 | pulse on | 1000 ms | one noticeable pulse; short enough to be harmless if mis-triggered |
-| hard continuous-on cap | 2000 ms | independent of the pattern; also enforced in hardware time by the off-timer (section 7) |
+| hard continuous-on cap | 2000 ms | independent of the pattern; also enforced by a software one-shot timer (section 7) |
 | minimum off time | 4000 ms | duty cycle ≤ 20 %, which limits motor heating and annoyance |
 | episode budget | 60 s from the episode start | about 12 pulses at most per episode |
 | cooldown | 300 s | a new alert needs entirely new evidence (several 30 s windows) |
@@ -238,9 +239,19 @@ running. The episode ends on a valid negative window or a fault, and then the co
 
   **Behaviour change:** the DevKit LED on GPIO25 no longer lights until that flag is set.
 - **Held LOW.** The diagnostic build, and any build whose actuator is not confirmed, hold the pin LOW.
-- **Hardware off-timer.** With an enabled actuator, an `esp_timer` one-shot is armed before the pin goes HIGH. It
-  forces the pin LOW after the continuous-on cap even if the loop stops. It is re-armed only by an explicit off
-  command. If the timer cannot be created, the pin is never driven HIGH.
+- **Off-timer, fail-closed** (`actuator_output.h`). With an enabled actuator the pin goes HIGH only after an
+  `esp_timer` one-shot has been armed for that activation. It forces the pin LOW at the continuous-on cap even if the
+  loop stops; the pin then stays LOW until an off command.
+  - **Timer errors** (create, start, or stop failure; a timer found not running before its deadline) latch a fault:
+    the pin stays LOW, the alert manager loses its actuator permission (`no_actuator`), `ACTUATOR TIMER FAULT` is
+    printed once and the `STATUS` line shows it. Only a device reset clears it. After the reset the usual start-up
+    rules apply (zero step, calibration, fresh evidence), so no earlier alert resumes.
+  - **Synchronisation.** The callback runs in the `esp_timer` task (possibly on the other core). Pin writes and shared
+    state are under one critical section; the pin is written HIGH only if the timer has not expired since it was
+    armed. A callback that arrives before the current deadline belongs to an earlier activation and is only counted.
+  - **Limit.** This is a software cut-off. It depends on the MCU running, on `esp_timer` task dispatch and on the
+    external driver circuit. It is not an independent or electrically validated hardware cut-off. The telemetry
+    fault bits are unchanged: a timer fault is reported on serial only.
 - **Pin before reset.** Until `setup()` runs, the pin is a high-impedance input. The actuator driver therefore needs
   its own pull-down (an electrical assumption; see the hardware guide).
 

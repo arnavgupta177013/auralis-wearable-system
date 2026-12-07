@@ -1958,3 +1958,11 @@ record: `embedded-reliability-test-record.md` section 7.
   0 skips (542 restricted artifacts staged with hashes and removed). Builds 0 warnings, XIAO normal 331,514 / 56,520 B.
 - Limits: ambient-light changes, surface motion, flicker or drift can put power in the pulse band and pass. Bench R8
   (cards, lamps, SDA disconnect; no person) is NOT RUN; recovery with a real pulse needs an IEC-approved protocol.
+
+## 2026-12-07 - Actuator off-timer fail-safe and manifest actuator status (branch fix/actuator-failsafe-and-build-metadata)
+- Off-timer start/stop results were ignored (pin HIGH even if arming failed). Now `actuator_output.h`: HIGH only with
+  an armed timer; timer errors latch LOW until reset; callback synchronised, stale callbacks ignored. Software
+  cut-off only. Actuator still disabled by default on both boards.
+- Build manifest no longer reports GPIO25 "enabled" from the pin number; new `actuator_config` (compile-time only).
+- Tests: C reliability 224 / 224; pipeline 110 / 110; mutation 54 / 54; selfcontained 240 PASS (full tier not rerun).
+  Default builds unchanged in size, 0 warnings, not flashed. Physical tests NOT RUN.
