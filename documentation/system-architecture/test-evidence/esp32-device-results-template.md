@@ -184,6 +184,30 @@ INCOMPLETE).
 | task watchdog enabled / timeout / idle CPU0 watched (C3: expected no) / FreeRTOS unicore (C3: expected yes) | |
 | loop task watched (expected: no) | |
 | brownout detector | |
+| progress user subscribed during a live run / stale limit (expected 2500 ms) / feeds / withheld / stall events | |
+| reset class / consecutive abnormal resets / repeated_reset_latched | |
+
+## 8. Reliability layer (bench; pass criteria in esp32-deployment-and-validation.md section 8.2)
+
+| test | status | observations (times, records, parser line) |
+|---|---|---|
+| R1 watchdog stall (`W`), parser `watchdog_stall` | NOT RUN | |
+| R2 reset latch (3 × `W`, then power-on) | NOT RUN | |
+| R3 MAX30100 SDA disconnect 30 s during `s 5` (fault, back-off, recovery, one boot) | NOT RUN | |
+| R4 ADS1115 SDA disconnect 30 s; resistor removed 70 s (`prolonged_eda_loss`) | NOT RUN | |
+| R5 boot without MAX30100 (normal build; no halt, recovery) | NOT RUN | |
+| R6 actuator pulses ≤ 2 s, gaps ≥ 4 s (scope; needs actuator approval) | NOT RUN | |
+| R7 driver input LOW during reset, boot and flashing (scope; external pull-down) | NOT RUN | |
+| R8a white card 5 mm (`p`): pulse blocks pass / fail, ratio min–max, beat rule accepts / HR | NOT RUN | |
+| R8b black card pressed (obstruction) | NOT RUN | |
+| R8c uncovered, steady room light | NOT RUN | |
+| R8d uncovered, lamp on/off every ~5 s (ambient light; measurement) | NOT RUN | |
+| R8e uncovered, mains LED lamp at 10 cm (flicker; measurement) | NOT RUN | |
+| R8f white card slid on the sensor (surface motion; measurement) | NOT RUN | |
+| R8g SDA disconnected 20 s and reconnected: no block evaluated while disconnected, fault, recovery | NOT RUN | |
+| R8 recovery eligibility: normal build, condition (a) for 10 min after calibration: never READY, actuator 0, `ppg_no_pulse_evidence` on withheld windows | NOT RUN | |
+| R8 recovery with a real pulse | NOT RUN (needs an IEC-approved protocol) | |
+| parser `device_status` (records, states seen, no diagnostic actuator command) | NOT RUN | |
 
 ## Sign-off
 

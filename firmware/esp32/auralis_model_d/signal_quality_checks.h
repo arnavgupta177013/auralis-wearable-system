@@ -15,6 +15,8 @@
  *
  * NOT included, deliberately: the Step F periodicity (autocorrelation) and HR-agreement checks. They failed to
  * reject band-limited noise with E4-derived thresholds and must be re-derived on prototype PPG against ECG.
+ * Noise-only PPG is rejected instead by the separate acquisition-integrity rule (ppg_integrity.h), which compares
+ * pulse-band power with the broadband noise floor and uses no E4-derived threshold.
  */
 #ifndef AURALIS_SIGNAL_QUALITY_CHECKS_H
 #define AURALIS_SIGNAL_QUALITY_CHECKS_H

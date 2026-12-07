@@ -41,6 +41,18 @@
 #define AURALIS_XIAO_CONFIRMED_PPG_INT (-1)      // MAX30100 INT if wired (unused by the firmware); -1 = not wired
 #define AURALIS_XIAO_CONFIRMED_MPU_INT (-1)      // MPU6500 INT if wired (unused by the firmware); -1 = not wired
 
+// ---------------------------------------------------------------- actuator confirmation (separate from the pin map)
+// 1 only after the hardware owner has inspected and bench-tested the actuator path on THIS board: driver transistor
+// or driver IC, gate/base pull-down that holds the output off while the GPIO is high-impedance (reset, boot, flashing,
+// watchdog reset), flyback protection for a motor, supply current and the motor's permitted duty cycle (see the
+// hardware validation guide, actuator section). Until then the alert manager runs and its output is simulated only.
+#ifndef AURALIS_XIAO_ACTUATOR_CONFIRMED
+#define AURALIS_XIAO_ACTUATOR_CONFIRMED 0
+#endif
+#ifndef AURALIS_DEVKIT_ACTUATOR_CONFIRMED
+#define AURALIS_DEVKIT_ACTUATOR_CONFIRMED 0      // the breadboard LED on GPIO25 is documented, not physically validated
+#endif
+
 // ---------------------------------------------------------------- profile selection
 #if defined(ARDUINO_XIAO_ESP32C3)
 #define AURALIS_BOARD_ID          "xiao_esp32c3"
@@ -79,6 +91,14 @@
 
 #else
 #error "Unsupported board: build for esp32:esp32:XIAO_ESP32C3 (primary) or esp32:esp32:esp32 (legacy breadboard)"
+#endif
+
+// The physical actuator may be energised only with a pin AND a confirmed actuator path (and never in the diagnostic
+// build, which the sketch enforces separately). XIAO: also requires the confirmed perfboard wiring.
+#if defined(ARDUINO_XIAO_ESP32C3)
+#define AURALIS_ACTUATOR_ENABLED  ((AURALIS_PIN_ALERT >= 0) && AURALIS_PINS_CONFIRMED && AURALIS_XIAO_ACTUATOR_CONFIRMED)
+#else
+#define AURALIS_ACTUATOR_ENABLED  ((AURALIS_PIN_ALERT >= 0) && AURALIS_DEVKIT_ACTUATOR_CONFIRMED)
 #endif
 
 // ---------------------------------------------------------------- compile-time pin checks

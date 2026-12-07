@@ -59,7 +59,8 @@ REQUIRED = {"hello": ("schema", "version", "platform", "board", "build", "source
             "alert_step": ("q", "k", "window_alert", "smoothed_alert", "alert", "actuator"), "cal_case": ("i", "bits"),
             "e2e_window": tuple(["s"] + WINDOW_COLUMNS), "e2e_summary": ("s", "windows"),
             "bench_samples": ("bench", "offset", "v"), "bench_summary": ("bench", "n", "cpu_mhz"),
-            "test_begin": ("test",), "test_end": ("test", "n", "failures")}
+            "test_begin": ("test",), "test_end": ("test", "n", "failures"),
+            "device_status": ("ds",)}
 TARGETS = {"model_inference_p95_ms": 10.0, "feature_to_decision_p95_ms": 100.0, "min_samples": 1000,
            "soak_duration_s": 7200, "acquisition_loss_max": 0.01, "model_parameter_bytes_max": 100_000}
 # Cycle-counter rate check (timer_check record: CPU cycles over a 200 ms esp_timer interval). The CPU clock and
@@ -515,6 +516,43 @@ def eval_soak(records, boots: int) -> dict:
     return res
 
 
+def eval_watchdog_stall(records) -> dict:
+    """Bench test 'W' (diagnostic build): acquisition stops while the loop keeps running; the progress watchdog must
+    withhold its feed and the ESP-IDF task watchdog must reset the device. PASS needs the stall record followed by a
+    new boot whose reset reason is task_wdt; reaching the stall's end record means no reset happened (FAIL)."""
+    begins = by_type(records, "watchdog_stall_begin")
+    if not begins:
+        return {"status": "NOT RUN", "note": "bench test 'W' on the device (diagnostic build)"}
+    b = begins[-1]
+    ended = [r for r in by_type(records, "watchdog_stall_end") if r["_boot"] == b["_boot"]]
+    later = [r for r in by_type(records, "hello") if r["_boot"] > b["_boot"] and r["seq"] == 0]
+    res = {"stale_limit_ms": b.get("stale_limit_ms"), "timeout_s": b.get("timeout_s"),
+           "reset_reason_after": later[0].get("reset_reason") if later else None}
+    if ended:
+        res["status"] = "FAIL"
+        res["note"] = "the stall ended without a reset"
+    elif not later:
+        res["status"] = "INCOMPLETE"
+        res["note"] = "no boot after the stall in this log (keep logging across the reset)"
+    else:
+        res["status"] = "PASS" if later[0].get("reset_reason") == "task_wdt" else "FAIL"
+    return res
+
+
+def eval_device_status(records) -> dict:
+    """device_status records (contract auralis.device_status v1): count, final states and the actuator invariant
+    (never commanded by the diagnostic build). Full contract validation: tools/telemetry_contract.py."""
+    ds = [r["ds"] for r in by_type(records, "device_status")]
+    if not ds:
+        return {"status": "NOT RUN"}
+    bad = [d["seq"] for d in ds if d.get("build") == "diagnostic" and d.get("alert", {}).get("actuator_commanded")]
+    states = sorted({d.get("reliability", {}).get("state") for d in ds} - {None})
+    return {"status": "FAIL" if bad else "PASS", "records": len(ds), "states_seen": states,
+            "diagnostic_actuator_commanded": bad,
+            "last": {"reliability": ds[-1].get("reliability", {}).get("state"), "alert": ds[-1].get("alert", {}).get("state"),
+                     "faults": ds[-1].get("reliability", {}).get("faults")}}
+
+
 # ---------------------------------------------------------------- the whole log
 def evaluate(lines, reference: dict, manifest: dict = None, resistor_tolerance=None) -> dict:
     recs, st = parse_lines(lines)
@@ -586,6 +624,8 @@ def evaluate(lines, reference: dict, manifest: dict = None, resistor_tolerance=N
             "sensors": eval_sensors(recs, resistor_tolerance),
             "faults": eval_faults(recs),
             "soak": eval_soak(recs, st["boots"]),
+            "watchdog_stall": eval_watchdog_stall(recs),
+            "device_status": eval_device_status(recs),
         }
         res["tests"]["e2e"]["simulated_recovery"] = recovery_durations(dev, reference["scenarios"])
         params = (manifest or {}).get("model", {}).get("parameters", {}).get("total_bytes")
@@ -659,6 +699,10 @@ def render_report(s: dict) -> str:
         L.append(f"- physical fault tests: **{t['faults']['status']}**")
         L.append(f"- continuous operation: **{t['soak']['status']}** " +
                  json.dumps({a: c for a, c in t['soak'].items() if a != 'status'}))
+        for k in ("watchdog_stall", "device_status"):
+            if k in t:
+                L.append(f"- {k.replace('_', ' ')}: **{t[k]['status']}** " +
+                         json.dumps({a: c for a, c in t[k].items() if a != 'status'})[:600])
         L += ["", "## Runtime memory and watchdog (as reported by the device)", ""]
         for m in s.get("memory", []):
             L.append(f"- memory ({m.get('when')}): free heap {m.get('free_heap')} B, minimum free heap "

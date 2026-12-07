@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://auralis.invalid/schemas/device-status-v1.schema.json",
+  "title": "AURALIS device status, contract version 1",
+  "description": "Companion record to window telemetry v1 (which is unchanged): reliability state, calibration lifecycle, sensor health, alert management, progress watchdog and reset history. Emitted by the firmware as the 'ds' object of 'device_status' evidence records (on change, on the 's' command, and periodically in diagnostic soak runs). Integers only; progress in permille; unavailable values are null, never 0. Rules that JSON Schema cannot express (names matching raw bit masks, actuator only when permitted and active, ready only with a valid calibration and no fault) are checked by firmware/esp32/tools/telemetry_contract.py. Not a medical device; stress detection only.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "v", "seq", "t_ms", "window_index", "provenance", "build", "reliability", "calibration",
+               "sensors", "motion_quality", "alert", "watchdog", "reset"],
+  "$defs": {
+    "count": {"type": "integer", "minimum": 0},
+    "sensor": {
+      "type": "object", "additionalProperties": false,
+      "required": ["status", "attempts", "recoveries", "faults", "comm_errors"],
+      "properties": {
+        "status": {"enum": ["ok", "fault", "recovering", "not_present", "needs_attention"],
+                   "description": "recovering = a re-initialisation succeeded and the first valid data is awaited; needs_attention = repeated failed recoveries, a person should check the wiring (retries continue at the maximum back-off)."},
+        "attempts": {"$ref": "#/$defs/count"}, "recoveries": {"$ref": "#/$defs/count"},
+        "faults": {"$ref": "#/$defs/count"}, "comm_errors": {"$ref": "#/$defs/count"}
+      }
+    }
+  },
+  "properties": {
+    "schema": {"const": "auralis.device_status"},
+    "v": {"const": 1},
+    "seq": {"$ref": "#/$defs/count", "description": "Record counter, +1 per device-status record within a session."},
+    "t_ms": {"$ref": "#/$defs/count", "description": "Milliseconds since the session start (device monotonic clock)."},
+    "window_index": {"type": ["integer", "null"], "minimum": 0, "description": "Index of the latest analysis window, null before the first window."},
+    "provenance": {"enum": ["live", "replay", "synthetic"]},
+    "build": {"enum": ["normal", "diagnostic", "host"], "description": "host = the host-compiled test harness (synthetic fixtures)."},
+    "reliability": {
+      "type": "object", "additionalProperties": false,
+      "required": ["state", "state_ms", "inference_eligible", "faults", "faults_raw", "transitions", "illegal_transitions"],
+      "properties": {
+        "state": {"enum": ["startup", "calibration_required", "calibrating", "calibration_rejected", "warmup",
+                           "monitoring_ready", "degraded_signal", "sensor_fault", "recovery", "latched_fault"]},
+        "state_ms": {"$ref": "#/$defs/count", "description": "Time in the current state."},
+        "inference_eligible": {"type": "boolean", "description": "True only in monitoring_ready."},
+        "faults": {"type": "array", "uniqueItems": true,
+                   "items": {"enum": ["ppg_sensor", "eda_sensor", "ppg_needs_attention", "eda_needs_attention",
+                                      "repeated_reset_latched", "signal_loss", "progress_stall"]}},
+        "faults_raw": {"$ref": "#/$defs/count"},
+        "transitions": {"$ref": "#/$defs/count"},
+        "illegal_transitions": {"$ref": "#/$defs/count", "description": "Transitions refused by the transition table (expected 0)."}
+      }
+    },
+    "calibration": {
+      "type": "object", "additionalProperties": false,
+      "required": ["valid", "progress_permille", "warmup_permille", "last_outcome", "last_rejection_flags_raw",
+                   "last_invalidation", "accepted", "rejected", "interrupted", "invalidations", "recal_requests"],
+      "properties": {
+        "valid": {"type": "boolean"},
+        "progress_permille": {"type": ["integer", "null"], "minimum": 0, "description": "Calibration progress 0-1000; null when no calibration is running."},
+        "warmup_permille": {"type": "integer", "minimum": 0, "description": "EDA warm-up progress 0-1000."},
+        "last_outcome": {"enum": ["none", "accepted", "rejected", "interrupted"]},
+        "last_rejection_flags_raw": {"$ref": "#/$defs/count", "description": "Calibration flag bits (telemetry v1 calibration.flags_raw encoding) of the latest rejected attempt."},
+        "last_invalidation": {"enum": ["none", "manual_request", "prolonged_eda_loss", "pipeline_restart", "latch_cleared"]},
+        "accepted": {"$ref": "#/$defs/count"}, "rejected": {"$ref": "#/$defs/count"},
+        "interrupted": {"$ref": "#/$defs/count"}, "invalidations": {"$ref": "#/$defs/count"},
+        "recal_requests": {"$ref": "#/$defs/count"}
+      }
+    },
+    "sensors": {
+      "type": "object", "additionalProperties": false, "required": ["ppg", "eda", "imu"],
+      "properties": {
+        "ppg": {"$ref": "#/$defs/sensor"},
+        "eda": {"$ref": "#/$defs/sensor"},
+        "imu": {"type": "object", "additionalProperties": false, "required": ["status", "read_errors"],
+                "properties": {"status": {"enum": ["present_unvalidated", "not_present"]},
+                               "read_errors": {"$ref": "#/$defs/count"}}}
+      }
+    },
+    "motion_quality": {"enum": ["unvalidated", "unavailable"], "description": "No validated motion-quality path exists; motion never gates alerts."},
+    "alert": {
+      "type": "object", "additionalProperties": false,
+      "required": ["state", "inhibit", "inhibit_raw", "actuator_permitted", "policy_output", "actuator_commanded",
+                   "cooldown_remaining_ms", "fresh_valid_windows", "started", "ended", "dismissals", "rate_limited",
+                   "budget_exhausted", "fault_inhibitions", "activations", "max_on_trips"],
+      "properties": {
+        "state": {"enum": ["idle", "active", "inhibited", "dismissed", "cooldown"]},
+        "inhibit": {"type": "array", "uniqueItems": true,
+                    "items": {"enum": ["no_actuator", "diagnostic_build", "not_ready", "invalid_window", "signal_loss",
+                                       "not_calibrated", "latched_fault", "no_active_alert", "pulse_gap"]}},
+        "inhibit_raw": {"$ref": "#/$defs/count"},
+        "actuator_permitted": {"type": "boolean"},
+        "policy_output": {"type": "boolean", "description": "What the bounded alert pattern asks for."},
+        "actuator_commanded": {"type": "boolean", "description": "What the output pin is told: policy_output and permitted."},
+        "cooldown_remaining_ms": {"type": ["integer", "null"], "minimum": 0},
+        "fresh_valid_windows": {"type": "integer", "minimum": 0, "description": "Consecutive valid windows since the latest fault-class condition (saturates at 255)."},
+        "started": {"$ref": "#/$defs/count"}, "ended": {"$ref": "#/$defs/count"}, "dismissals": {"$ref": "#/$defs/count"},
+        "rate_limited": {"$ref": "#/$defs/count"}, "budget_exhausted": {"$ref": "#/$defs/count"},
+        "fault_inhibitions": {"$ref": "#/$defs/count"}, "activations": {"$ref": "#/$defs/count"},
+        "max_on_trips": {"$ref": "#/$defs/count"}
+      }
+    },
+    "watchdog": {
+      "type": "object", "additionalProperties": false,
+      "required": ["subscribed", "timeout_s", "stale_limit_ms", "feeds", "withheld", "stall_events", "max_gap_ppg_ms", "max_gap_eda_ms"],
+      "properties": {
+        "subscribed": {"type": "boolean", "description": "The progress user is subscribed to the ESP-IDF task watchdog."},
+        "timeout_s": {"type": ["integer", "null"], "minimum": 1},
+        "stale_limit_ms": {"$ref": "#/$defs/count"},
+        "feeds": {"$ref": "#/$defs/count"}, "withheld": {"$ref": "#/$defs/count"}, "stall_events": {"$ref": "#/$defs/count"},
+        "max_gap_ppg_ms": {"$ref": "#/$defs/count"}, "max_gap_eda_ms": {"$ref": "#/$defs/count"}
+      }
+    },
+    "reset": {
+      "type": "object", "additionalProperties": false, "required": ["reason", "class", "consecutive_abnormal", "latched"],
+      "properties": {
+        "reason": {"enum": ["power_on", "external_pin", "software", "panic", "interrupt_wdt", "task_wdt", "other_wdt",
+                            "deep_sleep", "brownout", "sdio", "usb", "jtag", "efuse", "power_glitch", "cpu_lockup",
+                            "unknown", "not_applicable"]},
+        "class": {"enum": ["power_on", "abnormal", "other"]},
+        "consecutive_abnormal": {"$ref": "#/$defs/count"},
+        "latched": {"type": "boolean"}
+      }
+    }
+  }
+}

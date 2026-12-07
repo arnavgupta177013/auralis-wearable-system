@@ -31,6 +31,8 @@ Background, test definitions and acceptance targets:
 | 5 | MAX30100 and ADS1115/EDA diagnostics (`p`, `o`, `z`, `d`, `r`, `t`) | perfboard with all sensors, resistors, white and black card, multimeter | as stage 1, and stage A confirmed |
 | 6 | physical faults (`f ...`) | as stage 5 | as stage 5; signal wires only, never power wires |
 | 7 | continuous operation, 120 min (`s 120`) | as stage 5, on a desk | as stage 5 |
+| 8 | reliability layer: watchdog stall, reset latch, sensor recovery, boot without a sensor (`W`, `w`, `s 5`); flat-PPG measurement | as stage 5 | as stage 5 |
+| 8b | actuator off-timer and pin state during reset (scope) | as stage 5, plus the actuator driver | separate actuator approval after the driver review |
 
 Stages 2 to 4 run with command `a` in one go. That takes several minutes, and the XIAO is slower than the old ESP32
 here because it computes float32 in software.
@@ -189,7 +191,9 @@ each fault, send the command and follow the prompts:
 On a soldered perfboard, run `ppg_unplug` and `ads_unplug` only if that SDA wire has a connector or jumper you can
 open without a soldering iron. Otherwise skip them and write "not possible on this build" in the template. Only move
 the signal wires and parts named above. Never disconnect 3V3 or GND while the board is powered. The detection and
-recovery times include your reaction time.
+recovery times include your reaction time. Sensor recovery uses back-off (first attempt at once, then 2, 4, 8, 16,
+32 s), so after a long disconnection the data can take up to about 32 s to return. That is expected and lies inside
+the 60 s recovery wait.
 
 ## 7. Continuous operation (120 min)
 
@@ -239,6 +243,56 @@ Send back:
 
 Keep the raw logs until the team asks for them.
 
+## 8. Reliability layer (perfboard, on the desk)
+
+Pass criteria for R1-R8:
+[esp32-deployment-and-validation.md, section 8.2](../system-architecture/esp32-deployment-and-validation.md). Use the
+stage 6 set-up, and keep one log file running across resets: the parser needs the boot after the reset.
+
+1. **R1 watchdog stall.** Send `W`. The board runs 10 s live, prints a `watchdog_stall_begin` record, then stops
+   acquiring. It should reset by itself within about 8 s; the next boot prints `reset_reason task_wdt`. If you see
+   `watchdog_stall_end`, the test FAILED. Do not repeat R1 more than twice in a row unless you are doing R2.
+2. **R2 reset latch.** Run `W` three times in a row without unplugging USB. Then send `w`:
+   `repeated_reset_latched` must be true. Flash nothing; just unplug and replug USB (power-on reset) and send `w`
+   again: the count is back to 0.
+3. **R3 / R4 sensor recovery.** Send `s 5` (a 5-minute soak) and, during it:
+   - disconnect the MAX30100 board's SDA for 30 s, then reconnect it;
+   - later, the ADS1115 board's SDA for 30 s;
+   - later, remove the 1 MΩ resistor for 70 s.
+
+   Note the times. The board must not reset during this run: check that the log holds one boot only.
+4. **R5 boot without a sensor** (normal build, only with flashing approval for it). Unplug the MAX30100 SDA, reset
+   the board, and watch the STATUS lines. It must not halt. Reconnect it: the zero step, warm-up and calibration
+   follow.
+5. **R8 PPG acquisition integrity (no person involved; nothing but cards and lamps in front of the sensor).** Keep
+   the bench resistor on the EDA terminals. Send `p` once per condition (60 s each):
+   - (a) the white card fixed about 5 mm above the sensor;
+   - (b) the black card pressed on the sensor;
+   - (c) nothing above the sensor, steady room light;
+   - (d) nothing above the sensor, desk lamp switched on and off about every 5 s;
+   - (e) nothing above the sensor, a mains-powered LED lamp about 10 cm away;
+   - (f) the white card slid slowly back and forth on the sensor;
+   - (g) as (a), but disconnect the MAX30100 SDA for 20 s mid-run, then reconnect it.
+
+   From each final `ppg_stats` line, copy `pulse_blocks_pass`, `pulse_blocks_fail`, `pulse_ratio_min`,
+   `pulse_ratio_max`, `beat_rule_accepts`, `beat_rule_hr_bpm`, `flat_railed` and `below_contact` into the template.
+   For (a), (b), (c) and (g), `pulse_blocks_pass` must be 0. For (d), (e) and (f), just record the values: a passing
+   block there is a finding to report, not something to fix on the bench.
+
+   Then flash nothing new. Reset into the normal build, send `v`, and leave condition (a) for 10 minutes after the
+   calibration finishes. The CSV must never show `monitoring_ready` or `actuator_commanded` 1, and every withheld
+   window must list `ppg_no_pulse_evidence`. Do not put a finger on the sensor: the comparison with a real pulse
+   waits for an IEC-approved protocol.
+
+**Stage 8b (actuator), only after separate approval.** Do this only once the motor or LED driver, the flyback diode
+and an **external pull-down on the driver input** have been checked and the actuator flag has been set in
+`board_config.h` by the firmware owner. Connect a scope to the driver input:
+
+- **R6:** in the normal build, every pulse is at most 2 s long and the gaps are at least 4 s.
+- **R7:** while you press reset, power-cycle and flash, the driver input stays LOW throughout.
+
+Without the pull-down the pin floats during reset. Report that as a FAIL; do not work around it in software.
+
 ## Hardware details that are still open
 
 These are not known yet. Do not guess them; record what you find.
@@ -246,7 +300,7 @@ These are not known yet. Do not guess them; record what you find.
 | detail | needed for |
 |---|---|
 | SDA / SCL GPIOs on the perfboard, and any INT lines | confirmed pin profile; stage 5 and later |
-| alert LED / haptic motor: fitted, GPIO, driver, pull-down, flyback diode | enabling any actuator (separate approval) |
+| alert LED / haptic motor: fitted, GPIO, driver, pull-down, flyback diode | enabling any actuator (separate approval; flags `AURALIS_XIAO_ACTUATOR_CONFIRMED` / `AURALIS_DEVKIT_ACTUATOR_CONFIRMED`, both 0) |
 | EDA circuit: measured series resistor, divider topology, AIN3 wiring | resistor-bench acceptance |
 | PPG physiological polarity | needs an approved protocol with an independent reference; not part of this guide |
 | PPG contact threshold (10000 counts, provisional) | later tuning with approved data |

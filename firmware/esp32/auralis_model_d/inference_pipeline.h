@@ -12,6 +12,8 @@
  *   - Invalid samples never enter a filter (auralis_features.h). Eligibility needs every sample of the window to be
  *     produced after the filter settle time: BVP 6 s + 30 s, EDA 40 s + 30 s of uninterrupted valid samples.
  *   - Acquisition events (PPG contact loss, saturation, discontinuity; invalid EDA) inside that horizon withhold.
+ *   - PPG acquisition integrity (ppg_integrity.h): a 2.5 s block without pulse-band power above the broadband noise
+ *     floor is an acquisition event too (AURALIS_R_PPG_NO_PULSE_EVIDENCE). Features and model inputs are unchanged.
  *   - Withheld and not-ready windows enter the 4-of-5 smoother as 0, so they can never raise an alert.
  *   - Alert policy (UNVALIDATED design choice): ACTIVE only on a VALID window whose smoothed decision is 1. If an
  *     alert is active and windows become withheld: SUSPENDED_SIGNAL_LOSS, actuator off, until a VALID window decides.
@@ -32,6 +34,7 @@
 #include "inference_status.h"
 #include "ppg_frontend.h"
 #include "eda_frontend.h"
+#include "ppg_integrity.h"
 
 #define IP_STEP_N          (FE_STEP_S * FE_FS_EDA)                                   /* 20 EDA samples = 5 s  */
 #define IP_MOTION_BLOCKS   (FE_WIN_S / FE_STEP_S)                                    /* 6 blocks of 5 s       */
@@ -84,6 +87,7 @@ typedef struct {
     /* acquisition bookkeeping */
     int64_t last_bvp_t; int have_bvp; int bvp_ok_prev;
     int64_t last_eda_invalid_us; int eda_ok_prev;
+    ppg_integrity pi;              /* pulse evidence per 2.5 s block (ppg_integrity.h) */
     /* decisions */
     auralis_smoother sm;
     auralis_alert_state alert_state;
@@ -98,6 +102,7 @@ static inline void ip_init(inference_pipeline *ip, const ip_config *c) {
     ip->phase = AURALIS_PHASE_WAIT_SIGNAL;
     ip->cal_state = AURALIS_CAL_NONE;
     ip->last_eda_invalid_us = INT64_MIN;
+    ppgi_init(&ip->pi);
     auralis_smoother_reset(&ip->sm);
     ip->alert_state = AURALIS_ALERT_NONE;
 }
@@ -108,6 +113,7 @@ static inline void ip__bvp_invalid(inference_pipeline *ip) {
     if (ip->bvp_ok_prev) ip->diag.bvp_filter_resets++;
     ip->bvp_ok_prev = 0;
     fe_bvp_reset(&ip->fe);
+    ppgi_reset_segment(&ip->pi);
 }
 
 /* One 64 Hz BVP sample from ppg_frontend.h. RESET flag, a non-finite value or a missing grid sample restart the BVP
@@ -117,8 +123,10 @@ static inline void ip_push_bvp(inference_pipeline *ip, const ppg_out_sample *o) 
     if ((o->flags & PPG_OUT_RESET) || (ip->have_bvp && o->t_us - ip->last_bvp_t > IP_BVP_GAP_US)) {
         if (ip->fe.bvp_run) ip->diag.bvp_filter_resets++;
         fe_bvp_reset(&ip->fe);
+        ppgi_reset_segment(&ip->pi);
     }
     fe_push_bvp(&ip->fe, o->value);
+    ppgi_push(&ip->pi, o->value, ip->fe.r_bvp[(ip->fe.h_bvp + FE_N_BVP - 1) % FE_N_BVP]);
     ip->diag.ppg_samples++;
     ip->last_bvp_t = o->t_us; ip->have_bvp = 1; ip->bvp_ok_prev = 1;
 }
@@ -171,6 +179,34 @@ static inline void ip_request_recalibration(inference_pipeline *ip) {
     if (ip->phase == AURALIS_PHASE_WAIT_SIGNAL) return;          /* calibration follows the warm-up anyway */
     ip->fe.calibrating = 0; ip->fe.calibrated = 0;
     ip->phase = AURALIS_PHASE_CALIBRATING; ip->cal_state = AURALIS_CAL_IN_PROGRESS; ip->cal_pending = 1;
+}
+
+/* ---- calibration lifecycle hooks for the reliability layer (reliability_manager.h). Additive: no other function
+   calls them, so the gating, calibration rules and window arithmetic above and below are unchanged. ---- */
+
+/* Discard the calibration baseline, or abort a calibration in progress. The filters keep running (an EDA filter that
+   needs a restart has already been reset by its invalid samples); a new calibration starts automatically on the
+   window grid once AURALIS_WARMUP_S of uninterrupted valid EDA exist. Never reuses the discarded sigmas. */
+static inline void ip_invalidate_calibration(inference_pipeline *ip) {
+    ip->fe.calibrating = 0; ip->fe.calibrated = 0;
+    ip->cal_pending = 0;
+    ip->cal_state = AURALIS_CAL_NONE; ip->cal_result = 0;
+    ip->phase = ip->fe.eda_run > 0 ? AURALIS_PHASE_WARMUP : AURALIS_PHASE_WAIT_SIGNAL;
+}
+
+/* Fraction of the 300 s calibration completed (0 while waiting for the grid point); NAN when not calibrating. */
+static inline float ip_calibration_progress(const inference_pipeline *ip) {
+    if (ip->phase != AURALIS_PHASE_CALIBRATING) return NAN;
+    if (ip->cal_pending || !ip->fe.calibrating) return 0.0f;
+    float p = (float)(ip->fe.n_eda - ip->cal_start_n) / ((float)ip->cfg.cal_duration_s * (float)FE_FS_EDA);
+    return p > 1.0f ? 1.0f : p;
+}
+
+/* Fraction of the pre-calibration warm-up (uninterrupted valid EDA) completed, 0..1. */
+static inline float ip_warmup_progress(const inference_pipeline *ip) {
+    float need = ip->cfg.warmup_s * (float)FE_FS_EDA;
+    float p = need > 0.0f ? (float)ip->fe.eda_run / need : 1.0f;
+    return p > 1.0f ? 1.0f : p;
 }
 
 /* src/predict.py check_calibration, every failing rule reported (the Python version stops at the first). */
@@ -231,6 +267,7 @@ static inline void ip__window(inference_pipeline *ip, int64_t t_us, const fe_win
     if (ip__within(t_us, ps->last_discontinuity_us, IP_PPG_HORIZON_US)) R |= AURALIS_R_PPG_DISCONTINUITY;
     if (!ip->have_bvp || t_us - ip->last_bvp_t > IP_STALE_US) R |= AURALIS_R_PPG_STALE;
     if (ps->flat_railed) R |= AURALIS_R_PPG_FLAT_RAILED;
+    if (ip__within(t_us, ip->pi.last_fail_us, IP_PPG_HORIZON_US)) R |= AURALIS_R_PPG_NO_PULSE_EVIDENCE;
     if (!ps->clock_locked) R |= AURALIS_R_PPG_CLOCK_UNLOCKED;
     if (!ps->rate_plausible) R |= AURALIS_R_PPG_RATE_IMPLAUSIBLE;
     if (isnan(w->hr_mean)) R |= AURALIS_R_HR_MISSING;
@@ -315,6 +352,7 @@ static inline int ip_push_eda(inference_pipeline *ip, const eda_sample *e, int64
         }
     }
     if (fe->n_eda % IP_STEP_N == 0) ip__motion_close_block(ip);
+    if (fe->n_eda % PPGI_BLOCK_EDA_N == 0) ppgi_close_block(&ip->pi, t_us);   /* before this tick's window */
 
     int produced = 0;
     if (due) {

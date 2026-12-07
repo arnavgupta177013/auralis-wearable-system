@@ -639,15 +639,28 @@ class DiagnosticBuildSafety(unittest.TestCase):
 
     def test_actuator_only_through_set_alert_output(self):
         writes = re.findall(r"digitalWrite\(PIN_ALERT, ([^)]*)\)", self.ino)
-        self.assertEqual(sorted(writes), ["LOW", "LOW", "LOW", "on ? HIGH : LOW"])   # one HIGH path only
+        self.assertEqual(sorted(writes), ["HIGH"] + ["LOW"] * 5)                  # one HIGH path only
         body = re.search(r"static inline void setAlertOutput\(bool on\) \{(.*?)\n\}", self.ino, re.S).group(1)
-        no_pin, rest = body.split("#elif AURALIS_DIAGNOSTIC_BUILD")
-        diag_branch, normal_branch = rest.split("#else")
+        no_pin, rest = body.split("#elif AURALIS_DIAGNOSTIC_BUILD || !AURALIS_ACTUATOR_ENABLED")
+        held_branch, normal_branch = rest.split("#else")
         self.assertIn("#if AURALIS_PIN_ALERT < 0", no_pin)          # no configured pin: nothing is driven
         self.assertNotIn("digitalWrite", no_pin)
-        self.assertIn("digitalWrite(PIN_ALERT, LOW)", diag_branch)
-        self.assertNotIn("HIGH", diag_branch)
-        self.assertIn("on ? HIGH : LOW", normal_branch)
+        self.assertIn("digitalWrite(PIN_ALERT, LOW)", held_branch)  # diagnostic build or unconfirmed actuator
+        self.assertNotIn("HIGH", held_branch)
+        self.assertIn("digitalWrite(PIN_ALERT, HIGH)", normal_branch)
+        # the hardware off-timer is armed before the pin goes HIGH, and no timer means never HIGH
+        self.assertLess(normal_branch.index("esp_timer_start_once(actuatorCapTimer"),
+                        normal_branch.index("digitalWrite(PIN_ALERT, HIGH)"))
+        self.assertIn("!actuatorCapTripped && actuatorCapTimer", normal_branch)
+        cap = re.search(r"static void actuatorCapExpired\(void \*arg\) \{(.*?)\n\}", self.ino, re.S).group(1)
+        self.assertIn("digitalWrite(PIN_ALERT, LOW)", cap)
+        self.assertIn("#if AURALIS_PIN_ALERT >= 0 && AURALIS_ACTUATOR_ENABLED && !AURALIS_DIAGNOSTIC_BUILD", self.ino)
+        # every command comes from the alert manager (or is an explicit off)
+        calls = re.findall(r"setAlertOutput\(([^;]*)\);", self.ino + self.diag)
+        self.assertTrue(calls)
+        for c in calls:
+            self.assertIn(c, ("false", "am_service(&AM, &c, nowMs) != 0"), c)
+        self.assertNotRegex(self.ino, r"% 8\) == 0")                # no calibration blink on the actuator pin
         init = re.search(r"static inline void alertOutputInit\(\) \{(.*?)\n\}", self.ino, re.S).group(1)
         self.assertNotIn("HIGH", init)
         self.assertIn("#if AURALIS_PIN_ALERT >= 0", init)
@@ -692,14 +705,46 @@ class DiagnosticBuildSafety(unittest.TestCase):
         self.assertIn("eda_tick_poll(&edaClock", self.ino)
         self.assertNotRegex(self.ino, r"tick\s*-\s*\(int64_t\)k")             # the old out-of-order timestamps
         self.assertRegex(self.ino, r"tick \+ \(int64_t\)k \* EDA_TICK_US")
-        step = self.ino[self.ino.index("void pipelineStep"):self.ino.index("// ---------------------------------------------"
-                                                                           "--------------------- setup / loop")]
+        step = self.ino[self.ino.index("void edaTickStep"):self.ino.index("void pipelineStep")]
         self.assertLess(step.index("pushEdaSample(&s, tick"), step.index("pushEdaSample(&bad"))
+        loop_step = re.search(r"void pipelineStep\(bool readCommands\) \{(.*?)\n\}", self.ino, re.S).group(1)
+        self.assertLess(loop_step.index("edaTickStep(now)"), loop_step.index("reliabilityService("))
+        self.assertNotIn("return", loop_step)                       # the reliability service runs on every loop
 
     def test_every_window_updates_the_actuator(self):
         push = re.search(r"void pushEdaSample\(.*?\n\}", self.ino, re.S).group(0)
-        self.assertIn("setAlertOutput(st.actuator_on)", push)
+        self.assertIn("rel_note_eda_sample(&REL, &IP", push)       # every sample, valid or not
+        self.assertLess(push.index("rel_on_window("), push.index("am_on_window("))
+        self.assertLess(push.index("am_on_window("), push.index("reliabilityService("))
+        svc = re.search(r"void reliabilityService\(int64_t nowUs\) \{(.*?)\n\}", self.ino, re.S).group(1)
+        self.assertLess(svc.index("rel_service("), svc.index("am_service("))
+        self.assertIn("setAlertOutput(am_service(&AM, &c, nowMs) != 0)", svc)
+        self.assertIn("watchdogService(nowMs)", svc)
         self.assertNotRegex(self.ino, r"ip_push_eda\(&IP[^;]*\)\s*\)\s*report\(st\);")
+
+    def test_missing_sensor_never_halts_and_recovery_is_bounded(self):
+        self.assertNotIn("while (true)", self.ino)
+        self.assertNotIn("Halting", self.ino)
+        ppg = re.search(r"void ppgService\(int64_t now\) \{(.*?)\n\}", self.ino, re.S).group(1)
+        self.assertIn("rsh_recovery_due(&REL.ppg", ppg)
+        self.assertLess(ppg.index("pw_mark(&PW, PW_CP_PPG_SERVICE"), ppg.index("rsh_recovery_due"))   # progress, not health
+        ads = re.search(r"void adsService\(int64_t now\) \{(.*?)\n\}", self.ino, re.S).group(1)
+        self.assertIn("rsh_recovery_due(&REL.eda", ads)
+
+    def test_task_watchdog_user_fed_only_on_progress(self):
+        both = self.ino + self.diag
+        self.assertIn('esp_task_wdt_add_user("auralis_progress", &wdtUser)', self.ino)
+        self.assertEqual(both.count("esp_task_wdt_reset_user("), 1)
+        svc = re.search(r"void watchdogService\(uint32_t nowMs\) \{(.*?)\n\}", self.ino, re.S).group(1)
+        self.assertIn("int ok = pw_check(&PW, nowMs);", svc)
+        self.assertIn("if (ok && wdtSubscribed) esp_task_wdt_reset_user(wdtUser);", svc)
+        for f in ("esp_task_wdt_init", "esp_task_wdt_reconfigure", "esp_task_wdt_deinit", "esp_task_wdt_reset",
+                  "esp_task_wdt_add", "enableLoopWDT", "disableLoopWDT"):
+            self.assertNotRegex(both, rf"\b{f}\s*\(")                # the pinned TWDT configuration is not changed
+        diag_loop = re.search(r"void diagLoop\(\) \{(.*?)\n\}", self.diag, re.S).group(1)
+        self.assertIn("if (liveActive) { liveActive = false; watchdogStop(); }", diag_loop)
+        live = re.search(r"static void liveReset\(\) \{(.*?)\n\}", self.diag, re.S).group(1)
+        self.assertIn("watchdogStart(PW_CP_ACQUISITION)", live)
 
 
 if __name__ == "__main__":

@@ -33,6 +33,9 @@
 #include <string.h>
 #include <math.h>
 #include "inference_pipeline.h"
+#include "reliability_manager.h"
+#include "alert_manager.h"
+#include "progress_watchdog.h"
 #include "max30100_fifo.h"
 #include "acquisition_schedule.h"
 #include "firmware_identity.h"
@@ -395,6 +398,91 @@ static inline void dv_emit_telemetry(dv_out *o, const auralis_inference_status *
     dv_u(o, "eda_invalid_samples", st->diag.eda_invalid_samples); dv_u(o, "bvp_filter_resets", st->diag.bvp_filter_resets);
     dv_u(o, "eda_filter_resets", st->diag.eda_filter_resets); dv_u(o, "cal_attempts", st->diag.cal_attempts);
     dv_u(o, "cal_rejections", st->diag.cal_rejections); dv_u(o, "cal_interruptions", st->diag.cal_interruptions);
+    dv_close_obj(o);
+    dv_close_obj(o);
+    dv_end(o);
+}
+
+/* ================================================================== 4b. device status (contract auralis.device_status v1)
+   Companion record to telemetry v1 (which is unchanged): reliability state, calibration lifecycle, sensor health,
+   alert lifecycle, actuator permission and command, watchdog and reset information. Integers and strings only (no
+   float formatting), so a record is identical on every compiler. Schema:
+   documentation/system-architecture/telemetry/device-status-v1.schema.json. */
+typedef struct {
+    int subscribed;            /* TWDT user added                                              */
+    long timeout_s;            /* TWDT timeout from sdkconfig, -1 = unknown                    */
+    const char *reset_reason;  /* esp_reset_reason() name, "not_applicable" on the host        */
+} dv_wdt_info;
+
+static inline void dv__sensor(dv_out *o, const char *k, const rel_sensor_health *h) {
+    const char *st = h->needs_attention ? "needs_attention" : (h->fault && h->awaiting_data) ? "recovering"
+                   : (h->fault && !h->present) ? "not_present" : h->fault ? "fault" : "ok";
+    dv_obj(o, k); dv_s(o, "status", st); dv_u(o, "attempts", h->attempts); dv_u(o, "recoveries", h->recoveries);
+    dv_u(o, "faults", h->faults); dv_u(o, "comm_errors", h->comm_errors); dv_close_obj(o);
+}
+
+static inline void dv__names(dv_out *o, const char *k, uint32_t bits, const char *const *names, int n) {
+    dv_arr(o, k);
+    for (int b = 0; b < n; b++) if ((bits >> b) & 1u) { dv__key(o, 0); dv__put(o, "\""); dv__put(o, names[b]); dv__put(o, "\""); }
+    dv_close_arr(o);
+}
+
+static inline long dv__permille(float p) { return isfinite(p) ? (long)(p * 1000.0f + 0.5f) : -1; }
+
+static inline void dv_emit_device_status(dv_out *o, const reliability_manager *rm, const inference_pipeline *ip,
+                                         const alert_manager *am, const progress_watchdog *pw, const dv_wdt_info *wd,
+                                         const char *build, const char *provenance, uint32_t t_ms, uint32_t seq,
+                                         long window_index, uint32_t now_ms) {
+    uint32_t f = rel_faults(rm);
+    dv_begin(o, "device_status");
+    dv_obj(o, "ds");
+    dv_s(o, "schema", "auralis.device_status"); dv_i(o, "v", 1); dv_u(o, "seq", seq); dv_u(o, "t_ms", t_ms);
+    if (window_index >= 0) dv_i(o, "window_index", window_index); else dv_null(o, "window_index");
+    dv_s(o, "provenance", provenance); dv_s(o, "build", build);
+    dv_obj(o, "reliability");
+    dv_s(o, "state", REL_STATE_NAMES[rm->state]); dv_u(o, "state_ms", (uint32_t)(now_ms - rm->state_since_ms));
+    dv_b(o, "inference_eligible", rel_inference_eligible(rm));
+    dv__names(o, "faults", f, REL_FAULT_NAMES, REL_F_COUNT); dv_u(o, "faults_raw", f);
+    dv_u(o, "transitions", rm->transitions); dv_u(o, "illegal_transitions", rm->illegal_transitions);
+    dv_close_obj(o);
+    dv_obj(o, "calibration");
+    dv_b(o, "valid", rel_calibration_valid(ip));
+    { long p = dv__permille(ip_calibration_progress(ip)); if (p >= 0) dv_i(o, "progress_permille", p); else dv_null(o, "progress_permille"); }
+    dv_i(o, "warmup_permille", dv__permille(ip_warmup_progress(ip)));
+    dv_s(o, "last_outcome", REL_CAL_OUTCOME_NAMES[rm->last_cal_outcome & 3]);
+    dv_u(o, "last_rejection_flags_raw", rm->last_rejection_flags);
+    dv_s(o, "last_invalidation", REL_INV_NAMES[rm->last_invalidation % REL_INV_COUNT]);
+    dv_u(o, "accepted", rm->cal_accepted); dv_u(o, "rejected", rm->cal_rejected); dv_u(o, "interrupted", rm->cal_interrupted);
+    dv_u(o, "invalidations", rm->cal_invalidations); dv_u(o, "recal_requests", rm->recal_requests);
+    dv_close_obj(o);
+    dv_obj(o, "sensors");
+    dv__sensor(o, "ppg", &rm->ppg); dv__sensor(o, "eda", &rm->eda);
+    dv_obj(o, "imu"); dv_s(o, "status", rm->imu_present ? "present_unvalidated" : "not_present");
+    dv_u(o, "read_errors", rm->imu_read_errors); dv_close_obj(o);
+    dv_close_obj(o);
+    dv_s(o, "motion_quality", rm->imu_present ? "unvalidated" : "unavailable");
+    dv_obj(o, "alert");
+    dv_s(o, "state", AM_STATE_NAMES[am->state % AM_STATE_COUNT]);
+    dv__names(o, "inhibit", am->inhibit, AM_INHIBIT_NAMES, AM_I_COUNT); dv_u(o, "inhibit_raw", am->inhibit);
+    dv_b(o, "actuator_permitted", am_actuator_permitted(am)); dv_b(o, "policy_output", am->policy_on);
+    dv_b(o, "actuator_commanded", am->commanded_on);
+    if (am->state == AM_COOLDOWN) dv_u(o, "cooldown_remaining_ms", am_cooldown_remaining(am, now_ms)); else dv_null(o, "cooldown_remaining_ms");
+    dv_u(o, "fresh_valid_windows", am->fresh_valid);
+    dv_u(o, "started", am->alerts_started); dv_u(o, "ended", am->alerts_ended); dv_u(o, "dismissals", am->dismissals);
+    dv_u(o, "rate_limited", am->rate_limited); dv_u(o, "budget_exhausted", am->budget_exhausted);
+    dv_u(o, "fault_inhibitions", am->fault_inhibitions); dv_u(o, "activations", am->activations);
+    dv_u(o, "max_on_trips", am->max_on_trips);
+    dv_close_obj(o);
+    dv_obj(o, "watchdog");
+    dv_b(o, "subscribed", wd->subscribed);
+    if (wd->timeout_s >= 0) dv_i(o, "timeout_s", wd->timeout_s); else dv_null(o, "timeout_s");
+    dv_u(o, "stale_limit_ms", pw->stale_ms); dv_u(o, "feeds", pw->feeds); dv_u(o, "withheld", pw->withheld);
+    dv_u(o, "stall_events", pw->stall_events);
+    dv_u(o, "max_gap_ppg_ms", pw->max_gap_ms[PW_CP_PPG_SERVICE]); dv_u(o, "max_gap_eda_ms", pw->max_gap_ms[PW_CP_EDA_TICK]);
+    dv_close_obj(o);
+    dv_obj(o, "reset");
+    dv_s(o, "reason", wd->reset_reason); dv_s(o, "class", REL_RESET_CLASS_NAMES[rm->reset_class % 3]);
+    dv_u(o, "consecutive_abnormal", rm->consecutive_abnormal_resets); dv_b(o, "latched", rm->latched);
     dv_close_obj(o);
     dv_close_obj(o);
     dv_end(o);

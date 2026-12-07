@@ -57,7 +57,8 @@ TOL = {"hr_mean": 1e-3, "eda_slope_rel": 1e-4, "scr_count_rel": 0.0, "z": 1e-4}
 REASONS = ["not_calibrated", "calibrating", "ppg_insufficient_data", "ppg_contact", "ppg_saturated",
            "ppg_discontinuity", "ppg_stale", "ppg_flat_railed", "ppg_low_quality", "hr_missing",
            "eda_insufficient_data", "eda_invalid_sample", "eda_flat", "eda_low", "nonfinite_feature",
-           "ppg_rate_implausible", "ppg_clock_unlocked"]
+           "ppg_rate_implausible", "ppg_clock_unlocked",
+           "ppg_no_pulse_evidence"]
 VALID, WITHHELD, NOT_READY = 2, 1, 0
 
 # emulated acquisition (illustrative values: the MAX30100 data sheet specifies no sample-rate accuracy)
@@ -94,11 +95,43 @@ def motion_sd(accmag: np.ndarray, n: int) -> float:
     return float(np.sqrt(max(np.mean(seg * seg) - np.mean(seg) ** 2, 0.0))) if len(seg) == 960 else np.nan
 
 
+# PPG acquisition integrity (firmware/esp32/auralis_model_d/ppg_integrity.h), ported for the policy reference
+PPGI_BLOCK_EDA_N, PPGI_BLOCK_MIN_N, PPGI_RATIO_MIN = 10, 80, 1.0
+PPG_HORIZON_EDA_N = 144                     # (settle 6 s + 30 s) x 4 Hz: IP_PPG_HORIZON_US on the EDA clock
+
+
+def integrity_blocks(bvp: np.ndarray, n_eda: int) -> tuple:
+    """ppg_integrity.h on the replay stream. Replay mode has no filter resets and pushes 16 BVP samples before each EDA
+    sample, so the block closed at EDA count n (n % 10 == 0) holds BVP samples [16 (n - 10), 16 n). Returns the EDA
+    counts of the failed blocks and every evaluated block's ratio (band-pass in float64: the C filter runs in float32;
+    blocks whose ratio lies within 1e-3 of the limit are counted so that a rounding-level disagreement is visible)."""
+    from scipy.signal import sosfilt
+    c = S.design_constants()
+    x = bvp.astype(np.float32).astype(np.float64)
+    y = sosfilt(np.asarray(c["bvp_sos"]), x, zi=np.asarray(c["bvp_zi"]) * x[0])[0]
+    d2 = np.full_like(x, np.nan)
+    d2[2:] = x[2:] - 2.0 * x[1:-1] + x[:-2]
+    fails, ratios = [], []
+    for n in range(PPGI_BLOCK_EDA_N, n_eda + 1, PPGI_BLOCK_EDA_N):
+        a, b = 16 * (n - PPGI_BLOCK_EDA_N), min(16 * n, len(x))
+        if b - a < PPGI_BLOCK_MIN_N:
+            continue
+        yy, dd = y[a:b], d2[a:b]
+        dd = dd[np.isfinite(dd)]
+        sy, ny, sd, nd = float(np.dot(yy, yy)), len(yy), float(np.dot(dd, dd)), len(dd)
+        ok = ny > 0 and nd > 0 and sd > 0 and sy > 0 and sy * 6.0 * nd > PPGI_RATIO_MIN * sd * ny
+        ratios.append((sy / ny) / (sd / (6.0 * nd)) if nd and sd > 0 else 0.0)
+        if not ok:
+            fails.append(n)
+    return np.array(fails, dtype=int), np.array(ratios)
+
+
 def policy_reference(ref32: pd.DataFrame, bvp: np.ndarray, eda: np.ndarray, accmag, i0: int, i1: int,
                      model: dict, sig: dict) -> tuple:
     """Eligibility of each stream_ref float32 window under the pipeline's rules (replay mode: no acquisition faults)."""
     b32, e32 = bvp.astype(np.float32), eda.astype(np.float32)
     n = np.rint((ref32.t_start_s.values + 30) * 4).astype(int)
+    fails, _ = integrity_blocks(bvp, int(n.max()) if len(n) else 0)
     rows = []
     for k, nk in enumerate(n):
         r = ref32.iloc[k]
@@ -107,6 +140,8 @@ def policy_reference(ref32: pd.DataFrame, bvp: np.ndarray, eda: np.ndarray, accm
             why.add("ppg_insufficient_data")
         if flat_railed(b32[16 * nk - 1920:16 * nk]):
             why.add("ppg_flat_railed")
+        if np.any((fails <= nk) & (nk - fails < PPG_HORIZON_EDA_N)):
+            why.add("ppg_no_pulse_evidence")
         if not np.isfinite(r.hr_mean):
             why.add("hr_missing")
         elif r.ppg_quality < 0.5 or r.n_beats < 15:
@@ -227,6 +262,15 @@ def analyse(j: dict) -> tuple:
     out["cal_accepted_c"] = int((out["c_cal_result"] & 0xFFFF) == 0)
     out["cal_windows_py"] = n_cw
     out["valid_c"], out["eligible_py"] = int(cv.sum()), int(elig.sum())
+    _, ratios = integrity_blocks(j["bvp"], int(np.rint(c.t_end_s.values.max() * 4)))
+    out["integrity_blocks"], out["integrity_blocks_failed"] = len(ratios), int((ratios <= PPGI_RATIO_MIN).sum())
+    out["integrity_blocks_near_limit"] = int((np.abs(ratios - PPGI_RATIO_MIN) < 1e-3).sum())
+    out["integrity_ratio_min"] = float(ratios.min()) if len(ratios) else np.nan
+    out["integrity_ratio_p01"] = float(np.percentile(ratios, 1)) if len(ratios) else np.nan
+    nopulse = np.array([("ppg_no_pulse_evidence" in w) for w in why])
+    others = np.array([bool(w - {"ppg_no_pulse_evidence"}) for w in why])
+    out["windows_withheld_only_by_integrity"] = int((nopulse & ~others).sum())
+    out["windows_withheld_only_by_integrity_after_cal"] = int((nopulse & ~others & (c.t_end_s.values * 4 >= j["i1"])).sum())
     out["valid_set_mismatch"] = int((cv != elig).sum())
     post = c.t_end_s.values * 4 >= j["i1"]
     out["windows_after_calibration"] = int(post.sum())
@@ -298,6 +342,9 @@ def summarise(rows: list, reasons: list) -> dict:
         if col == "subject":
             continue
         if col.startswith("sigma_"):
+            continue
+        if col.startswith("integrity_ratio"):              # pooled margin above the limit: smallest subject value
+            s[col + "_subject_min"] = float(df[col].min())
             continue
         if "max_abs_diff" in col or col.endswith("_max"):
             s[col] = float(df[col].max())
