@@ -1,0 +1,262 @@
+{
+ "schema": "auralis.ble-protocol-vectors",
+ "version": 1,
+ "protocol_version": "1.0",
+ "generator": "firmware/esp32/auralis_model_d/test/ble_tests.c (vectors), C encoder of the firmware",
+ "note": "SYNTHETIC records (flag 0x01) built from host fixtures; never measurements",
+ "vectors": [
+  {
+   "name": "inference_valid",
+   "hex": "010002017600f89503002900000029000000f8950300030202000000000000000000000040bf0000803e00008f420ad7233c0000803f6666663f2300010000009a99c74200000040cdcccc3d0ad7233c320000002a000000030000000500000000000000000000000000000000000000000000000000000000000000000000004c2a",
+   "expect": {
+    "type": 2,
+    "seq": 41,
+    "window_index": 41,
+    "window_end_ms": 235000,
+    "inference": "valid",
+    "reasons_raw": 0,
+    "logit": -0.75,
+    "threshold": 0.25,
+    "hr_mean_bpm": 71.5,
+    "window_alert": true,
+    "smoothed_alert": false,
+    "ppg_beats": 35,
+    "windows_total": 50,
+    "windows_valid": 42,
+    "synthetic": true
+   }
+  },
+  {
+   "name": "inference_withheld",
+   "hex": "01000201760080a903002a0000002a00000080a903000302010000000000080000000000c07f0000803e0000c07f0ad7233c0000803f6666663fffffffff00009a99c74200000040cdcccc3d0ad7233c00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041db",
+   "expect": {
+    "type": 2,
+    "seq": 42,
+    "inference": "withheld",
+    "reasons_raw": 8,
+    "reasons": [
+     "ppg_contact"
+    ],
+    "logit": null,
+    "hr_mean_bpm": null,
+    "window_alert": null,
+    "smoothed_alert": null,
+    "ppg_beats": null
+   }
+  },
+  {
+   "name": "inference_missing_fields",
+   "hex": "010002017600c8af00000300000003000000c8af00000000000000000000050400000000c07f0000803e0000c07f0000c07f0000c07f0000c07fffffffff00000000c07f0000c07f0000c07f0000c07f00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000058da",
+   "expect": {
+    "type": 2,
+    "inference": "not_ready",
+    "phase": "wait_signal",
+    "reasons_raw": 1029,
+    "hr_mean_bpm": null,
+    "eda_slope_rel": null,
+    "scr_count_rel": null,
+    "ppg_rate_hz": null,
+    "motion_sd_g": null,
+    "logit": null
+   }
+  },
+  {
+   "name": "status_calibrating",
+   "hex": "010003010a013239030002000000ea4a0200020000000000000000000000f501e8030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ac000000ffffffff000000000000000000000000000000000000000000000000000000000000000001000500c409000000000000000000000000000000000000000000000000000000000000240000000000fa4101000000333353400202011d010200010101020200000000480f000002000000030000001100000002010006010000000000000004000000002070657266626f6172645f7265765f635f776972696e675f636f6e6669726d656465e1",
+   "expect": {
+    "type": 3,
+    "reliability_state": "calibrating",
+    "calibration_valid": false,
+    "progress_permille": 501,
+    "board": "xiao_esp32c3_revc",
+    "battery_mv": 3912,
+    "skin_temp_c": 31.25,
+    "interlock_active": false
+   }
+  },
+  {
+   "name": "status_power_interlock",
+   "hex": "010003010a012c3a030000008000fa000000030000000000000000000000f601e8030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ac020000ffffffff000000000000000000000000000000000000000000000000000000000000000001000500c409000000000000000000000000000000000000000000000000000000000000240000000000fa4101000000333353400202011d0101000001010302010002000910000002000000030000001100000002010002010000000000000004000000002070657266626f6172645f7265765f635f776972696e675f636f6e6669726d6564a206",
+   "expect": {
+    "type": 3,
+    "interlock_active": true,
+    "usb": "present",
+    "interlock": [
+     "usb_present"
+    ],
+    "faults_include": "power_interlock",
+    "actuator_commanded": false,
+    "inhibit_include": "power_interlock"
+   }
+  },
+  {
+   "name": "status_faults_latched",
+   "hex": "010003010301000000000000110000000000000000000000000000000000ffff00000000000000000000000000000000000000000000000000000300000000000000000000000100000000000000000000000000000000000000000000000000000000000000ed000000ffffffff000000000000000000000000000000000000000000000000000000000000000001000500c409000000000000000000000000000000000000000000000501010003000000ffffffff0000c07f000000003333534000000000000000000000000000000000ffff0000000000000000000000000000010000000000000000000000ffffffff00196272656164626f6172645f736368656d617469635f76302e33bb3e",
+   "expect": {
+    "type": 3,
+    "latched": true,
+    "reset_reason": "task_wdt",
+    "faults_include": "repeated_reset_latched",
+    "ppg_status": "not_present",
+    "window_index": null,
+    "skin_temp_c": null,
+    "battery_mv": null,
+    "board": "esp32_devkit"
+   }
+  },
+  {
+   "name": "status_maximum_size",
+   "hex": "010003010a01ffffffff0300ff0101000000ffffffffffffffff00030200ffff0000ffffffffffffffffffffffffffffffffffffffffffffffff04040000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff04000101ff03ff00feffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0100ff7fffffffffffffffffffffffffffffffffffffffffffffffff10010100ffffffffffffff7f0000c07f00000000333353400202011d010100000101010401003f00feff0000ffffffffffffffffffffffff02010002ffffffffffffffffffffff7f002070657266626f6172645f7265765f635f776972696e675f636f6e6669726d65648dbd",
+   "expect": {
+    "type": 3,
+    "message_bytes": 278,
+    "fragments_at_mtu_23": 18,
+    "alert_state": "cooldown"
+   }
+  },
+  {
+   "name": "event_alert_activated",
+   "hex": "010004011000c1270900110000000200010000000000c02709005bc9",
+   "expect": {
+    "type": 4,
+    "event_seq": 17,
+    "kind": "alert_state",
+    "from": "idle",
+    "to": "active",
+    "event_t_ms": 600000
+   }
+  },
+  {
+   "name": "event_button_press",
+   "hex": "010004011000d24e0900120000000701000009000000d04e09008605",
+   "expect": {
+    "type": 4,
+    "event_seq": 18,
+    "kind": "button",
+    "press": true,
+    "button_seq": 9
+   }
+  },
+  {
+   "name": "event_faults_power_interlock",
+   "hex": "010004011000e0750900130000000300000080000000e075090040a1",
+   "expect": {
+    "type": 4,
+    "event_seq": 19,
+    "kind": "faults",
+    "raised": [
+     "power_interlock"
+    ],
+    "cleared": []
+   }
+  },
+  {
+   "name": "command_get_status",
+   "hex": "01004000030088130000020201edf0",
+   "expect": {
+    "type": 64,
+    "cmd": "get_status",
+    "request_id": 258
+   }
+  },
+  {
+   "name": "command_prohibited_actuator_on",
+   "hex": "01004000030089130000200700fe4f",
+   "expect": {
+    "type": 64,
+    "cmd": "prohibited_actuator_on",
+    "request_id": 7
+   }
+  },
+  {
+   "name": "response_prohibited",
+   "hex": "0100070108008b1300000700200300050000f1f6",
+   "expect": {
+    "type": 7,
+    "request_id": 7,
+    "result": "prohibited",
+    "reliability_state": "monitoring_ready",
+    "alert_state": "idle"
+   }
+  },
+  {
+   "name": "response_ok",
+   "hex": "0100070108008c1300000201020000050000ff5e",
+   "expect": {
+    "type": 7,
+    "request_id": 258,
+    "result": "ok"
+   }
+  },
+  {
+   "name": "session_start_after_gap",
+   "hex": "010006011c0060ae0a0004000000000000007800000060000000c8af000009000000090000003d3d",
+   "expect": {
+    "type": 6,
+    "session_id": 4,
+    "first_session": false,
+    "next_event_seq": 120,
+    "next_inference_seq": 96,
+    "disconnected_ms": 45000,
+    "events_missed": 9,
+    "inference_missed": 9
+   }
+  },
+  {
+   "name": "comm_diag_active",
+   "hex": "010005018000c4ae0a000517000101010000010000000000000000000000020000000c00000000000000000000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000ab19",
+   "expect": {
+    "type": 5,
+    "state": "active",
+    "mtu": 23,
+    "encrypted": true,
+    "connections": 1,
+    "messages_sent": 2
+   }
+  },
+  {
+   "name": "device_info",
+   "hex": "010001015500dc050000010000012b00000040011400f11dc82d785634120df0feca0001011e050a1e002c010000000000000f617572616c69735f6d6f64656c5f6405302e342e3001440773746570632d310c636f6d70696c655f746573740c3b",
+   "expect": {
+    "type": 1,
+    "protocol": "1.0",
+    "board": "xiao_esp32c3",
+    "fw_version": "0.4.0",
+    "model_config": "D",
+    "window_s": 30,
+    "step_s": 5,
+    "capabilities_include": "inference",
+    "cmd_recalibrate": false
+   }
+  },
+  {
+   "name": "unknown_message_type",
+   "hex": "01003e0004000100000001020304887c",
+   "expect": {
+    "error": "unknown_type",
+    "type": 62
+   }
+  },
+  {
+   "name": "unsupported_major_version",
+   "hex": "020004000400010000000102030499b5",
+   "expect": {
+    "error": "unsupported_version"
+   }
+  },
+  {
+   "name": "event_body_too_short",
+   "hex": "01000400040001000000010203043a38",
+   "expect": {
+    "error": "body_short"
+   }
+  },
+  {
+   "name": "crc_mismatch",
+   "hex": "01000400100001000000010000012b00000040011400f11dc82d6b84",
+   "expect": {
+    "error": "crc"
+   }
+  }
+ ]
+}

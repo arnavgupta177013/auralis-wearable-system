@@ -210,6 +210,35 @@ INCOMPLETE).
 | R8 recovery with a real pulse | NOT RUN (needs an IEC-approved protocol) | |
 | parser `device_status` (records, states seen, no diagnostic actuator command) | NOT RUN | |
 
+## BLE communication (guide section "BLE communication", steps B1–B24; bench only, no person connected)
+
+| step | result | value / notes |
+|---|---|---|
+| B1 build `--ble` (manifest `communication`, warnings) | NOT RUN | |
+| B2 identity and boot lines | NOT RUN | |
+| B3 link state after boot (`k` / `n`) | NOT RUN | |
+| B4 scan (name, service UUID, RSSI at 1 m) | NOT RUN | |
+| B5 advertisement contains only name + service UUID | NOT RUN | |
+| B6 pairing refused outside the window (client-initiated, OS-initiated, unpaired read) | NOT RUN | |
+| B7 pairing inside the window; first records | NOT RUN | |
+| B8 window closes after 120 s | NOT RUN | |
+| B9 10 min stream (gaps, contract check) | NOT RUN | |
+| B10 negotiated MTU | NOT RUN | |
+| B11 reconnect after 60 s (gap report, no replay) | NOT RUN | |
+| B12 second client refused | NOT RUN | |
+| B13 out of range and back | NOT RUN | |
+| B14 fault injection (malformed / prohibited / recalibrate refused) | NOT RUN | |
+| B15 100 reconnects (heap) | NOT RUN | |
+| B16 acquisition coexistence (gaps, stalls with / without client) | NOT RUN | |
+| B17 memory (`free_heap`, `min_free_heap`) | NOT RUN | |
+| B18 bond removal | NOT RUN | |
+| B19 Rev C: USB interlock during a session | NOT RUN | |
+| B20 current draw per state | NOT RUN | |
+| B21 Rev C: USB provisioning with interlock active | NOT RUN | |
+| B22 bonded reconnect after reboot, window closed | NOT RUN | |
+| B23 battery-only monitoring, 10 min | NOT RUN | |
+| B24 battery-only pairing attempt refused | NOT RUN | |
+
 ## Sign-off
 
 Device acceptance needs a reviewed parser report with evidence class DEVICE and every stage PASS. The resistor bench

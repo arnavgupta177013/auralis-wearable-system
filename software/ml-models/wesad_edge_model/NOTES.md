@@ -1997,3 +1997,43 @@ hardware validation guide. Pin map of 2026-12-07 is PROVISIONAL; every Rev C fun
   332,372 / 56,760, diagnostic 398,350 / 106,408; DevKit normal 342,732 / 65,152, diagnostic 397,460 / 114,968;
   compile-only overrides: all-confirmed normal 355,896 / 57,232, diagnostic 415,328 / 106,728; bench diagnostic
   402,536 / 106,496. Not flashed. All physical results NOT RUN.
+
+## 2026-12-09 - BLE communication and protocol v1.0 (branch feature/ble-communication-integration; host- and compile-verified only)
+Design: `documentation/system-architecture/ble-communication-protocol.md`; record:
+`documentation/system-architecture/test-evidence/ble-communication-test-record.md`; bench steps B1-B24 in the
+hardware validation guide. Frozen Model D unchanged; no hardware permission changed.
+- **Code:**
+  - Firmware: `ble_protocol.h`, `ble_records.h`, `ble_link.h` (plain C, host-tested) and `ble_transport_esp32.h`
+    (Bluedroid from core 3.1.3, no new dependency). Off by default; `firmware_build.py --ble` builds into
+    `build/<board>-ble/`.
+  - Client and test data: Python reference client `software/ble-reference-client/` (standard library; bleak 0.22.3
+    pinned, checked in an isolated environment against a fake client, never against a device); golden vectors `firmware/esp32/verification/ble_protocol_vectors_v1.json`; GATT registry JSON.
+- **Security:** LE Secure Connections Just Works, bonded. The link is encrypted but NOT MITM-protected. The pairing
+  window opens only locally (120 s); the device never starts pairing itself. No data flows before encryption.
+- **Commands:** state-changing commands are refused by default. Prohibited commands (0x20-0x2F) are always refused.
+  BLE never touches the actuator, GPIO, watchdog or safety state (static checks).
+- **Found and fixed (link):**
+  - An executed command could lose its response when the response queue was full.
+  - Events queued at session end were missing from the next gap report.
+- **Found (build):** a BLE diagnostic build on the classic ESP32 overflows static DRAM by 13,472 B. It is now an
+  explicit `#error`; the DevKit normal BLE build fits.
+- **Acceptance-closure review (same day), found and fixed:**
+  - Pairing-window bypass: `BLEDevice::setEncryptionLevel()` made every connection start security locally, and
+    Bluedroid (ESP-IDF v5.3.2) then answers the central's Pairing Request without `SEC_REQ_EVT`, where the window
+    is checked. Removed; static test added. Found by source review, not on hardware.
+  - Pairing outcome (`AUTH_CMPL`) now bound to its connection; a refused second client cannot change the session.
+  - Failed notification completions and messages stalled beyond the client's 2 s reassembly timeout now abort the
+    message (counted).
+  - The two "equivalent" mutants were not equivalent; both are now killed.
+  - Bandwidth figure clarified: periodic load at MTU 23 is 3.9 notifications/s, 74.9 B/s of ATT values, 59.3 B/s
+    of messages (calculated, not measured); 600 s sustained-load simulation with exact loss accounting.
+- **Tests:**
+  - C: `ble_tests.c` 137 checks.
+  - Python: `test_ble_communication.py` 40 tests; parity 126 record pairs; bleak adapter check 5/5 (isolated env).
+  - Mutation: 123/123 killed (B 38; no equivalent mutants).
+  - Tiers: selfcontained 302 selected = 301 pass + 1 expected failure; full 343/343 = 342 + 1 expected failure,
+    0 skips (542 restricted artifacts staged with hashes and removed by inventory; sources unchanged).
+- **Builds:** 0 warnings, digest 0e750b6e. XIAO BLE normal 1,140,620 / 87,324 B, diagnostic 1,200,218 / 136,964 B
+  (91.6 % of the app partition); Rev C all-confirmed BLE (compile only) 1,162,504 / 1,215,482 B. BLE-off builds +98-124 B flash, static RAM unchanged. Two clean XIAO BLE builds at digest 0e750b6e:
+  `.bin` and `.elf` byte-identical in both modes (same machine, path and HEAD; hashes in the BLE test record).
+- **Not run:** all physical BLE results (radio, pairing, throughput, heap, coexistence, power).
