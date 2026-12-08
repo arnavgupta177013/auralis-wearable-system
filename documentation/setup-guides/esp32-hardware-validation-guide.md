@@ -358,6 +358,130 @@ The boot line shows `Board esp32_devkit`, `alert output held LOW (diagnostic bui
    python firmware/esp32/tools/firmware_build.py --board esp32_devkit --clean
    ```
 
+## Rev C perfboard (switched EDA, power interlock, PWM motor): PROVISIONAL
+
+Design and limits: `documentation/system-architecture/perfboard-rev-c-hardware-integration.md`. Every result in this
+section is **NOT RUN** until it has been run on the assembled board. Rules for every step:
+
+- **No person is ever connected while USB is connected.** This holds in every build and with every flag. USB-powered
+  testing is done with resistor fixtures or with nothing on the electrodes, never with the device worn.
+- Never connect a person to the bench-only configuration (C4).
+- Do not wear the device and do not induce stress. Participant testing needs IEC approval.
+- The motor PWM frequency and duty must be approved values. 65 % duty is not approved.
+
+### C0. Unpowered checks (multimeter; nothing flashed)
+
+Record each item in the results template:
+
+- Pin map, per function, against the table in the integration document (§1): GPIO 6/7 I2C, 2 VBAT, 3/4 wrist
+  EXC/RET, 5/10 finger EXC/RET, 21 LED, 20 motor, 8 USB_DET, 9 button.
+- The measured resistors: wrist and finger R_upper and R_lower, the battery divider (200 k / 200 k), the USB_DET
+  divider, and the 10 nF node capacitors.
+- **Which side of the electrodes the ADS1115 input sits on.** The firmware assumes EXC – R_upper – node – skin –
+  R_lower – RET. The reported equation fits only the other placement (integration document §3).
+- Motor driver: MOSFET, gate resistor and pull-down, flyback diode.
+
+### C1. Default Rev C build (everything unconfirmed: no pin is driven)
+
+```
+python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_revc --clean
+python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_revc --print-upload-command --mode diagnostic --port COM5
+```
+
+Expected at boot, in the diagnostic and normal builds:
+
+- `hw_revision rev_c`;
+- the profile `perfboard_rev_c_provisional`;
+- `POWER INTERLOCK (startup) ... [not_sensed ...]`;
+- the state stays `startup`.
+
+Send `u`: the `hardware` object must show `pins_confirmed false`, every permission false, `excitation idle`,
+`interlock_active true`, and `actuator.backend none`.
+
+With an oscilloscope or multimeter, measure GPIO 2, 3, 4, 5, 8, 9, 10, 20 and 21 at three points:
+
+- during reset (EN held);
+- during the boot log;
+- after boot.
+
+Also check GPIO2 and GPIO8 (strapping pins) with the dividers fitted, against the ESP32-C3 datasheet.
+
+### C2. Power sensing (after C0; flag edits are one-line changes in `board_config.h`)
+
+Set `AURALIS_REVC_WIRING_CONFIRMED 1` and `AURALIS_REVC_POWER_SENSE_CONFIRMED 1`, then rebuild as in C1.
+
+Send `P` in the diagnostic build. It writes 30 s of `power_monitor` records and never excites an electrode. The
+evidence parser keeps these records in the raw log but does not summarise them. Record:
+
+- the `usb_det_level` and `usb` values with USB connected (expect `present`, `permitted false`);
+- the battery readings against a multimeter at about 3.3, 3.4, 3.5, 3.7 and 4.2 V (bench supply, no cell
+  required);
+- the `battery_state` transitions (low below 3400 mV; released at ≥ 3500 mV only after 10 s).
+
+The battery-only behaviour cannot be logged while USB is connected. Check it without USB:
+
+1. Run from the battery with the LED confirmed (C3). Expect the power-inhibit pattern for at least about 13 s after
+   boot, then the startup pattern.
+2. Reconnect USB. `interlock_epoch` increases, and the log shows `POWER INTERLOCK (inhibited)`.
+
+If the interlock releases during `P`, the firmware prints the zero-step prompt; the zero step then runs at the next
+live command.
+
+### C3. Status LED and event button
+
+Set `AURALIS_REVC_STATUS_LED_CONFIRMED 1`. Record:
+
+- the pattern for each state (power inhibit, fault, startup, calibration, ready, degraded);
+- the GPIO21 flicker during the boot log;
+- the button events (`EVENT button press seq ... t_ms ...`): debounce, a press held at boot is ignored, and a press
+  held over 10 s is reported as `stuck`;
+- that holding GPIO9 at reset enters the ROM bootloader. This is expected.
+
+### C4. EDA excitation with resistor fixtures (bench-only diagnostic configuration; NEVER a person)
+
+Fit a resistor fixture in place of each electrode pair, for example 100 kΩ, 470 kΩ, 1 MΩ and 4.7 MΩ (1 % parts,
+values measured). Build the bench-only diagnostic configuration. It cannot be built in normal mode, and the upload
+command is not printed for `--define` builds, so set the flags in `board_config.h`:
+
+- `AURALIS_REVC_WIRING_CONFIRMED 1`;
+- `AURALIS_REVC_EDA_EXCITATION_CONFIRMED 1`;
+- `AURALIS_REVC_BENCH_EXCITATION 1`.
+
+Then build:
+
+```
+python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_revc --mode diagnostic --clean
+```
+
+The boot log must show `*** BENCH-ONLY EXCITATION CONFIGURATION ... NEVER connect a person. ***`. Then:
+
+1. Run `z` (zero) with the fixture removed (open).
+2. Run `r <ohms>` for each fixture. Record the `conductance_us`, the `topology` and the `conversion_invalid_bits`
+   against 10⁶/R.
+3. With an oscilloscope on the node (AIN0), measure the settling time after a switch at boot or after `z`. The
+   firmware waits 30 ms (provisional).
+4. Measure the EXC current with the fixture shorted. It must be limited by R_upper + R_lower alone.
+
+Restore the default flags afterwards (`git restore firmware/esp32/auralis_model_d/board_config.h`), then rebuild.
+In the firmware, wrist excitation on a person also requires POWER_SENSE (C2) and battery-only operation; any participant
+use additionally needs IEC approval. The bench-only build is never worn.
+
+### C5. Motor (after the frequency and duty are approved)
+
+Enter the approved `AURALIS_REVC_MOTOR_PWM_HZ` and `AURALIS_REVC_MOTOR_DUTY_PERMILLE` values, then set
+`AURALIS_REVC_MOTOR_CONFIRMED 1` (POWER_SENSE is required). The manifest records `hardware.motor_pwm` as "approved
+values entered (not measured)". On the bench, with nothing worn, measure:
+
+- the PWM frequency and duty on GPIO20;
+- the motor current;
+- that the output is LOW during reset, boot and the initialisation of the normal build.
+
+The diagnostic build never drives the motor.
+
+Evidence files: the stage logs (`firmware/esp32/evidence/YYYY-MM-DD_revc_C<n>.log`), each parsed with
+`device_evidence.py --manifest firmware/esp32/build/xiao_esp32c3_revc/build_manifest.json`; the C0 measurement table;
+and the oscilloscope captures. Until each item has been run, it stays NOT RUN in the results template.
+
 ## Hardware details that are still open
 
 These are not known yet. Do not guess them; record what you find.

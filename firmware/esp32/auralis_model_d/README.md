@@ -29,12 +29,16 @@ compatibility is not physical validation. Full design, gating rules and verifica
 | `dsp_consts.h` | filter coefficients, generated with the same scipy calls as `src/stream_ref.design_constants()` |
 | `analog_front_end.h` | EDA conductance (µS) and thermistor (°C) conversions, ADS1115 configuration word |
 | `acquisition_schedule.h` | the 4 Hz EDA tick clock: after a loop stall the accumulated frame comes first, then one invalid sample per missed period, in time order |
-| `board_config.h` | board profiles (XIAO ESP32-C3 primary, ESP32 DevKit legacy) and the only GPIO definitions, with compile-time pin checks |
+| `board_config.h` | board profiles (XIAO ESP32-C3 generic, Rev C perfboard, ESP32 DevKit legacy) and the only GPIO definitions, with compile-time pin and confirmation-flag checks |
+| `eda_excitation.h` | Rev C switched EDA excitation: high-impedance idle, break-before-make, RET low before EXC high, read-back, settle and conversion gating (finger channel interface only; acquisition disabled) |
+| `power_safety.h` | Rev C power interlock: USB detect (debounced, USB-host cross-check) and battery low-voltage inhibition with hysteresis; battery-only operation required |
+| `status_indicator.h` | Rev C status LED patterns (power inhibit > fault > reliability state) |
+| `event_button.h` | Rev C event button: debounced, bounded queue, held-at-boot and stuck detection; generic events without command semantics |
 | `firmware_identity.h` | firmware version, source digest (set by the build tool) and model digest (`f52d357a`) |
 | `diagnostic_firmware.h` | **diagnostic build only**: serial menu for verification, benchmarks, sensor diagnostics, physical faults and the soak run; actuator held off |
 | `device_verification.h` | **diagnostic build only** (and host test): parity harness, end-to-end synthetic scenarios, latency benchmarks, evidence records |
 | `device_reference_vectors.h` | **generated** synthetic reference vectors and scenarios (`src/device_reference_vectors.py`); no WESAD data |
-| `test/` | host programs: `reliability_tests.c` (reliability, alert-management and watchdog checks; device-status fixture), `pipeline_unit_tests.c` (synthetic unit checks), `pipeline_replay.c` (WESAD replay, emulated MAX30100 acquisition, peak ties), `harness.c` + `gen_and_compare.py` (front-end parity), `afe_test.c` (conversions), `device_verification_host.c` (host build of the device harness) |
+| `test/` | host programs: `perfboard_tests.c` (Rev C excitation, conversion, timing model, power interlock, LED, button, two-topology replay), `actuator_glue_host.cpp` (sketch actuator glue incl. the PWM backend), `reliability_tests.c` (reliability, alert-management, watchdog and power-interlock checks; device-status fixture), `pipeline_unit_tests.c` (synthetic unit checks), `pipeline_replay.c` (WESAD replay, emulated MAX30100 acquisition, peak ties), `harness.c` + `gen_and_compare.py` (front-end parity), `afe_test.c` (conversions), `device_verification_host.c` (host build of the device harness) |
 
 All headers are plain C99 without Arduino code. **No third-party library**: the MAX30100, the ADS1115 and the MPU6500
 are read with `Wire`. MAX30100lib is no longer used: its FIFO read returned 0 samples once the 16-sample FIFO was full
@@ -52,6 +56,14 @@ Pins come only from `board_config.h`, selected by the board in the FQBN:
 |---|---|---|---|
 | XIAO ESP32-C3 | `compile_test` until the perfboard wiring is confirmed | GPIO6 / GPIO7 (D4 / D5, the board default; **not confirmed**) | **disabled** |
 | ESP32 DevKit | `breadboard_schematic_v0.3` | GPIO21 / GPIO22 | GPIO25, 330 Ω + LED |
+| XIAO ESP32-C3, Rev C (`AURALIS_HW_REVC=1`) | `perfboard_rev_c_provisional` until confirmed | GPIO6 / GPIO7 (**not confirmed**) | PWM motor GPIO20, **disabled** until confirmed with approved frequency and duty |
+
+The Rev C profile (pin map of 2026-12-07, provisional) adds switched wrist EDA (EXC GPIO3 → 330 kΩ → node/AIN0 →
+electrodes → 100 kΩ → RET GPIO4), a finger channel (GPIO5/10, acquisition disabled), battery and USB sensing with a
+power interlock (GPIO2, GPIO8), a status LED (GPIO21) and an event button (GPIO9). Every function stays inactive (pin
+-1) until its `AURALIS_REVC_*_CONFIRMED` flag is set; unsafe flag combinations do not compile. Design, conversion,
+timing budget and limits:
+[perfboard-rev-c-hardware-integration.md](../../../documentation/system-architecture/perfboard-rev-c-hardware-integration.md).
 
 The confirmed XIAO pins are entered at the top of `board_config.h` (`AURALIS_XIAO_CONFIRMED_*`,
 `AURALIS_XIAO_WIRING_CONFIRMED 1`). Compile-time checks refuse pins that are not on the board header, the C3's
@@ -110,15 +122,20 @@ Commands: `c` recalibrate · `z` redo the zero step (restarts the pipeline) · `
 ```
 python firmware/esp32/tools/firmware_build.py --clean                       # XIAO ESP32-C3 (default)
 python firmware/esp32/tools/firmware_build.py --board esp32_devkit --clean  # legacy DevKit
+python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_revc --clean   # Rev C perfboard (provisional)
+python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_revc --define AURALIS_REVC_WIRING_CONFIRMED=1 ...
+                                                                            # compile-only check of flag sets
 ```
+`--define` builds go to `firmware/esp32/build/custom/<board>/`, are labelled `explicit_override` in their manifest and
+never print an upload command; a flashable configuration is set in `board_config.h`.
 This builds both configurations with `--warnings all` and a fully pinned FQBN into
 `firmware/esp32/build/<board>/` (gitignored) and writes `build_manifest.json` there. The manifest records the board,
 pin configuration, source, model and reference digests, toolchain, sizes and artifact hashes. The tool never uploads. `--print-upload-command` only prints the command for a person to run after approval.
 
 The **diagnostic build** (`-DAURALIS_DIAGNOSTIC_BUILD=1`) replaces the operating flow with a serial menu: verification
 (`a`, `m`, `g`, `e`), benchmarks (`b`), sensor diagnostics (`p`, `o`, `z`, `d`, `r`, `t`), physical fault steps (`f`),
-a soak run (`s`), a watchdog report (`w`), the watchdog stall bench test (`W`, resets the device) and a device-status
-record (`u`). Its alert pin, if any, is held LOW at compile time. Results are CRC-checked
+a soak run (`s`), a watchdog report (`w`), the watchdog stall bench test (`W`, resets the device), a device-status
+record (`u`, with the `hardware` object) and a 30 s power / board-IO monitor (`P`, Rev C; never excites an electrode). Its alert pin, if any, is held LOW at compile time. Results are CRC-checked
 `AUR1` records for `firmware/esp32/tools/device_evidence.py`. Design, benchmark definitions and targets:
 [esp32-deployment-and-validation.md](../../../documentation/system-architecture/esp32-deployment-and-validation.md).
 Device test steps:
@@ -172,6 +189,11 @@ The earlier synthetic front-end parity test (`test/harness.c`, same recording as
   noise. The calibration rejects sigmas more than 10× outside the WESAD range, but values just below it pass.
 - Electrode site and fingertip PPG: domain shift from E4 wrist data, untested.
 - The XIAO perfboard wiring is not confirmed: the XIAO builds use compile-test I2C pins and no actuator.
+- Rev C (provisional): host-tested and compile-verified only. Pin map, resistor values, the ADC node placement (the
+  reported conversion equation has the voltage ratio inverted for the documented placement), reset-state pin levels,
+  strapping-pin levels with the dividers fitted (GPIO2, GPIO8), USB detection, battery readings, the 30 ms settle, the
+  loop timing on the C3 (the window computation cost is an assumed 25 ms) and the motor PWM are NOT RUN. Finger EDA
+  acquisition is disabled (acquisition budget). Hardware validation guide, Rev C stages C0-C5.
 - The reliability layer (watchdog user, reset latch, sensor recovery, actuator off-timer) is host-tested and
   compile-verified only; its bench procedures (R1-R8 in the hardware validation guide) have not been run. No
   calibration storage across resets (deliberate).

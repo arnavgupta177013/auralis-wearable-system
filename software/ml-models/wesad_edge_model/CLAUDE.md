@@ -16,6 +16,14 @@ Standing rules for all work in this folder.
   - The actual perfboard GPIO assignments remain **unconfirmed**; the XIAO builds use a compile-test pin profile
     with the actuator disabled (`firmware/esp32/auralis_model_d/board_config.h`).
   - ESP32-C3 compatibility is **compile-verified only**; physical validation is pending.
+  - Rev C perfboard profile (`AURALIS_HW_REVC=1`, board `xiao_esp32c3_revc`; pin map of 2026-12-07, PROVISIONAL):
+    switched wrist EDA (EXC/RET GPIO3/4, R_lower 100 kOhm), power interlock (battery-only operation required: USB
+    detect GPIO8, battery GPIO2, inhibit < 3.4 V), PWM motor GPIO20, status LED GPIO21, event button GPIO9. Every
+    function stays off until its `AURALIS_REVC_*_CONFIRMED` flag is set; motor frequency/duty only as approved values.
+    Finger EDA acquisition disabled (timing budget). The reported Rev C conversion equation has the voltage ratio
+    inverted for the documented node placement (firmware uses the divider derivation; placement to be confirmed).
+    Host-tested and compile-verified only; no worn or person-connected USB-powered testing.
+    `documentation/system-architecture/perfboard-rev-c-hardware-integration.md`; tests `tests/test_perfboard_hardware.py`.
   Details: "Hardware and paper alignment".
 - Goal: a stress detection model trained on public WESAD wrist (Empatica E4) data, later deployed on the ESP32-C3
   (XIAO perfboard; backup: ESP32 DevKit). Frozen Model D is unchanged by the hardware target.

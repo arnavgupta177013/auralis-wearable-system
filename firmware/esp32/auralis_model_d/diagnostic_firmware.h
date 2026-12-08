@@ -25,7 +25,10 @@
  *   w            watchdog and reset-reason report (task watchdog configuration, progress watchdog, reset history)
  *   W            watchdog stall bench test: 10 s live, then acquisition stops while the loop keeps running; the
  *                progress watchdog withholds its feed and the task watchdog must reset the device (~5-7.5 s)
- *   u            device-status record (contract auralis.device_status v1)
+ *   u            device-status record (contract auralis.device_status v1, with the optional hardware object)
+ *   P            power and board-IO monitor (30 s): USB_DET, USB host detection, battery ADC, interlock reasons,
+ *                status LED pattern and event-button events, one power_monitor record per second. It never starts a
+ *                conversion, so it never excites an electrode (Rev C; other boards report not_sensed)
  * The progress watchdog (task-watchdog user "auralis_progress") is subscribed only during live runs (liveReset()
  * until the end of the command); the verification and benchmark runs keep the pre-existing watchdog behaviour.
  * Bench use only: no worn or participant testing, no stress induction (see the hardware validation guide).
@@ -253,14 +256,40 @@ static void liveReset() {
 
 static long statusWindowIndex() { return acc.windows ? (long)st.window_index : -1; }
 
+// Hardware object of device status (Rev C fields; the fixed-divider boards report their inert defaults).
+static void fillHwStatus(dv_hw_status *h) {
+  memset(h, 0, sizeof *h);
+  h->board = AURALIS_BOARD_ID; h->hw_revision = AURALIS_HW_REVISION; h->pin_profile = AURALIS_PIN_PROFILE;
+  h->pins_confirmed = AURALIS_PINS_CONFIRMED;
+  h->perm_eda_excitation = AURALIS_REVC_EXCITATION_PERMITTED; h->perm_finger_eda = AURALIS_REVC_FINGER_PERMITTED;
+  h->perm_power_sense = AURALIS_REVC_POWER_SENSE; h->perm_status_led = AURALIS_PIN_STATUS_LED >= 0;
+  h->perm_motor = AURALIS_ACTUATOR_ENABLED && AURALIS_ACTUATOR_PWM; h->bench_only = AURALIS_REVC_BENCH_ONLY;
+  h->eda_topology = AURALIS_EDA_SWITCHED ? "switched" : "fixed_divider";
+  h->excitation_state = AURALIS_EDA_SWITCHED ? EDX_CHANNEL_NAMES[EXC.active] : "not_present";
+  h->excitation_fault = EDX_FAULT_NAMES[EXC.fault]; h->excitation_selects = EXC.selects; h->excitation_discarded = EXC.discarded;
+  h->wrist_last_valid = wristLastValid;
+  h->finger_status = !AURALIS_EDA_SWITCHED ? "not_present" : AURALIS_REVC_FINGER_PERMITTED ? "disabled_acquisition_budget" : "not_permitted";
+  h->power_sensed = AURALIS_REVC_POWER_SENSE;
+  h->usb = AURALIS_REVC_POWER_SENSE ? PS_USB_NAMES[PWR.usb] : "not_sensed";
+  h->battery_mv = (AURALIS_REVC_POWER_SENSE && PWR.batt_have) ? (long)PWR.batt_filtered_mv : -1;
+  h->battery_state = AURALIS_REVC_POWER_SENSE ? ps_battery_state(&PWR) : "not_sensed";
+  h->interlock_active = REL.power_inhibit; h->interlock_raw = AURALIS_HW_REVC ? PWR.reasons : 0u; h->interlock_epoch = PWR.epoch;
+  h->actuator_backend = PIN_ALERT < 0 ? "none" : AURALIS_ACTUATOR_PWM ? "pwm" : "gpio";
+  h->actuator_configured = 0;                       // the diagnostic build never drives the actuator
+  h->actuator_fault = actuatorFaultId();
+  h->led_pattern = AURALIS_PIN_STATUS_LED >= 0 ? SI_PATTERN_NAMES[statusLedPattern()] : "not_configured";
+  h->button_events = AURALIS_PIN_BUTTON >= 0 ? (long)BTN.seq : -1; h->button_stuck = BTN.stuck;
+}
+
 static void emitDeviceStatus(uint32_t nowMs) {
 #ifdef CONFIG_ESP_TASK_WDT_TIMEOUT_S
   dv_wdt_info wd = { wdtSubscribed ? 1 : 0, (long)CONFIG_ESP_TASK_WDT_TIMEOUT_S, resetReasonName(bootReason) };
 #else
   dv_wdt_info wd = { wdtSubscribed ? 1 : 0, -1L, resetReasonName(bootReason) };
 #endif
+  dv_hw_status hw; fillHwStatus(&hw);
   dv_emit_device_status(&dvo, &REL, &IP, &AM, &PW, &wd, "diagnostic", "live",
-                        (uint32_t)((esp_timer_get_time() - liveStartUs) / 1000), statusSeq++, statusWindowIndex(), nowMs);
+                        (uint32_t)((esp_timer_get_time() - liveStartUs) / 1000), statusSeq++, statusWindowIndex(), nowMs, &hw);
 }
 
 // device_status on every change of state, alert state, faults or calibration outcome during live runs.
@@ -446,8 +475,8 @@ static void edaZero() {
   Serial.println("EDA zero: electrode terminals OPEN (nothing connected), 3.5 s");
   int64_t end = esp_timer_get_time() + 10000000;          // bounded: 10 s without enough valid frames fails
   while (sketchPhase == ZEROING && esp_timer_get_time() < end) liveStep();
-  bool done = sketchPhase != ZEROING;
-  if (!done) sketchPhase = PIPELINE;                      // previous zero kept
+  bool done = sketchPhase == PIPELINE;                    // Rev C: a power hold ends the zero step incomplete
+  if (sketchPhase == ZEROING) sketchPhase = PIPELINE;     // previous zero kept
   dv_begin(&dvo, "eda_zero"); dv_f(&dvo, "zero_us", edaCfg.zero_us); dv_u(&dvo, "frames", zeroN);
   dv_b(&dvo, "completed", done); dv_end(&dvo);
 }
@@ -461,7 +490,13 @@ static void testResistor(double ohms) {
   double rawMean = acc.rawGN ? acc.rawGSum / acc.rawGN : NAN;
   dv_begin(&dvo, "eda_resistor_step");
   dv_f(&dvo, "nominal_ohm", ohms);
-  dv_f(&dvo, "mean_us", rawMean - edaCfg.zero_us);          // zero-corrected divider conductance (what the model sees)
+  // zero-corrected skin conductance in the model's unit: fixed divider = raw - zero; Rev C = switched conversion
+  uint32_t topoBits = 0;
+  double meanUs = R_EDA_LOWER_OHM > 0.0f ? (double)eda_switched_skin_us((float)(rawMean - edaCfg.zero_us), R_EDA_LOWER_OHM, &topoBits)
+                                         : rawMean - edaCfg.zero_us;
+  dv_f(&dvo, "mean_us", meanUs);
+  dv_s(&dvo, "topology", AURALIS_EDA_SWITCHED ? "switched" : "fixed_divider");
+  dv_f(&dvo, "r_lower_ohm_configured", R_EDA_LOWER_OHM); dv_u(&dvo, "conversion_invalid_bits", topoBits);
   dv_f(&dvo, "raw_mean_us", rawMean); dv_f(&dvo, "sd_us", sdOf(acc.rawGSum, acc.rawGSq, acc.rawGN));
   dv_u(&dvo, "frames", acc.rawGN); dv_u(&dvo, "invalid", acc.integrityInvalid); dv_u(&dvo, "invalid_bits", acc.invalidBits);
   dv_f(&dvo, "zero_us", edaCfg.zero_us); dv_b(&dvo, "zero_done", edaCfg.zero_us != 0.0f);
@@ -694,7 +729,7 @@ static void printHelp() {
   Serial.println("  a tests 1-4 | m model parity | g rule checks | e end-to-end | b benchmarks");
   Serial.println("  z EDA zero | p MAX30100 60 s | o <label> polarity step | d ADS1115/EDA 30 s | r <ohms> resistor step");
   Serial.println("  t temperature/motion | f <fault> physical fault | s [min] soak (x stops) | w watchdog | i identity | h help");
-  Serial.println("  W watchdog stall test (resets the device) | u device status");
+  Serial.println("  W watchdog stall test (resets the device) | u device status | P power / board-IO monitor 30 s");
 }
 
 void diagSetup() {          // the alert pin (if any) was already driven LOW by setup()
@@ -713,13 +748,54 @@ void diagSetup() {          // the alert pin (if any) was already driven LOW by 
   bootId = esp_random();
   emitHello();
   reliabilityInit();
+  revcHardwareInit();
   sensorsOk = sensorsInit();
   emitIdentity();
   emitMemory("boot");
   eda_tick_reset(&edaClock, EDA_TICK_US);
   startPipeline();
   sketchPhase = PIPELINE;
+#if AURALIS_HW_REVC
+  enterPowerHold(esp_timer_get_time(), "startup");  // released only by the interlock (or the bench-only configuration)
+#endif
   printHelp();
+}
+
+// 'P': power and board-IO monitor. Calls only the interlock and LED / button services, never adsService(), so no
+// conversion is started and no electrode is excited by this command.
+static void powerMonitor() {
+  Serial.println("Power / board-IO monitor, 30 s (x aborts). No electrode is excited by this command.");
+  int64_t end = esp_timer_get_time() + 30000000; uint32_t lastRec = 0; uint32_t n = 0;
+  while (esp_timer_get_time() < end) {
+    powerService(esp_timer_get_time());
+    boardIoService();
+    uint32_t ms = millis();
+    if ((uint32_t)(ms - lastRec) >= 1000u) {
+      lastRec = ms; n++;
+      dv_begin(&dvo, "power_monitor");
+      dv_s(&dvo, "board", AURALIS_BOARD_ID); dv_b(&dvo, "sensed", AURALIS_REVC_POWER_SENSE);
+#if AURALIS_PIN_USB_DET >= 0
+      dv_i(&dvo, "usb_det_level", digitalRead(AURALIS_PIN_USB_DET));
+#else
+      dv_null(&dvo, "usb_det_level");
+#endif
+      { int hs = usbHostSeen(); if (hs >= 0) dv_b(&dvo, "usb_host_seen", hs); else dv_null(&dvo, "usb_host_seen"); }
+      if (battMv >= 0) dv_i(&dvo, "battery_mv_reading", battMv); else dv_null(&dvo, "battery_mv_reading");
+      if (PWR.batt_have) dv_i(&dvo, "battery_mv_filtered", (long)PWR.batt_filtered_mv); else dv_null(&dvo, "battery_mv_filtered");
+      dv_s(&dvo, "battery_state", AURALIS_REVC_POWER_SENSE ? ps_battery_state(&PWR) : "not_sensed");
+      dv_s(&dvo, "usb", AURALIS_REVC_POWER_SENSE ? PS_USB_NAMES[PWR.usb] : "not_sensed");
+      dv_b(&dvo, "permitted", PWR.permitted); dv_u(&dvo, "reasons_raw", AURALIS_HW_REVC ? PWR.reasons : 0u);
+      dv_u(&dvo, "epoch", PWR.epoch); dv_u(&dvo, "host_conflicts", PWR.host_conflicts);
+      dv_u(&dvo, "invalid_battery_readings", PWR.invalid_readings);
+      dv_s(&dvo, "excitation", EDX_CHANNEL_NAMES[EXC.active]);
+      dv_i(&dvo, "button_events", AURALIS_PIN_BUTTON >= 0 ? (long)BTN.seq : -1L); dv_b(&dvo, "button_stuck", BTN.stuck);
+      dv_s(&dvo, "basis", "uncalibrated_adc_and_digital_input");
+      dv_end(&dvo);
+    }
+    if (stopRequested()) break;
+    delay(2);
+  }
+  Serial.printf("Power monitor: %lu records\n", (unsigned long)n);
 }
 
 void diagLoop() {
@@ -747,6 +823,7 @@ void diagLoop() {
     case 'w': watchdogReport(); break;
     case 'W': testWatchdogStall(); break;
     case 'u': emitDeviceStatus(millis()); break;
+    case 'P': powerMonitor(); break;
     default: Serial.println("unknown command (h for help)");
   }
   if (liveActive) { liveActive = false; watchdogStop(); }   // the progress watchdog belongs to live runs only

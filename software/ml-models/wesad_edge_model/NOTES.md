@@ -1966,3 +1966,34 @@ record: `embedded-reliability-test-record.md` section 7.
 - Build manifest no longer reports GPIO25 "enabled" from the pin number; new `actuator_config` (compile-time only).
 - Tests: C reliability 224 / 224; pipeline 110 / 110; mutation 54 / 54; selfcontained 240 PASS (full tier not rerun).
   Default builds unchanged in size, 0 warnings, not flashed. Physical tests NOT RUN.
+
+## 2026-12-08 - Rev C perfboard hardware abstraction (branch feature/perfboard-hardware-integration; host- and compile-verified only)
+Design: `documentation/system-architecture/perfboard-rev-c-hardware-integration.md`; bench stages C0-C5 in the
+hardware validation guide. Pin map of 2026-12-07 is PROVISIONAL; every Rev C function stays off (pin -1) until its
+`AURALIS_REVC_*_CONFIRMED` flag is set; unsafe flag combinations are compile errors. Frozen Model D unchanged.
+- Switched wrist EDA (`eda_excitation.h`): high-impedance idle, break-before-make, RET low before EXC high, read-back,
+  latched faults, 30 ms settle with generation-gated conversions. Finger acquisition disabled: one finger slot per 4 s
+  drops wrist frames below 19 conversions (timing model: 445/474 valid, min 15).
+- Conversion: R_skin = 1/(raw - zero) - R_lower (zero = ADC loading). The REPORTED equation
+  R_upper (Vref - Vnode)/Vnode - R_lower has the ratio inverted for the documented node placement (470 kOhm -> 91 kOhm);
+  firmware uses the divider derivation; placement must be confirmed. DevKit arithmetic bit-identical.
+- Power interlock (`power_safety.h`): USB present/unknown/settling (2 s), battery unknown/low (< 3400 mV, release
+  >= 3500 mV for 10 s) -> POWER_HOLD, pipeline restart, `power_interlock` fault (bit 7) and inhibit (bit 9, mask 0x27F),
+  actuator off in the same pass; release only through a new zero step and calibration.
+- PWM motor backend (GPIO-matrix routing; duty 0 and pin parked before the duty is set; init errors latch
+  `output_init`). Frequency/duty only as approved values; compile-only tests use 1000 Hz / 650 permille (NOT approved).
+- Status LED, event button (generic events, no command semantics), `P` power monitor (diagnostic).
+- device_status v1: optional `hardware` object + contract rules. Found: with it every record exceeded the 2048 B line
+  buffer (Rev C ~2.2 kB, worst 3.1 kB) and DV_MAX_DEPTH 4 clamped nesting silently -> DV_LINE_MAX 4096, depth 6,
+  excess depth now an explicit `line_overflow` record (diagnostic build +~2 kB static RAM).
+- Found and fixed (pre-existing, build tool): the DWARF comp_dir followed the caller's drive-letter spelling (c:\ vs
+  C:\), changing the ELF hash in the app descriptor; `firmware_build.run()` now uses cwd = resolved ROOT. Two clean
+  builds from differently spelled working directories are byte-identical.
+- Tests: perfboard host 90 checks; C reliability 238 (power-interlock group 14); pipeline 110; Rev C glue (10 + 4 PWM
+  scenarios, 4 held configurations); mutation 85/85 killed (M 18, R 42, P 20, G 5; one equivalent mutant documented,
+  not listed); selfcontained 262 PASS (1 expected failure); full 303/303, 0 skips (542 restricted artifacts staged
+  with hashes and removed by inventory).
+- Builds 0 warnings (digest 2dc81df1): Rev C normal 335,098 / 56,848 B, diagnostic 401,428 / 106,496 B; XIAO normal
+  332,372 / 56,760, diagnostic 398,350 / 106,408; DevKit normal 342,732 / 65,152, diagnostic 397,460 / 114,968;
+  compile-only overrides: all-confirmed normal 355,896 / 57,232, diagnostic 415,328 / 106,728; bench diagnostic
+  402,536 / 106,496. Not flashed. All physical results NOT RUN.

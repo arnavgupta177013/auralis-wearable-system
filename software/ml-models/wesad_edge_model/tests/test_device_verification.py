@@ -728,7 +728,18 @@ class DiagnosticBuildSafety(unittest.TestCase):
         writes = re.findall(r"digitalWrite\(PIN_ALERT, ([^)]*)\)", self.ino)
         self.assertEqual(sorted(writes), ["HIGH"] + ["LOW"] * 4)                  # one HIGH path only
         self.assertIn("static void actPinHigh() { digitalWrite(PIN_ALERT, HIGH); }", self.ino)
-        self.assertEqual(len(re.findall(r"\bactPinHigh\b", self.ino)), 2)           # defined, and given to the HAL
+        # two mutually exclusive backends (#if AURALIS_ACTUATOR_PWM: Rev C motor; #else: GPIO): one definition each,
+        # and the only other reference is the HAL table
+        self.assertEqual(len(re.findall(r"static void actPinHigh\(\)", self.ino)), 2)
+        self.assertEqual(len(re.findall(r"\bactPinHigh\b", self.ino)), 3)
+        self.assertEqual(len(re.findall(r"\bactPinHigh\b(?!\(\))", self.ino)), 1)   # the HAL; never called directly
+        # PWM backend: the only path that routes the pin to the LEDC signal (energising) is inside actPinHigh; the off
+        # path writes the latch LOW and then routes the pin back to the plain GPIO output
+        self.assertEqual(self.ino.count("sig_out0_idx"), 1)
+        pwm_high = re.search(r"static void actPinHigh\(\) \{\n(.*?)\n\}", self.ino, re.S).group(1)
+        self.assertIn("sig_out0_idx", pwm_high)
+        pwm_low = re.search(r"static void actPinLow\(\) \{\n(.*?)\n\}", self.ino, re.S).group(1)
+        self.assertLess(pwm_low.index("gpio_set_level((gpio_num_t)PIN_ALERT, 0)"), pwm_low.index("SIG_GPIO_OUT_IDX"))
         body = re.search(r"static inline void setAlertOutput\(bool on\) \{(.*?)\n\}", self.ino, re.S).group(1)
         no_pin, rest = body.split("#elif AURALIS_DIAGNOSTIC_BUILD || !AURALIS_ACTUATOR_ENABLED")
         held_branch, normal_branch = rest.split("#else")
@@ -760,7 +771,14 @@ class DiagnosticBuildSafety(unittest.TestCase):
         self.assertEqual(self.ino.count("pinMode(PIN_ALERT"), 1)      # only in alertOutputInit
         self.assertNotIn("digitalWrite", self.diag)
         self.assertNotIn("pinMode", self.diag)
-        self.assertNotIn("gpio_set_level", self.diag + self.ino)
+        self.assertNotIn("gpio_set_level", self.diag)
+        # direct GPIO writes in the sketch: the PWM backend's actPinLow (PIN_ALERT, LOW only) and the Rev C EDA
+        # excitation HAL (a generic pin used only through edx_hal; board_config.h asserts the EXC/RET pins are distinct
+        # from the motor pin). Nothing else, and never PIN_ALERT HIGH.
+        writes = re.findall(r"gpio_set_level\(\(gpio_num_t\)(\w+),\s*([^;]*?)\);", self.ino)
+        self.assertEqual(sorted(p for p, _ in writes), ["PIN_ALERT", "pin"], writes)
+        self.assertIn(("PIN_ALERT", "0"), writes)
+        self.assertIn("static const edx_hal", self.ino)
 
     def test_actuator_pin_driven_low_first_in_setup(self):
         setup = re.search(r"void setup\(\) \{\n(.*?)\n\}", self.ino, re.S).group(1)

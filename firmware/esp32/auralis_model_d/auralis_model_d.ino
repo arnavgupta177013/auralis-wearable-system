@@ -7,6 +7,11 @@
     Seeed Studio XIAO ESP32-C3 (perfboard prototype, primary target): pin profile "compile_test" until the
       perfboard wiring is confirmed - I2C on the board-default D4/D5 (GPIO6/7), alert / haptic output DISABLED.
     Generic ESP32 DevKit (breadboard schematic v0.3, legacy): I2C SDA 21 / SCL 22, alert LED GPIO25.
+    XIAO ESP32-C3 Rev C perfboard (AURALIS_HW_REVC=1, PROVISIONAL): switched wrist / finger EDA (eda_excitation.h),
+      USB / battery interlock (power_safety.h), status LED, event button, PWM haptic motor. Every Rev C output stays
+      unconfigured until its confirmation flag in board_config.h is set; the default Rev C build drives no GPIO and
+      never leaves the power-interlock hold. Integration document:
+      documentation/system-architecture/perfboard-rev-c-hardware-integration.md
   I2C devices (one bus):
     MAX30100 pulse board  0x57, part ID 0x11          + 2.2k pull-ups to 3V3 (breadboard R5/R6)
     MPU6500 (GY-521)      0x68, ID 0x70               motion: calibration check + diagnostics only
@@ -77,6 +82,17 @@
 #include "alert_manager.h"
 #include "actuator_output.h"
 #include "progress_watchdog.h"
+#include "eda_excitation.h"
+#include "power_safety.h"
+#include "status_indicator.h"
+#include "event_button.h"
+#if AURALIS_HW_REVC
+#include "driver/gpio.h"
+#include "driver/ledc.h"
+#include "esp_rom_gpio.h"
+#include "soc/gpio_sig_map.h"
+#include "soc/ledc_periph.h"
+#endif
 
 #if AURALIS_DIAGNOSTIC_BUILD
 #define DIAG(x) x
@@ -92,7 +108,14 @@ const uint8_t PPG_IR_PA = 0x8;                                         // 27.1 m
 const uint32_t PPG_POLL_US = 20000;                                    // FIFO (16 samples = 160 ms) polled every 20 ms
 const uint32_t PPG_SILENCE_REINIT_US = 2000000;                        // no new sample for 2 s: re-initialise
 // Analog front end (ADS1115): schematic values. Measure the actual resistors and enter them for best accuracy.
-const float R_EDA_OHM       = 330000.0f;
+const float R_EDA_OHM       = 330000.0f;    // fixed divider (DevKit) / Rev C R_upper (provisional)
+#if AURALIS_EDA_SWITCHED
+const float R_EDA_LOWER_OHM = 100000.0f;    // Rev C R_lower between electrode and RET (provisional): measure it
+#else
+const float R_EDA_LOWER_OHM = 0.0f;         // fixed divider: no lower resistor
+#endif
+// Rev C battery divider (VBAT -- R_top -- GPIO2 -- R_bottom -- GND), nominal 200k / 200k: measure and enter.
+const float VBAT_R_TOP_OHM = 200000.0f, VBAT_R_BOTTOM_OHM = 200000.0f;
 const float R_NTC_FIXED_OHM = 10000.0f;
 const float NTC_R0_OHM      = 10000.0f;
 const float NTC_T0_C        = 25.0f;
@@ -107,7 +130,7 @@ static ppg_fe_config ppgCfg;
 static eda_fe_config edaCfg;
 static eda_frame frame;
 static auralis_inference_status st;
-enum SketchPhase { ZEROING, PIPELINE };
+enum SketchPhase { ZEROING, PIPELINE, POWER_HOLD };   // POWER_HOLD: Rev C interlock (no excitation, no inference)
 SketchPhase sketchPhase = ZEROING;
 int64_t phaseStartUs = 0;
 bool csvOut = false, mpuOk = false;
@@ -138,8 +161,44 @@ static_assert(AO_ERR_NOT_RUNNING == ESP_ERR_INVALID_STATE, "actuator_output.h ex
 static esp_timer_handle_t actuatorCapTimer = NULL;
 static actuator_output ACT;                       // zeroed: nothing is driven before actuatorCapInit()
 static portMUX_TYPE actuatorMux = portMUX_INITIALIZER_UNLOCKED;   // loop task <-> esp_timer task (either core)
+#if AURALIS_ACTUATOR_PWM
+// Rev C motor (PWM backend). The LEDC channel runs continuously at the approved duty but reaches the pin only while
+// it is routed to it: on = GPIO matrix connects the pin to the LEDC output signal; off = the pin is reconnected to
+// its GPIO output latch, which is always LOW. Both are register writes (no driver call, no lock, no logging), so they
+// are safe inside the critical section and in the esp_timer callback, and "off" does not depend on the LEDC state.
+// A GPIO LOW write alone would NOT stop a pin that is routed to LEDC: every off path goes through actPinLow().
+static const ledc_channel_t MOTOR_LEDC_CH = LEDC_CHANNEL_0;
+static void actPinLow() {
+  gpio_set_level((gpio_num_t)PIN_ALERT, 0);
+  esp_rom_gpio_connect_out_signal(PIN_ALERT, SIG_GPIO_OUT_IDX, false, false);
+}
+static void actPinHigh() {
+  esp_rom_gpio_connect_out_signal(PIN_ALERT, ledc_periph_signal[LEDC_LOW_SPEED_MODE].sig_out0_idx + MOTOR_LEDC_CH, false, false);
+}
+// PWM set-up with the APPROVED frequency and duty (board_config.h; no default exists). The channel is configured
+// with duty 0 and the pin is parked on the LOW latch before the duty is set, so initialisation never energises the
+// motor. Any error is returned and latches the actuator fault (ao_init_backend): no PWM, pin LOW until reset.
+static int actuatorBackendInit() {
+  ledc_timer_config_t t = {};
+  t.speed_mode = LEDC_LOW_SPEED_MODE; t.duty_resolution = LEDC_TIMER_10_BIT; t.timer_num = LEDC_TIMER_0;
+  t.freq_hz = AURALIS_REVC_MOTOR_PWM_HZ; t.clk_cfg = LEDC_AUTO_CLK;
+  int rc = ledc_timer_config(&t);
+  if (rc != ESP_OK) return rc;
+  ledc_channel_config_t c = {};
+  c.gpio_num = PIN_ALERT; c.speed_mode = LEDC_LOW_SPEED_MODE; c.channel = MOTOR_LEDC_CH; c.intr_type = LEDC_INTR_DISABLE;
+  c.timer_sel = LEDC_TIMER_0; c.duty = 0; c.hpoint = 0;
+  rc = ledc_channel_config(&c);
+  actPinLow();
+  if (rc != ESP_OK) return rc;
+  rc = ledc_set_duty(LEDC_LOW_SPEED_MODE, MOTOR_LEDC_CH, (1023u * (uint32_t)AURALIS_REVC_MOTOR_DUTY_PERMILLE + 500u) / 1000u);
+  if (rc != ESP_OK) return rc;
+  return ledc_update_duty(LEDC_LOW_SPEED_MODE, MOTOR_LEDC_CH);
+}
+#else
 static void actPinLow() { digitalWrite(PIN_ALERT, LOW); }
 static void actPinHigh() { digitalWrite(PIN_ALERT, HIGH); }
+static int actuatorBackendInit() { return 0; }    // plain GPIO output (DevKit LED): configured by alertOutputInit()
+#endif
 static int actTimerStart(uint64_t us) { return esp_timer_start_once(actuatorCapTimer, us); }
 static int actTimerStop() { return esp_timer_stop(actuatorCapTimer); }
 static int64_t actNowUs() { return esp_timer_get_time(); }
@@ -152,8 +211,8 @@ static void actuatorCapExpired(void *arg) {
 }
 static void actuatorFaultService() {
   if (ao_take_fault(&ACT, &AM))
-    Serial.printf("ACTUATOR TIMER FAULT: %s failed (esp_err 0x%X). Output held LOW; actuator disabled until reset.\n",
-                  AO_FAULT_NAMES[ACT.fault], (unsigned)ACT.fault_rc);
+    Serial.printf("ACTUATOR %s FAULT: %s failed (esp_err 0x%X). Output held LOW; actuator disabled until reset.\n",
+                  ACT.fault == AO_FAULT_OUTPUT_INIT ? "OUTPUT" : "TIMER", AO_FAULT_NAMES[ACT.fault], (unsigned)ACT.fault_rc);
 }
 #endif
 static inline void setAlertOutput(bool on) {
@@ -172,7 +231,8 @@ static inline void actuatorCapInit() {
   esp_timer_create_args_t a = {};
   a.callback = actuatorCapExpired; a.dispatch_method = ESP_TIMER_TASK; a.name = "auralis_act_cap";
   actuatorCapTimer = NULL;
-  ao_init(&ACT, &actuatorHal, esp_timer_create(&a, &actuatorCapTimer));
+  int outputRc = actuatorBackendInit();             // before the timer: a failed backend is never armed
+  ao_init_backend(&ACT, &actuatorHal, esp_timer_create(&a, &actuatorCapTimer), outputRc);
   actuatorFaultService();
 #endif
 }
@@ -181,14 +241,25 @@ static inline const char *actuatorNote() {
 #if !AURALIS_ACTUATOR_ENABLED
   return " (not configured)";
 #elif AURALIS_PIN_ALERT >= 0 && !AURALIS_DIAGNOSTIC_BUILD
-  return ACT.fault != AO_FAULT_NONE ? " (TIMER FAULT: held LOW until reset)" : ACT.cap_trips ? " (off-timer cap tripped)" : "";
+  return ACT.fault != AO_FAULT_NONE ? " (ACTUATOR FAULT: held LOW until reset)" : ACT.cap_trips ? " (off-timer cap tripped)" : "";
 #else
   return "";
 #endif
 }
 
+// Structured actuator state for device status (fault name) - both builds.
+static inline const char *actuatorFaultId() {
+#if AURALIS_PIN_ALERT >= 0 && AURALIS_ACTUATOR_ENABLED && !AURALIS_DIAGNOSTIC_BUILD
+  return AO_FAULT_IDS[ACT.fault % AO_FAULT_COUNT];
+#else
+  return "none";
+#endif
+}
+
 // First statement of setup() in both builds: the actuator pin (if any) becomes an output driven LOW. Until then the
-// pin is a high-impedance input, so the actuator driver needs its own pull-down (electrical assumption).
+// pin is a high-impedance input, so the actuator driver needs its own pull-down (electrical assumption). Core 3.1.3
+// ignores a digitalWrite() to a pin that pinMode() has not yet attached (it only logs), so the level that counts is
+// the write after pinMode(); the GPIO output latch is 0 after reset, so pinMode(OUTPUT) itself drives LOW.
 static inline void alertOutputInit() {
 #if AURALIS_PIN_ALERT >= 0
   digitalWrite(PIN_ALERT, LOW);
@@ -198,6 +269,189 @@ static inline void alertOutputInit() {
 }
 
 // <<< actuator glue
+
+// ------------------------------------------------------------------ Rev C perfboard hardware (both builds)
+// Switched EDA excitation (eda_excitation.h), USB / battery interlock (power_safety.h), status LED and event button.
+// On the other boards these objects exist but are inert: no pin is configured (board_config.h pins are -1) and the
+// power interlock is not used (the fixed-divider boards have no power sensing).
+static edx_state EXC;                         // zeroed: hal NULL, nothing touched before revcHardwareInit()
+static power_safety PWR;
+static event_button BTN;
+static uint32_t adsGen = 0;                   // excitation generation when the running ADS1115 conversion started
+#if AURALIS_PIN_USB_DET >= 0
+static uint32_t lastUsbMs = 0;
+#endif
+#if AURALIS_PIN_VBAT >= 0
+static uint32_t lastBattMs = 0;
+#endif
+#if AURALIS_PIN_BUTTON >= 0
+static uint32_t lastBtnMs = 0;
+#endif
+[[maybe_unused]] static long battMv = -1;                      // last battery measurement (mV at the cell), -1 = none / invalid
+[[maybe_unused]] static int ledLevel = -1;
+static uint32_t powerHoldEntries = 0;
+static uint8_t wristLastValid = 0;            // latest wrist EDA sample valid (device status)
+#if AURALIS_EDA_SWITCHED
+// ESP-IDF GPIO calls with error codes (the Arduino wrappers return nothing). Pins are first set up by gpio_config()
+// (GPIO function in the IO MUX, input, no pull-up / pull-down, no interrupt); afterwards only the direction and the
+// output latch change. Driven pins use INPUT_OUTPUT so that the pad level can be read back.
+static int edxSetLatch(int pin, int level) { return gpio_set_level((gpio_num_t)pin, (uint32_t)level); }
+static int edxDrive(int pin) { return gpio_set_direction((gpio_num_t)pin, GPIO_MODE_INPUT_OUTPUT); }
+static int edxRelease(int pin) { return gpio_set_direction((gpio_num_t)pin, GPIO_MODE_INPUT); }
+static int edxReadPad(int pin) { return gpio_get_level((gpio_num_t)pin); }
+static const edx_hal edxHal = { edxSetLatch, edxDrive, edxRelease, edxReadPad };
+#endif
+
+[[maybe_unused]] static int usbHostSeen() {
+#if AURALIS_BOARD_IS_ESP32C3 && ARDUINO_USB_CDC_ON_BOOT
+  return HWCDC::isPlugged() ? 1 : 0;          // USB Serial/JTAG sees SOF frames from a host (not a bare charger)
+#else
+  return -1;
+#endif
+}
+
+// One battery measurement: 16 ADC conversions (calibrated mV), the first discarded (sample capacitor charging from
+// the ~100 kOhm divider source), scaled by the divider. About 1 ms once a second. -1 on an implausible ADC result.
+[[maybe_unused]] static long readBatteryMv() {
+#if AURALIS_PIN_VBAT >= 0
+  (void)analogReadMilliVolts(AURALIS_PIN_VBAT);
+  uint32_t sum = 0;
+  for (int k = 0; k < 15; k++) sum += analogReadMilliVolts(AURALIS_PIN_VBAT);
+  float pinMv = sum / 15.0f;
+  if (!(pinMv > 0.0f)) return -1;
+  return (long)(pinMv * (VBAT_R_TOP_OHM + VBAT_R_BOTTOM_OHM) / VBAT_R_BOTTOM_OHM + 0.5f);
+#else
+  return -1;
+#endif
+}
+
+// Called once in setup() before the sensors. Only confirmed functions touch their pins.
+static void revcHardwareInit() {
+  uint32_t ms = millis();
+  ps_init(&PWR, NULL, AURALIS_REVC_POWER_SENSE, AURALIS_REVC_BENCH_ONLY, ms);
+  eb_init(&BTN);
+#if AURALIS_EDA_SWITCHED
+  int cfgRc = 0;
+#if AURALIS_PIN_EDA_EXC_W >= 0
+  gpio_config_t g = {};
+  g.pin_bit_mask = (1ULL << AURALIS_PIN_EDA_EXC_W) | (1ULL << AURALIS_PIN_EDA_RET_W) | (1ULL << AURALIS_PIN_EDA_EXC_F) |
+                   (1ULL << AURALIS_PIN_EDA_RET_F);
+  g.mode = GPIO_MODE_INPUT; g.pull_up_en = GPIO_PULLUP_DISABLE; g.pull_down_en = GPIO_PULLDOWN_DISABLE;
+  g.intr_type = GPIO_INTR_DISABLE;
+  cfgRc = gpio_config(&g);
+#endif
+  edx_pins w = { AURALIS_PIN_EDA_EXC_W, AURALIS_PIN_EDA_RET_W };
+  // The finger channel is wired to high-impedance inputs but only becomes selectable with its own confirmation.
+  edx_pins f = { AURALIS_REVC_FINGER_PERMITTED ? AURALIS_PIN_EDA_EXC_F : -1, AURALIS_REVC_FINGER_PERMITTED ? AURALIS_PIN_EDA_RET_F : -1 };
+  edx_init(&EXC, &edxHal, w, f, EDX_SETTLE_US_DEFAULT);
+  if (cfgRc) edx__fault(&EXC, EDX_FAULT_GPIO, cfgRc);
+#endif
+#if AURALIS_PIN_USB_DET >= 0
+  pinMode(AURALIS_PIN_USB_DET, INPUT);           // external divider sets the level; no internal pull
+#endif
+#if AURALIS_PIN_VBAT >= 0
+  analogSetPinAttenuation(AURALIS_PIN_VBAT, ADC_11db);
+#endif
+#if AURALIS_PIN_STATUS_LED >= 0
+  pinMode(AURALIS_PIN_STATUS_LED, OUTPUT); digitalWrite(AURALIS_PIN_STATUS_LED, LOW); ledLevel = 0;
+#endif
+#if AURALIS_PIN_BUTTON >= 0
+  pinMode(AURALIS_PIN_BUTTON, INPUT);            // strapping pin: no internal pull is added by the firmware
+#endif
+}
+
+// Rev C EDA excitation: the wrist channel is excited whenever acquisition is permitted, otherwise every pin is
+// high-impedance. Called before every ADS1115 decision (adsService), so a USB insertion, a low battery or an ADS1115
+// fault stops the excitation at the next loop pass; a conversion that spans a change is discarded (generation).
+static void excitationService(int64_t now) {
+#if AURALIS_EDA_SWITCHED
+  EXC.permitted = (uint8_t)(AURALIS_REVC_EXCITATION_PERMITTED && PWR.permitted && sketchPhase != POWER_HOLD &&
+                            !REL.eda.fault);
+  if (EXC.permitted) edx_select(&EXC, EDX_WRIST, now);
+  else if (EXC.active != EDX_IDLE) edx_idle(&EXC, now);
+  if (EXC.fault != EDX_FAULT_NONE && !REL.excitation_fault) {
+    rel_set_excitation_fault(&REL, &IP, 1, millis());
+    Serial.printf("EDA EXCITATION FAULT: %s (code 0x%X). All electrode pins high-impedance until reset.\n",
+                  EDX_FAULT_NAMES[EXC.fault], (unsigned)EXC.fault_rc);
+  }
+#else
+  (void)now;
+#endif
+}
+
+static void printPowerReasons(uint32_t r) {
+  bool first = true;
+  for (int i = 0; i < PS_R_COUNT; i++) if (r & (1u << i)) { Serial.print(first ? "" : ","); Serial.print(PS_REASON_NAMES[i]); first = false; }
+  if (first) Serial.print("-");
+}
+
+void startPipeline();
+void startZero(int64_t now);
+void reliabilityService(int64_t nowUs);
+
+// Interlock: enter the hold at once (excitation off, pipeline and calibration discarded, alert inhibited in the same
+// pass); leave it only through a new zero step, so monitoring restarts from fresh acquisition and a new calibration.
+[[maybe_unused]] static void enterPowerHold(int64_t now, const char *why) {
+  uint32_t ms = millis();
+  if (EXC.hal && EXC.active != EDX_IDLE) edx_idle(&EXC, now);
+  sketchPhase = POWER_HOLD; powerHoldEntries++;
+  startPipeline();
+  rel_note_pipeline_restart(&REL, &IP, ms);
+  rel_set_power_inhibit(&REL, &IP, 1, ms);
+  Serial.printf("POWER INTERLOCK (%s): monitoring and EDA excitation held [", why);
+  printPowerReasons(PWR.reasons);
+  Serial.println("]. Battery-only operation is required; restarts from the zero step.");
+  reliabilityService(esp_timer_get_time());       // alert manager and actuator off in this pass
+}
+
+static void powerService(int64_t now) {
+#if AURALIS_HW_REVC
+  uint32_t ms = millis();
+#if AURALIS_PIN_USB_DET >= 0
+  if ((uint32_t)(ms - lastUsbMs) >= 10u) { lastUsbMs = ms; ps_note_usb(&PWR, digitalRead(AURALIS_PIN_USB_DET) ? 1 : 0, usbHostSeen(), ms); }
+#endif
+#if AURALIS_PIN_VBAT >= 0
+  if ((uint32_t)(ms - lastBattMs) >= 1000u) { lastBattMs = ms; battMv = readBatteryMv(); ps_note_battery(&PWR, battMv, ms); }
+#endif
+  int ok = ps_service(&PWR, ms);
+  if (!ok && sketchPhase != POWER_HOLD) enterPowerHold(now, "inhibited");
+  else if (ok && sketchPhase == POWER_HOLD) {
+    rel_set_power_inhibit(&REL, &IP, 0, ms);
+    Serial.println(AURALIS_REVC_BENCH_ONLY ? "BENCH-ONLY configuration: interlock bypassed for resistor fixtures. NEVER connect a person."
+                                           : "Battery-only condition confirmed: acquisition restarts.");
+    startZero(now);
+    rel_note_pipeline_restart(&REL, &IP, ms);
+  }
+#else
+  (void)now;
+#endif
+}
+
+// Status LED pattern: one function for the LED and the device-status record (so both always agree).
+[[maybe_unused]] static si_pattern statusLedPattern() {
+  int fault = (rel_faults(&REL) & (REL_F_PPG_SENSOR | REL_F_EDA_SENSOR | REL_F_LATCHED | REL_F_EXCITATION)) != 0 ||
+              strcmp(actuatorFaultId(), "none") != 0;
+  return si_select(REL.power_inhibit, fault, (int)REL.state);
+}
+
+// Status LED and event button (Rev C, confirmed only). Non-blocking; at most EB_QUEUE events printed per pass.
+static void boardIoService() {
+  uint32_t ms = millis();
+#if AURALIS_PIN_STATUS_LED >= 0
+  int lvl = si_level(statusLedPattern(), ms);
+  if (lvl != ledLevel) { digitalWrite(AURALIS_PIN_STATUS_LED, lvl ? HIGH : LOW); ledLevel = lvl; }
+#endif
+#if AURALIS_PIN_BUTTON >= 0
+  if ((uint32_t)(ms - lastBtnMs) >= 5u) {
+    lastBtnMs = ms;
+    eb_sample(&BTN, digitalRead(AURALIS_PIN_BUTTON) == LOW, ms);
+    eb_event e;
+    while (eb_pop(&BTN, &e)) Serial.printf("EVENT button %s seq %lu t_ms %lu\n", e.kind == EB_PRESS ? "press" : "release",
+                                           (unsigned long)e.seq, (unsigned long)e.t_ms);
+  }
+#endif
+  (void)ms;
+}
 
 #if AURALIS_DIAGNOSTIC_BUILD   // hooks implemented in diagnostic_firmware.h (live measurements, telemetry)
 void diagOnPpgPoll(int64_t now, int available, const uint32_t *raw, int n, uint32_t durUs);
@@ -319,12 +573,14 @@ bool adsFind() {
 }
 void adsStart(int ch) {
   adsCh = ch;
+  adsGen = EXC.generation;                            // Rev C: a conversion spanning an excitation change is discarded
   if (adsWrite16(0x01, afe_ads_config(ch))) { adsBusy = true; adsT = esp_timer_get_time(); }
   else { i2cErrorsAds++; eda_frame_add_error(&frame); rsh_comm_error(&REL.eda, 0, millis()); }
 }
 // During an ADS1115 fault no conversion is started (frames stay empty, so every EDA sample is invalid); one bounded
 // re-detection is attempted when due, and the fault clears only when a frame holds conversions again.
 void adsService(int64_t now) {
+  excitationService(now);                             // Rev C: excitation follows the interlock and ADS1115 health
   if (REL.eda.fault && !REL.eda.awaiting_data) {
     uint32_t nowMs = millis();
     if (!rsh_recovery_due(&REL.eda, nowMs)) return;
@@ -343,7 +599,12 @@ void adsService(int64_t now) {
     if (regRead(adsAddr, 0x00, b, 2) != 2) { i2cErrorsAds++; eda_frame_add_error(&frame); rsh_comm_error(&REL.eda, 0, millis()); }
     else {
       int16_t code = (int16_t)((b[0] << 8) | b[1]);
+#if AURALIS_EDA_SWITCHED
+      // Rev C: only conversions that started on the settled, still-excited wrist node count (eda_excitation.h rule 7).
+      if (adsCh == 0) { if (edx_conversion_valid(&EXC, EDX_WRIST, adsGen, adsT)) eda_frame_add_node_code(&frame, code); else EXC.discarded++; }
+#else
       if (adsCh == 0) eda_frame_add_node_code(&frame, code);
+#endif
       else if (adsCh == 3) { eda_frame_add_supply_code(&frame, code); supplyV = code * AFE_ADS_LSB_V; needSupply = false; }
       else if (adsCh == 1) {
         float r = afe_ntc_ohm(code * AFE_ADS_LSB_V, supplyV, R_NTC_FIXED_OHM);
@@ -352,7 +613,12 @@ void adsService(int64_t now) {
       }
     }
   }
+#if AURALIS_EDA_SWITCHED
+  int next = edx_next_ads_channel(needSupply, needTemp, !isnan(supplyV), edx_node_ready(&EXC, EDX_WRIST, now));
+  if (next >= 0) adsStart(next);                      // node not excited or settling: no conversion is started
+#else
   adsStart(needSupply ? 3 : (needTemp && !isnan(supplyV)) ? 1 : 0);
+#endif
 }
 eda_sample edaFrameEnd(int64_t tick) {
   eda_sample s = eda_frame_finish(&frame, &edaCfg);
@@ -370,6 +636,14 @@ eda_sample edaFrameEnd(int64_t tick) {
   needSupply = true;                                  // fresh supply reading every frame
   if (++frameCount % 4 == 0) needTemp = true;         // temperature once a second
   return s;
+}
+
+// Rev C power hold: the frame is discarded (no EDA sample, no ADS1115 health decision: without excitation a frame
+// holds no node conversion by design); the reference is still converted every frame and the NTC once a second.
+void edaFrameDiscard() {
+  eda_frame_reset(&frame);
+  needSupply = true;
+  if (++frameCount % 4 == 0) needTemp = true;
 }
 
 // ------------------------------------------------------------------ MPU6500 (direct registers)
@@ -512,6 +786,13 @@ void printStatus() {
   Serial.printf(" | inhibit 0x%lX | actuator %s%s | watchdog %s | resets in a row %lu\n", (unsigned long)AM.inhibit,
                 AM.commanded_on ? "ON" : "off", actuatorNote(),
                 wdtSubscribed ? "active" : "inactive", (unsigned long)REL.consecutive_abnormal_resets);
+#if AURALIS_HW_REVC
+  Serial.printf("  POWER interlock %s [", PWR.permitted ? "clear" : "ACTIVE"); printPowerReasons(PWR.reasons);
+  Serial.printf("] usb %s battery %s", AURALIS_REVC_POWER_SENSE ? PS_USB_NAMES[PWR.usb] : "not_sensed", ps_battery_state(&PWR));
+  if (PWR.batt_have) Serial.printf(" %lu mV (uncalibrated)", (unsigned long)PWR.batt_filtered_mv);
+  Serial.printf(" | EDA excitation %s%s, %lu discarded conversions\n", EDX_CHANNEL_NAMES[EXC.active],
+                EXC.fault != EDX_FAULT_NONE ? " (FAULT)" : "", (unsigned long)EXC.discarded);
+#endif
 }
 
 // Per loop: signal-loss detection, state, alert management, the actuator command and the progress watchdog.
@@ -540,6 +821,17 @@ void printIdentity() {
                 AURALIS_PIN_PROFILE, AURALIS_PINS_CONFIRMED ? "wiring confirmed" : "wiring NOT confirmed",
                 PIN_SDA, PIN_SCL, PIN_ALERT < 0 ? "DISABLED (no pin)" : AURALIS_DIAGNOSTIC_BUILD ? "held LOW (diagnostic build)"
                 : AURALIS_ACTUATOR_ENABLED ? "enabled (bounded pattern, esp_timer off-timer)" : "held LOW (actuator not confirmed)");
+#if AURALIS_HW_REVC
+  Serial.printf("Hardware revision %s (PROVISIONAL, physical wiring and electrical safety NOT verified by firmware): "
+                "wiring %s, EDA excitation %s, finger EDA %s, power sense %s, status LED %s, motor %s\n", AURALIS_HW_REVISION,
+                AURALIS_REVC_WIRING_CONFIRMED ? "confirmed" : "NOT confirmed",
+                AURALIS_REVC_EXCITATION_PERMITTED ? "permitted" : "DISABLED", AURALIS_REVC_FINGER_PERMITTED ? "wired (acquisition disabled)" : "DISABLED",
+                AURALIS_REVC_POWER_SENSE ? "enabled" : "DISABLED", AURALIS_PIN_STATUS_LED >= 0 ? "enabled" : "DISABLED",
+                AURALIS_ACTUATOR_ENABLED ? "PWM permitted" : "DISABLED");
+#if AURALIS_REVC_BENCH_ONLY
+  Serial.println("*** BENCH-ONLY EXCITATION CONFIGURATION: resistor fixtures only. NEVER connect a person. ***");
+#endif
+#endif
 }
 
 // ------------------------------------------------------------------ sensors (both builds)
@@ -558,6 +850,7 @@ bool sensorsInit() {
   ppgLastSampleUs = esp_timer_get_time();
   eda_fe_default_config(&edaCfg);
   edaCfg.r_series_ohm = R_EDA_OHM;
+  edaCfg.r_lower_ohm = R_EDA_LOWER_OHM;               // 0 on the fixed-divider boards: arithmetic unchanged
   eda_frame_reset(&frame);
   bool ok = true;
   if (ppgInit()) Serial.println("MAX30100 OK: IR only, 100 sps nominal (rate measured), 16 bit, resampled to the 64 Hz grid");
@@ -604,6 +897,7 @@ void handleCommand(char c, int64_t now) {
 void pushEdaSample(const eda_sample *e, int64_t t, const ip_ppg_status *ps) {
   DIAG(int64_t t0 = esp_timer_get_time());
   int got = ip_push_eda(&IP, e, t, ps, &st);
+  wristLastValid = (uint8_t)(e->invalid == 0 && isfinite(e->conductance_us));
   uint32_t ms = millis();
   rel_note_eda_sample(&REL, &IP, e->invalid == 0 && isfinite(e->conductance_us), ms);
   if (got) {
@@ -625,6 +919,7 @@ void edaTickStep(int64_t now) {
   if (nTicks == 0) return;
   pw_mark(&PW, PW_CP_EDA_TICK, millis());               // loop progress, whatever the ADS1115 state
   edaTicksMissed += (unsigned long)(nTicks - 1); edaTicksSkipped += (unsigned long)skipped;
+  if (sketchPhase == POWER_HOLD) { edaFrameDiscard(); return; }   // no sample, nothing reaches the pipeline
   eda_sample s = edaFrameEnd(tick);
 
   if (sketchPhase == ZEROING) {
@@ -663,12 +958,14 @@ void edaTickStep(int64_t now) {
 
 void pipelineStep(bool readCommands) {
   int64_t now = esp_timer_get_time();
+  powerService(now);                                   // Rev C interlock first: it may stop the excitation now
   ppgService(now);
   if (mpuOk && now - tImu >= 20000) { tImu = now; sampleMotion(); }
   adsService(now);
   if (readCommands && Serial.available()) handleCommand(Serial.read(), now);
   edaTickStep(now);
   reliabilityService(esp_timer_get_time());            // every loop: loss detection, alert manager, actuator, watchdog
+  boardIoService();                                    // Rev C status LED and event button (if confirmed)
 }
 
 // ------------------------------------------------------------------ setup / loop
@@ -687,11 +984,16 @@ void setup() {
   Serial.println("\nAuralis model D (stress detection; UNVALIDATED on this prototype)");
   printIdentity();
   reliabilityInit();
+  revcHardwareInit();
   if (!sensorsInit()) Serial.println("Continuing: missing sensors are retried with back-off; no alert until all are healthy.");
   eda_tick_reset(&edaClock, EDA_TICK_US);
   startPipeline();
   sketchPhase = ZEROING; phaseStartUs = esp_timer_get_time();
+#if AURALIS_HW_REVC
+  enterPowerHold(phaseStartUs, "startup");             // Rev C: no excitation until battery-only is confirmed
+#else
   Serial.println("\n[1/4] ZERO: keep the EDA electrodes OFF the skin and apart (3 s)...");
+#endif
   watchdogStart(PW_CP_ACQUISITION);
   printStatus();
 #endif

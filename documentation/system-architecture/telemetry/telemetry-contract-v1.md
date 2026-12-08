@@ -103,6 +103,14 @@ It contains these groups:
 - **alert:** idle / active / inhibited / dismissed / cooldown; inhibit reasons; `actuator_permitted`,
   `policy_output` and `actuator_commanded`; the cooldown remaining or null.
 - **watchdog** and **reset**.
+- **hardware** (optional, additive; Rev C milestone): board, hardware revision, pin profile, whether the pins are
+  confirmed, `physical_verification` (always `not_verified_by_firmware`), compile-time permissions, EDA topology and
+  excitation state, power interlock (USB, battery estimate in mV or null, battery state, active reasons and their raw
+  bits, epoch), actuator backend and fault (`output_basis` always `commanded_not_measured`), status LED pattern and
+  event button counters. Earlier records and the fixture do not contain it; a frontend must accept its absence.
+
+New enum values are appended in bit order: faults `power_interlock` (bit 7) and `eda_excitation_fault` (bit 8); alert
+inhibit `power_interlock` (bit 9, a permission condition).
 
 Rules for a frontend, in addition to the six above:
 
@@ -113,5 +121,9 @@ Rules for a frontend, in addition to the six above:
    recovering, sensor fault, and so on), even when the last telemetry window looked valid.
 9. Null means unavailable. Never show 0 for a null progress, cooldown or timeout.
 10. `latched_fault` and `needs_attention` ask a person to check the device. Show them as such, not as a stress state.
+11. `power_interlock` means monitoring is held because the device is not in confirmed battery-only operation (USB
+    connected or unknown, battery low or unknown). Show it as "connected to USB / battery" rather than as a fault of
+    the person. `hardware.permissions.bench_only` true marks a resistor-fixture configuration: show a prominent
+    "bench only, never worn" warning.
 
 Version 1 fields are integers, booleans and strings only.

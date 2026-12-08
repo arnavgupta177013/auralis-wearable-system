@@ -53,13 +53,14 @@ enum {
     AM_I_NOT_CALIBRATED   = 1u << 5,   /* no valid calibration                                           */
     AM_I_LATCHED_FAULT    = 1u << 6,   /* repeated abnormal resets                                       */
     AM_I_NO_ACTIVE_ALERT  = 1u << 7,   /* user-facing alert state is not ACTIVE                          */
-    AM_I_PULSE_GAP        = 1u << 8    /* active and permitted, but in the off part of the bounded pattern */
+    AM_I_PULSE_GAP        = 1u << 8,   /* active and permitted, but in the off part of the bounded pattern */
+    AM_I_POWER_INTERLOCK  = 1u << 9    /* Rev C: USB present, battery low / unknown (power_safety.h)      */
 };
-#define AM_I_COUNT 9
-#define AM_I_PERMISSION_MASK 0x7Fu      /* bits 0-6: actuator permission conditions */
+#define AM_I_COUNT 10
+#define AM_I_PERMISSION_MASK 0x27Fu     /* bits 0-6 and 9: actuator permission conditions */
 static const char *const AM_INHIBIT_NAMES[AM_I_COUNT] = {
     "no_actuator", "diagnostic_build", "not_ready", "invalid_window", "signal_loss", "not_calibrated",
-    "latched_fault", "no_active_alert", "pulse_gap"
+    "latched_fault", "no_active_alert", "pulse_gap", "power_interlock"
 };
 
 typedef struct {
@@ -95,6 +96,7 @@ typedef struct {
     uint8_t cal_valid;
     uint8_t latched;
     uint8_t loss_window;       /* latest window degraded by an acquisition event         */
+    uint8_t power_inhibit;     /* Rev C power interlock active                           */
 } am_context;
 
 static inline am_context am_context_from(const reliability_manager *rm, const inference_pipeline *ip) {
@@ -102,12 +104,13 @@ static inline am_context am_context_from(const reliability_manager *rm, const in
     c.state = rm->state; c.window_valid = (uint8_t)(rm->window_class == REL_WC_VALID);
     c.signal_loss = rm->loss_now; c.cal_valid = (uint8_t)rel_calibration_valid(ip); c.latched = rm->latched;
     c.loss_window = (uint8_t)(rm->window_class == REL_WC_DEGRADED_LOSS);
+    c.power_inhibit = rm->power_inhibit;
     return c;
 }
 
 /* Fault-class: any non-ready state other than quality-only degradation, or an acquisition event. */
 static inline int am_fault_class(const am_context *c) {
-    if (c->signal_loss || c->latched || c->loss_window) return 1;
+    if (c->signal_loss || c->latched || c->loss_window || c->power_inhibit) return 1;
     return c->state != REL_MONITORING_READY && c->state != REL_DEGRADED_SIGNAL;
 }
 
@@ -242,6 +245,7 @@ static inline int am_service(alert_manager *am, const am_context *c, uint32_t no
     if (!c->cal_valid) inh |= AM_I_NOT_CALIBRATED;
     if (c->latched) inh |= AM_I_LATCHED_FAULT;
     if (am->state != AM_ACTIVE) inh |= AM_I_NO_ACTIVE_ALERT;
+    if (c->power_inhibit) inh |= AM_I_POWER_INTERLOCK;
 
     /* bounded pattern on the policy output (simulated when no actuator is permitted) */
     int software_ok = !(inh & (AM_I_PERMISSION_MASK & ~(uint32_t)(AM_I_NO_ACTUATOR | AM_I_DIAGNOSTIC_BUILD))) &&

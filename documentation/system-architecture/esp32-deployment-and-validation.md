@@ -288,8 +288,10 @@ The diagnostic firmware and the host harness print one record per line:
 AUR1 <json> *<crc32>
 ```
 
-- Schema `auralis.device-evidence`, version 1. Lines are bounded to 2048 bytes; the worst-case telemetry record is
-  1,595 characters, as checked by a host test.
+- Schema `auralis.device-evidence`, version 1. Lines are bounded to 4096 bytes (2048 before the Rev C milestone); the
+  worst-case telemetry record is 1,595 characters and the worst-case device-status record with the hardware object
+  3,116 characters, as checked by host tests. A longer or too deeply nested record becomes a `line_overflow` error
+  record.
 - The CRC-32 (IEEE, as `zlib.crc32`) covers the JSON text.
 - `seq` counts records per boot; a `hello` with `seq` 0 starts a new boot.
 - Floats are printed with `%.9g`, which round-trips float32 exactly. Non-finite values are the strings `"nan"`,

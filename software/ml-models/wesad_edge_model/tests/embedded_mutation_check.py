@@ -2,11 +2,14 @@
 Mutation check of the embedded C tests (manual tool, not part of a test tier; ~3 minutes with MSVC).
 
 Each entry below injects one deliberate defect into a COPY of firmware/esp32/auralis_model_d (in the git-ignored
-build folder) and recompiles test/pipeline_unit_tests.c (pipeline mutants) or test/reliability_tests.c (reliability,
-alert-management and progress-watchdog mutants, the "R" list). Every mutant must make at least one unit check fail
-("KILLED"); a "SURVIVED" mutant means the tests cannot see that defect.
+build folder) and recompiles test/pipeline_unit_tests.c (pipeline mutants), test/reliability_tests.c (reliability,
+alert-management, progress-watchdog and power-interlock mutants, the "R" list), test/perfboard_tests.c (Rev C
+excitation, conversion, power-safety and board-I/O mutants, the "P" list) or the sketch's actuator glue in
+test/actuator_glue_host.cpp under the confirmed Rev C motor configuration (PWM backend, the "G" list). Every mutant
+must make at least one check fail ("KILLED"); a "SURVIVED" mutant means the tests cannot see that defect. A mutant that
+does not compile is reported as COMPILE ERROR and counted as surviving (never as a kill).
 
-    python -m tests.embedded_mutation_check
+    python -m tests.embedded_mutation_check [all | pipeline | reliability | perfboard | glue]
 """
 import shutil, sys, subprocess
 from pathlib import Path
@@ -35,13 +38,19 @@ M = [
 ]
 R = [
  ("alert_manager.h", "am->commanded_on = (uint8_t)(am->policy_on && !(inh & AM_I_PERMISSION_MASK));", "am->commanded_on = am->policy_on;", "actuator_ignores_permission"),
- ("alert_manager.h", "#define AM_I_PERMISSION_MASK 0x7Fu", "#define AM_I_PERMISSION_MASK 0x7Bu", "not_ready_does_not_inhibit"),
+ ("alert_manager.h", "#define AM_I_PERMISSION_MASK 0x27Fu", "#define AM_I_PERMISSION_MASK 0x27Bu", "not_ready_does_not_inhibit"),
+ ("alert_manager.h", "#define AM_I_PERMISSION_MASK 0x27Fu", "#define AM_I_PERMISSION_MASK 0x07Fu", "interlock_does_not_withdraw_permission"),
+ ("alert_manager.h", "    if (c->power_inhibit) inh |= AM_I_POWER_INTERLOCK;", "", "interlock_inhibit_not_reported"),
+ ("alert_manager.h", "if (c->signal_loss || c->latched || c->loss_window || c->power_inhibit) return 1;", "if (c->signal_loss || c->latched || c->loss_window) return 1;", "interlock_not_fault_class"),
+ ("reliability_manager.h", "    if (rm->power_inhibit) return REL_STARTUP; ", "    if (0) return REL_STARTUP; ", "interlock_does_not_hold_state"),
+ ("reliability_manager.h", "if (rm->ppg.fault || rm->eda.fault || rm->excitation_fault) return REL_SENSOR_FAULT;", "if (rm->ppg.fault || rm->eda.fault) return REL_SENSOR_FAULT;", "excitation_fault_not_sensor_fault"),
+ ("reliability_manager.h", "    if (rm->power_inhibit) f |= REL_F_POWER_INTERLOCK;", "", "interlock_fault_not_reported"),
  ("alert_manager.h", "if (on_for >= am->cfg.max_continuous_on_ms) {", "if (on_for >= 0xFFFFFFFFu) {", "continuous_on_cap_removed"),
  ("alert_manager.h", "am->fresh_valid >= AM_FRESH_VALID_WINDOWS && !am->rearm_needs_negative", "am->fresh_valid >= 1 && !am->rearm_needs_negative", "fresh_evidence_one_window"),
  ("alert_manager.h", "(uint32_t)(now_ms - am->cooldown_start_ms) >= am->cfg.cooldown_ms) am__set(am, AM_IDLE, now_ms);", "1) am__set(am, AM_IDLE, now_ms);", "cooldown_skipped"),
  ("alert_manager.h", "return n < am->cfg.max_alerts_per_window;", "return 1;", "rate_limit_removed"),
  ("reliability_manager.h", "return rm->window_class == REL_WC_VALID && rel_calibration_valid(ip) &&", "return rm->window_class == REL_WC_VALID &&", "ready_without_calibration"),
- ("reliability_manager.h", "!rm->loss_now && !rm->ppg.fault && !rm->eda.fault && rm->startup_complete && !rm->latched;", "!rm->ppg.fault && !rm->eda.fault && rm->startup_complete && !rm->latched;", "ready_during_signal_loss"),
+ ("reliability_manager.h", "!rm->loss_now && !rm->ppg.fault && !rm->eda.fault && rm->startup_complete && !rm->latched &&", "!rm->ppg.fault && !rm->eda.fault && rm->startup_complete && !rm->latched &&", "ready_during_signal_loss"),
  ("reliability_manager.h", "rm->latched = consecutive_abnormal >= REL_LATCH_ABNORMAL_RESETS;", "rm->latched = 0;", "reset_latch_removed"),
  ("reliability_manager.h", "REL_SENSOR_RETRY_MAX_MS : h->backoff_ms * 2u;", "REL_SENSOR_RETRY_MAX_MS : h->backoff_ms;", "no_exponential_backoff"),
  ("reliability_manager.h", "rm->loss_now = (uint8_t)loss;", "rm->loss_now = 0;", "immediate_loss_detection_removed"),
@@ -71,24 +80,73 @@ R = [
  ("actuator_output.h", "    h->pin_low(); ao->phase = AO_OFF; ao->tripped = 0;\n", "    ao->phase = AO_OFF; ao->tripped = 0;\n", "off_command_leaves_pin"),
  ("actuator_output.h", "am->hw_actuator = 0; am->commanded_on = 0;", "am->commanded_on = 0;", "fault_keeps_actuator_permission"),
 ]
+P = [
+ ("eda_excitation.h", "    edx_idle(e, now_us);                                  /* break: every pin high-impedance first */", "", "no_break_before_make"),
+ ("eda_excitation.h", "if ((rc = h->set_latch(p.ret, 0)) || (rc = h->drive(p.ret))) {", "if ((rc = h->set_latch(p.exc, 1)) || (rc = h->drive(p.exc))) {", "exc_driven_before_ret"),
+ ("eda_excitation.h", "if (h->read_pad(p.ret) != 0 || h->read_pad(p.exc) != 1) {", "if (0) {", "readback_removed"),
+ ("eda_excitation.h", "           t_start_us >= e->settled_at_us;", "           t_start_us + e->settle_us >= e->settled_at_us;", "conversion_accepted_during_settle"),
+ ("eda_excitation.h", "c != EDX_IDLE && now_us >= e->settled_at_us;", "c != EDX_IDLE && now_us >= 0;", "node_ready_during_settle"),
+ # (the generation bump in edx_idle is defence in depth: idle sets active = IDLE and every reselect bumps the generation
+ #  and restarts the settle, so removing it is an equivalent mutant and is not listed)
+ ("eda_excitation.h", "    e->active = c; e->generation++; e->selects++;\n    e->settled_at_us = now_us + e->settle_us;", "    e->active = c; e->generation++; e->selects++;", "select_without_settle"),
+ ("eda_excitation.h", "if (!e->permitted || e->fault != EDX_FAULT_NONE || !edx_available(e, c)) {", "if (e->fault != EDX_FAULT_NONE || !edx_available(e, c)) {", "excitation_ignores_permission"),
+ ("eda_excitation.h", "if (e->fault == EDX_FAULT_NONE) { e->fault = f; e->fault_rc = rc; }", "(void)e; (void)f; (void)rc;", "excitation_fault_not_latched"),
+ ("eda_frontend.h", "double r_skin = 1.0e6 / (double)g_branch_us - (double)r_lower_ohm;", "double r_skin = 1.0e6 / (double)g_branch_us; (void)r_lower_ohm;", "r_lower_ignored"),
+ ("eda_frontend.h", "if (!(r_skin > 0.0) || !isfinite(r_skin)) { *invalid |= EDA_INVALID_SHORTED; return NAN; }", "if (!(r_skin > 1.0)) r_skin = 1.0;", "short_clamped_not_flagged"),
+ ("eda_frontend.h", "if (!(g_branch_us > 0.0f)) { *invalid |= EDA_INVALID_NO_CONTACT; return NAN; }", "if (!(g_branch_us > 0.0f)) return 0.0f;", "open_reported_as_zero"),
+ ("power_safety.h", "    if (p->permitted && !ok) p->epoch++;", "", "interlock_epoch_not_counted"),
+ ("power_safety.h", "else if ((uint32_t)(now_ms - p->batt_above_since_ms) >= p->cfg.batt_release_ms) p->batt_low = 0;", "else p->batt_low = 0;", "battery_release_without_dwell"),
+ ("power_safety.h", "if (p->batt_filtered_mv >= p->cfg.batt_release_mv) {", "if (p->batt_filtered_mv >= p->cfg.batt_low_mv) {", "battery_hysteresis_removed"),
+ ("power_safety.h", "    else if ((uint32_t)(now_ms - p->usb_absent_since_ms) < p->cfg.usb_absent_ms) r |= PS_R_USB_SETTLING;", "", "usb_removal_not_debounced"),
+ ("power_safety.h", "if (level == 0 && host > 0) {", "if (0) {", "usb_host_conflict_ignored"),
+ ("power_safety.h", "    if ((uint32_t)(now_ms - p->batt_last_valid_ms) >= p->cfg.batt_stale_ms) { p->batt_have = 0; p->batt_n = 0; p->batt_above = 0; }", "", "stale_battery_trusted"),
+ ("power_safety.h", "int ok = p->bench_override ? 1 : r == 0;", "int ok = p->bench_override ? 1 : (r & ~PS_R_BATTERY_LOW) == 0;", "low_battery_permitted"),
+ ("status_indicator.h", "    if (power_inhibit) return SI_POWER_INHIBIT;", "    (void)power_inhibit;", "led_hides_interlock"),
+ ("event_button.h", "if (b->stable_pressed && !b->stuck && (uint32_t)(now_ms - b->pressed_since_ms) >= EB_STUCK_MS) {", "if (0) {", "stuck_button_not_detected"),
+]
+G = [
+ ("auralis_model_d.ino", "  gpio_set_level((gpio_num_t)PIN_ALERT, 0);\n  esp_rom_gpio_connect_out_signal(PIN_ALERT, SIG_GPIO_OUT_IDX, false, false);", "  gpio_set_level((gpio_num_t)PIN_ALERT, 0);", "pwm_off_does_not_reroute"),
+ ("auralis_model_d.ino", "c.timer_sel = LEDC_TIMER_0; c.duty = 0; c.hpoint = 0;", "c.timer_sel = LEDC_TIMER_0; c.duty = 1023; c.hpoint = 0;", "pwm_channel_starts_energised"),
+ ("auralis_model_d.ino", "  rc = ledc_channel_config(&c);\n  actPinLow();", "  actPinHigh();\n  rc = ledc_channel_config(&c);\n  actPinLow();", "pwm_routed_during_init"),
+ ("auralis_model_d.ino", "  if (rc != ESP_OK) return rc;\n  return ledc_update_duty(", "  return ledc_update_duty(", "pwm_duty_error_ignored"),
+ ("auralis_model_d.ino", "  int rc = ledc_timer_config(&t);\n  if (rc != ESP_OK) return rc;", "  int rc = ledc_timer_config(&t);", "pwm_timer_error_ignored"),
+]
+GLUE_DEFINES = ("ARDUINO_XIAO_ESP32C3", "AURALIS_HW_REVC=1", "AURALIS_DIAGNOSTIC_BUILD=0", "AURALIS_REVC_WIRING_CONFIRMED=1",
+                "AURALIS_REVC_POWER_SENSE_CONFIRMED=1", "AURALIS_REVC_MOTOR_CONFIRMED=1", "AURALIS_REVC_MOTOR_PWM_HZ=1000",
+                "AURALIS_REVC_MOTOR_DUTY_PERMILLE=650")    # compile-only values, not approved
+GLUE_SCENARIOS = ("normal", "create_fail", "start_fail", "stop_fail", "stop_not_running_early", "stop_after_expiry",
+                  "stale_callback", "cap_trip", "expiry_while_arming", "reboot_recovery", "pwm_init",
+                  "pwm_timer_config_fail", "pwm_channel_config_fail", "pwm_duty_fail")
 FW = EB.FIRMWARE
 survived = []
-only = sys.argv[1] if len(sys.argv) > 1 else "all"           # all | pipeline | reliability
+only = sys.argv[1] if len(sys.argv) > 1 else "all"           # all | pipeline | reliability | perfboard | glue
 jobs = ([(e, "pipeline_unit_tests.c") for e in M] if only in ("all", "pipeline") else []) + \
-       ([(e, "reliability_tests.c") for e in R] if only in ("all", "reliability") else [])
+       ([(e, "reliability_tests.c") for e in R] if only in ("all", "reliability") else []) + \
+       ([(e, "perfboard_tests.c") for e in P] if only in ("all", "perfboard") else []) + \
+       ([(e, "glue") for e in G] if only in ("all", "glue") else [])
 for i, ((f, old, new, name), test) in enumerate(jobs):
     d = SCR / f"m{i}"
     if d.exists(): shutil.rmtree(d)
-    shutil.copytree(FW, d, ignore=shutil.ignore_patterns("*.ino"))
+    shutil.copytree(FW, d, ignore=None if test == "glue" else shutil.ignore_patterns("*.ino"))
     p = d / f; s = p.read_text(encoding="utf-8")
     assert s.count(old) == 1, (name, s.count(old))
     p.write_text(s.replace(old, new), encoding="utf-8", newline="\n")
     try:
-        exe = EB.compile_c(d / "test" / test, f"mut{i}")
+        if test == "glue":
+            region = p.read_text(encoding="utf-8").split("// >>> actuator glue", 1)[1].split("// <<< actuator glue", 1)[0]
+            inc = d / "glue_inc"; inc.mkdir()
+            (inc / "actuator_glue_extract.inc").write_text("// extracted (mutant)" + region, encoding="utf-8")
+            exe = EB.compile_c(d / "test" / "actuator_glue_host.cpp", f"mut{i}", GLUE_DEFINES, cxx=True, includes=[inc])
+        else:
+            exe = EB.compile_c(d / "test" / test, f"mut{i}")
     except RuntimeError as e:
         print(f"{name}: COMPILE ERROR"); survived.append(name); continue
-    r = subprocess.run([str(exe), "all"], capture_output=True, text=True, timeout=1800)
-    fails = [l[5:].split(":")[0] for l in r.stdout.splitlines() if l.startswith("FAIL ")]
+    fails = []
+    for scenario in (GLUE_SCENARIOS if test == "glue" else ("all",)):
+        r = subprocess.run([str(exe), scenario], capture_output=True, text=True, timeout=1800)
+        fails += [l[5:].split(":")[0] for l in r.stdout.splitlines() if l.startswith("FAIL ")]
+        if r.returncode != 0 and not fails:
+            fails.append(f"{scenario}: exit {r.returncode}")
     print(f"{name}: {'KILLED' if fails else 'SURVIVED'} {fails[:4]}")
     if not fails: survived.append(name)
 print("SURVIVED:", survived)

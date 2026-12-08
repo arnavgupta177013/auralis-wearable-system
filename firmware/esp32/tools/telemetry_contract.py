@@ -29,7 +29,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 SCHEMA_PATH = ROOT / "documentation" / "system-architecture" / "telemetry" / "telemetry-v1.schema.json"
 STATUS_SCHEMA_PATH = SCHEMA_PATH.with_name("device-status-v1.schema.json")
-AM_PERMISSION_BITS = 7                      # alert inhibit bits 0-6 are permission conditions (alert_manager.h)
+AM_PERMISSION_MASK = 0x27F                  # alert inhibit bits 0-6 and 9 are permission conditions (alert_manager.h)
 REFERENCE = ROOT / "firmware" / "esp32" / "verification" / "device_reference_v1.json"
 CAL_FLAG_BITS = {0: "sigma_invalid", 1: "eda_flat", 2: "eda_low", 3: "ppg_poor", 4: "motion", 5: "sigma_out_of_range",
                  16: "warn_sigma_outside_wesad", 17: "warn_motion_unchecked"}
@@ -181,7 +181,7 @@ def check_status_rules(r: dict, schema: dict) -> list:
         err.append("calibration progress present with a valid calibration, or outside 0-1000")
     if not 0 <= cal["warmup_permille"] <= 1000:
         err.append("warmup_permille outside 0-1000")
-    permitted = not (al["inhibit_raw"] & ((1 << AM_PERMISSION_BITS) - 1))
+    permitted = not (al["inhibit_raw"] & AM_PERMISSION_MASK)
     if al["actuator_permitted"] != permitted:
         err.append("actuator_permitted inconsistent with the permission bits of inhibit_raw")
     if al["actuator_commanded"] and not (permitted and al["policy_output"] and al["state"] == "active"):
@@ -200,6 +200,63 @@ def check_status_rules(r: dict, schema: dict) -> list:
         err.append("motion_quality inconsistent with the IMU status")
     if r["watchdog"]["subscribed"] and r["watchdog"]["timeout_s"] is None:
         err.append("watchdog subscribed without a timeout")
+    if ("power_interlock" in rel["faults"]) != ("power_interlock" in al["inhibit"]):
+        err.append("power_interlock fault and alert inhibit disagree")
+    if "hardware" in r:
+        err += check_hardware_rules(r, schema)
+    return err
+
+
+def check_hardware_rules(r: dict, schema: dict) -> list:
+    """Rules of the optional hardware object (Rev C perfboard fields; inert defaults on the fixed-divider boards)."""
+    err, hw = [], r["hardware"]
+    rel, al = r["reliability"], r["alert"]
+    pw, eda, perm, act = hw["power"], hw["eda"], hw["permissions"], hw["actuator"]
+    pnames = schema["properties"]["hardware"]["properties"]["power"]["properties"]["interlock"]["items"]["enum"]
+    if pw["interlock_raw"] >> len(pnames):
+        err.append(f"interlock_raw has unknown bits: {pw['interlock_raw']:#x}")
+    if _bit_names(pw["interlock_raw"], pnames) != pw["interlock"]:
+        err.append(f"interlock {pw['interlock']} != bits of interlock_raw {_bit_names(pw['interlock_raw'], pnames)}")
+    if pw["interlock_active"] != ("power_interlock" in rel["faults"]):
+        err.append("interlock_active inconsistent with the power_interlock fault")
+    if pw["interlock_active"]:
+        if eda["excitation"] not in ("idle", "not_present"):
+            err.append("EDA excited while the power interlock is active")
+        if al["actuator_commanded"]:
+            err.append("actuator commanded while the power interlock is active")
+        if rel["state"] == "monitoring_ready":
+            err.append("monitoring_ready while the power interlock is active")
+        if "power_interlock" not in al["inhibit"]:
+            err.append("power interlock active without the power_interlock alert inhibit")
+    if (pw["battery_mv"] is None) != (pw["battery_state"] in ("unknown", "not_sensed")):
+        err.append("battery_mv must be null exactly when the battery state is unknown or not sensed")
+    if pw["sensed"] != (pw["usb"] != "not_sensed") or pw["sensed"] != (pw["battery_state"] != "not_sensed"):
+        err.append("power.sensed inconsistent with usb / battery_state")
+    if perm["bench_only"] and r["build"] != "diagnostic":
+        err.append("bench_only configuration in a build that is not diagnostic")
+    if perm["eda_excitation"] and not (perm["power_sense"] or perm["bench_only"]):
+        err.append("EDA excitation permitted without power sensing outside the bench configuration")
+    if perm["finger_eda"] and not perm["eda_excitation"]:
+        err.append("finger EDA permitted without EDA excitation")
+    if (eda["topology"] == "fixed_divider") != (eda["excitation"] == "not_present"):
+        err.append("EDA topology and excitation state disagree")
+    if eda["excitation"] in ("wrist", "finger") and not perm["eda_excitation"]:
+        err.append("EDA excited without the eda_excitation permission")
+    if eda["excitation"] == "finger" and not perm["finger_eda"]:
+        err.append("finger EDA excited without the finger_eda permission")
+    if eda["excitation_fault"] != "none" and (eda["excitation"] not in ("idle", "not_present")
+                                             or "eda_excitation_fault" not in rel["faults"]):
+        err.append("excitation fault without idle excitation and the eda_excitation_fault fault")
+    if eda["topology"] == "fixed_divider" and eda["finger"] != "not_present":
+        err.append("finger channel reported on the fixed-divider board")
+    if act["configured"] and act["backend"] == "none":
+        err.append("actuator configured without a backend")
+    if al["actuator_commanded"] and not act["configured"]:
+        err.append("actuator commanded but not configured")
+    if perm["motor"] and act["backend"] != "pwm":
+        err.append("motor permission without the PWM backend")
+    if hw["status_led"] != "not_configured" and not perm["status_led"]:
+        err.append("status LED pattern reported without the status_led permission")
     return err
 
 

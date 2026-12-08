@@ -6,6 +6,11 @@
  * Scope: this is a software cut-off. It depends on the MCU running, on the esp_timer task being dispatched and on the
  * external driver circuit; it is not an independent or electrically validated hardware cut-off.
  *
+ * Backends: pin_high / pin_low either write a GPIO (DevKit LED) or, on the Rev C motor, connect the pin to a PWM
+ * signal that runs continuously at the approved duty / reconnect it to the GPIO output latch held LOW (GPIO matrix
+ * routing: register writes, safe inside the critical section and independent of the PWM peripheral's state). A PWM
+ * initialisation error is reported through ao_init() as an output-initialisation fault: same latch, never driven.
+ *
  * Rules:
  *   - No timer, no output: a creation, arm or stop error latches a fault. The pin stays LOW and is not driven again
  *     until the device is reset; ao_take_fault() also withdraws the alert manager's actuator permission.
@@ -26,8 +31,14 @@
 
 #define AO_ERR_NOT_RUNNING 0x103     /* ESP_ERR_INVALID_STATE: esp_timer_stop() on a timer that is not armed */
 
-typedef enum { AO_FAULT_NONE = 0, AO_FAULT_TIMER_CREATE, AO_FAULT_TIMER_START, AO_FAULT_TIMER_STOP } ao_fault;
-static const char *const AO_FAULT_NAMES[4] = { "none", "timer create", "timer start", "timer stop" };
+typedef enum { AO_FAULT_NONE = 0, AO_FAULT_TIMER_CREATE, AO_FAULT_TIMER_START, AO_FAULT_TIMER_STOP,
+               AO_FAULT_OUTPUT_INIT } ao_fault;
+#define AO_FAULT_COUNT 5
+static const char *const AO_FAULT_NAMES[AO_FAULT_COUNT] = { "none", "timer create", "timer start", "timer stop",
+                                                            "output init" };
+/* Stable machine names for device status (index = ao_fault). */
+static const char *const AO_FAULT_IDS[AO_FAULT_COUNT] = { "none", "timer_create", "timer_start", "timer_stop",
+                                                          "output_init" };
 enum { AO_OFF = 0, AO_ARMING, AO_ON };
 
 typedef struct {
@@ -60,6 +71,13 @@ static inline void ao_init(actuator_output *ao, const ao_hal *hal, int create_rc
     ao->hal = hal;
     hal->pin_low();
     if (create_rc != 0) ao__fault(ao, AO_FAULT_TIMER_CREATE, create_rc);
+}
+
+/* output_rc: result of initialising the output backend (PWM peripheral; 0 = ready). A failure latches the fault:
+   the pin is forced LOW and never driven until reset. */
+static inline void ao_init_backend(actuator_output *ao, const ao_hal *hal, int create_rc, int output_rc) {
+    ao_init(ao, hal, create_rc);
+    if (output_rc != 0) { ao__fault(ao, AO_FAULT_OUTPUT_INIT, output_rc); hal->pin_low(); }
 }
 
 static inline void ao__off(actuator_output *ao) {
