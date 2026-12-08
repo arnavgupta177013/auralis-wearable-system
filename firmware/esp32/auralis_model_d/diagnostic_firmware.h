@@ -730,6 +730,7 @@ static void printHelp() {
   Serial.println("  z EDA zero | p MAX30100 60 s | o <label> polarity step | d ADS1115/EDA 30 s | r <ohms> resistor step");
   Serial.println("  t temperature/motion | f <fault> physical fault | s [min] soak (x stops) | w watchdog | i identity | h help");
   Serial.println("  W watchdog stall test (resets the device) | u device status | P power / board-IO monitor 30 s");
+  if (AURALIS_BLE_ENABLED) Serial.println("  k BLE communication record | K open the BLE pairing window (120 s)");
 }
 
 void diagSetup() {          // the alert pin (if any) was already driven LOW by setup()
@@ -750,6 +751,7 @@ void diagSetup() {          // the alert pin (if any) was already driven LOW by 
   reliabilityInit();
   revcHardwareInit();
   sensorsOk = sensorsInit();
+  BLE_ONLY(bleStart(bootId));                         // BLE builds: same link as the normal build (records flagged diag)
   emitIdentity();
   emitMemory("boot");
   eda_tick_reset(&edaClock, EDA_TICK_US);
@@ -798,8 +800,34 @@ static void powerMonitor() {
   Serial.printf("Power monitor: %lu records\n", (unsigned long)n);
 }
 
+#if AURALIS_BLE_ENABLED
+// 'k': communication counters and memory in one record (runtime heap is the BLE stack's main unknown).
+static void emitBleRecord() {
+  const blk_counters &c = BLE_LINK.c;
+  dv_begin(&dvo, "ble_status");
+  dv_s(&dvo, "state", BLK_STATE_NAMES[BLE_LINK.state]); dv_i(&dvo, "protocol_major", BLP_PROTO_MAJOR);
+  dv_i(&dvo, "protocol_minor", BLP_PROTO_MINOR); dv_u(&dvo, "session_id", BLE_LINK.session_id);
+  dv_u(&dvo, "mtu", BLE_LINK.mtu); dv_b(&dvo, "subscribed", BLE_LINK.subscribed); dv_b(&dvo, "encrypted", BLE_LINK.encrypted);
+  dv_b(&dvo, "bonded", BLE_LINK.bonded); dv_b(&dvo, "mitm", BLE_LINK.mitm); dv_b(&dvo, "pairing_window", BLE_LINK.pair_open);
+  dv_i(&dvo, "bonds", bleBondCount());
+  dv_u(&dvo, "connections", c.connections); dv_u(&dvo, "disconnections", c.disconnections);
+  dv_u(&dvo, "messages_sent", c.messages_sent); dv_u(&dvo, "fragments_sent", c.fragments_sent);
+  dv_u(&dvo, "tx_failures", c.tx_failures); dv_u(&dvo, "tx_retries", c.tx_retries); dv_u(&dvo, "messages_aborted", c.messages_aborted);
+  dv_u(&dvo, "congestion_events", c.congestion_events); dv_u(&dvo, "credit_timeouts", c.credit_timeouts);
+  dv_u(&dvo, "dropped_superseded", c.dropped_superseded); dv_u(&dvo, "dropped_stale", c.dropped_stale);
+  dv_u(&dvo, "dropped_queue_full", c.dropped_queue_full); dv_u(&dvo, "dropped_no_session", c.dropped_no_session);
+  dv_u(&dvo, "queue_high_water", c.queue_high_water); dv_u(&dvo, "protocol_errors", c.protocol_errors);
+  dv_u(&dvo, "security_failures", c.security_failures); dv_u(&dvo, "unauthorized_requests", c.unauthorized_requests);
+  dv_u(&dvo, "inbox_overflows", c.inbox_overflows);
+  dv_u(&dvo, "free_heap", ESP.getFreeHeap()); dv_u(&dvo, "min_free_heap", ESP.getMinFreeHeap());
+  dv_u(&dvo, "largest_free_block", ESP.getMaxAllocHeap()); dv_u(&dvo, "link_struct_bytes", (uint32_t)sizeof BLE_LINK);
+  dv_end(&dvo);
+}
+#endif
+
 void diagLoop() {
   setAlertOutput(false);
+  BLE_ONLY(bleService());                             // idle between commands: the link keeps advertising / serving
   if (!readLine()) { delay(5); return; }
   const char *arg = lineBuf + 1; while (*arg == ' ') arg++;
   long f = 0;
@@ -824,6 +852,10 @@ void diagLoop() {
     case 'W': testWatchdogStall(); break;
     case 'u': emitDeviceStatus(millis()); break;
     case 'P': powerMonitor(); break;
+#if AURALIS_BLE_ENABLED
+    case 'k': emitBleRecord(); break;
+    case 'K': bleOpenPairing(); break;
+#endif
     default: Serial.println("unknown command (h for help)");
   }
   if (liveActive) { liveActive = false; watchdogStop(); }   // the progress watchdog belongs to live runs only

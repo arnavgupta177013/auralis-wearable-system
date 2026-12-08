@@ -1,0 +1,6 @@
+# Only the radio transport (auralis_ble/bleak_transport.py: "scan" and "connect") needs a third-party package.
+# The decoder, session handling, simulated transport, vectors check and all repository tests use the standard
+# library only. Install into an isolated virtual environment (see README.md), never into a shared one.
+# Pinned version; installed in an isolated environment and checked against a fake client (tests/test_bleak_adapter.py,
+# 2026-12-09); never run against a device in this work.
+bleak==0.22.3

@@ -5,11 +5,13 @@ Each entry below injects one deliberate defect into a COPY of firmware/esp32/aur
 build folder) and recompiles test/pipeline_unit_tests.c (pipeline mutants), test/reliability_tests.c (reliability,
 alert-management, progress-watchdog and power-interlock mutants, the "R" list), test/perfboard_tests.c (Rev C
 excitation, conversion, power-safety and board-I/O mutants, the "P" list) or the sketch's actuator glue in
-test/actuator_glue_host.cpp under the confirmed Rev C motor configuration (PWM backend, the "G" list). Every mutant
+test/actuator_glue_host.cpp under the confirmed Rev C motor configuration (PWM backend, the "G" list) or
+test/ble_tests.c (BLE framing, reassembly, record null rules, link security, command authorization, queue bounds and
+session handling, the "B" list). Every mutant
 must make at least one check fail ("KILLED"); a "SURVIVED" mutant means the tests cannot see that defect. A mutant that
 does not compile is reported as COMPILE ERROR and counted as surviving (never as a kill).
 
-    python -m tests.embedded_mutation_check [all | pipeline | reliability | perfboard | glue]
+    python -m tests.embedded_mutation_check [all | pipeline | reliability | perfboard | glue | ble]
 """
 import shutil, sys, subprocess
 from pathlib import Path
@@ -111,6 +113,46 @@ G = [
  ("auralis_model_d.ino", "  if (rc != ESP_OK) return rc;\n  return ledc_update_duty(", "  return ledc_update_duty(", "pwm_duty_error_ignored"),
  ("auralis_model_d.ino", "  int rc = ledc_timer_config(&t);\n  if (rc != ESP_OK) return rc;", "  int rc = ledc_timer_config(&t);", "pwm_timer_error_ignored"),
 ]
+B = [   # BLE protocol / link / records (test/ble_tests.c)
+ ("ble_protocol.h", "if ((uint32_t)out->body_len + BLP_MSG_OVERHEAD != len) return BLP_E_LENGTH;", "", "length_validation_removed"),
+ ("ble_protocol.h", "if (out->major != BLP_PROTO_MAJOR) return BLP_E_VERSION;", "", "major_version_not_checked"),
+ ("ble_protocol.h", "if (blp_crc16(m, (uint32_t)len - 2u) != crc) return BLP_E_CRC;", "(void)crc;", "crc_not_checked"),
+ ("ble_protocol.h", "if (cnt == 0 || cnt > BLP_MAX_FRAGMENTS || idx >= cnt) return blp__reasm_fail(r, BLP_E_COUNT_FIELD);", "if (cnt == 0) return blp__reasm_fail(r, BLP_E_COUNT_FIELD);", "fragment_bounds_not_checked"),
+ ("ble_protocol.h", "if (total > r->cap) return blp__reasm_fail(r, BLP_E_OVERSIZE);", "", "declared_length_trusted"),
+ ("ble_protocol.h", "        return blp__reasm_fail(r, idx != r->next ? BLP_E_ORDER : BLP_E_COUNT_FIELD);", "        (void)0;", "fragment_order_not_checked"),
+ ("ble_protocol.h", "        return blp__reasm_fail(r, BLP_E_CONFLICT);", "        return BLP_OK;", "conflicting_duplicate_accepted"),
+ ("ble_protocol.h", "if (last != (r->len == r->total)) return blp__reasm_fail(r, BLP_E_LENGTH);", "", "early_end_not_checked"),
+ ("ble_protocol.h", "if (r->active && (uint32_t)(now_ms - r->last_ms) >= r->timeout_ms)", "if (r->active && (uint32_t)(now_ms - r->last_ms) >= 0xFFFFFFFFu)", "reassembly_timeout_removed"),
+ ("ble_protocol.h", "return (uint16_t)(att_mtu - 3u - BLP_FRAG_HDR);", "return (uint16_t)(att_mtu - 3u);", "fragment_exceeds_att_payload"),
+ ("ble_protocol.h", "    if (!isfinite(f)) u = BLP_NAN_BITS; else memcpy(&u, &f, 4);", "    memcpy(&u, &f, 4); if (!isfinite(f)) u = 0;", "missing_value_sent_as_zero"),
+ ("ble_records.h", "blp_f32(&w, valid ? st->logit : NAN);", "blp_f32(&w, st->logit);", "score_sent_for_withheld_window"),
+ ("ble_records.h", "blp_u8(&w, blr__tri(valid, st->window_alert));", "blp_u8(&w, st->window_alert ? 1u : 0u);", "decision_sent_for_withheld_window"),
+ ("ble_records.h", "if (rm->power_inhibit != wt->power) {", "if (0) {", "power_interlock_event_missing"),
+ ("ble_link.h", "    if (!l->encrypted) { l->c.unauthorized_requests++; return; }", "", "unencrypted_write_accepted"),
+ ("ble_link.h", "int ready = l->connected && blk__link_authorized(l) && l->subscribed;", "int ready = l->connected && l->subscribed;", "transmit_before_encryption"),
+ ("ble_link.h", "if (!(e->value & BLK_AUTH_SC)) { l->c.security_failures++; blk__disconnect_now(l); break; }", "", "legacy_pairing_accepted"),
+ ("ble_link.h", "if (l->connected && !l->encrypted && (uint32_t)(now_ms - l->connected_ms) >= BLK_SECURE_TIMEOUT_MS) {", "if (0) {", "unencrypted_connection_kept"),
+ ("ble_link.h", "    if (blp_cmd_is_prohibited(c->cmd)) r = BLP_RES_PROHIBITED;", "    if (blp_cmd_is_prohibited(c->cmd)) r = l->hal.execute(l->hal.ctx, c->cmd, detail);", "prohibited_command_executed"),
+ ("ble_link.h", "if (!l->state_commands_enabled) r = BLP_RES_DISABLED_IN_CONFIGURATION;", "if (0) r = BLP_RES_DISABLED_IN_CONFIGURATION;", "state_command_configuration_ignored"),
+ ("ble_link.h", "        else if (!(l->bonded && l->mitm)) r = BLP_RES_REQUIRES_AUTHENTICATED_PAIRING;\n", "", "state_command_without_mitm"),
+ ("ble_link.h", "        else if (l->state_cmd_seen && (uint32_t)(now_ms - l->last_state_cmd_ms) < BLK_STATE_CMD_MIN_MS) { l->c.rate_limited++; r = BLP_RES_RATE_LIMITED; }\n", "", "state_command_interval_removed"),
+ ("ble_link.h", "if (l->tokens_ms < BLK_RATE_REFILL_MS) { l->c.rate_limited++; return BLP_RES_RATE_LIMITED; }", "", "command_rate_limit_removed"),
+ ("ble_link.h", "if (l->dup_req[i] == c->request_id && l->dup_cmd[i] == c->cmd)", "if (0)", "duplicate_request_reexecuted"),
+ ("ble_link.h", "if (l->cq_n >= BLK_CMDQ) { blk__respond(l, c.request_id, c.cmd, BLP_RES_BUSY, 0, now_ms); return; }", "if (l->cq_n >= BLK_CMDQ) return;", "busy_not_reported"),
+ ("ble_link.h", "for (int i = 0; i < BLK_CMDS_PER_PASS && l->cq_n && l->rs_n < BLK_RSQ; i++) {", "for (int i = 0; i < BLK_CMDS_PER_PASS && l->cq_n; i++) {", "executed_command_response_dropped"),
+ ("ble_link.h", "    if (l->ev_n >= BLK_EVQ) { l->c.dropped_queue_full++; return 0; }", "    if (l->ev_n >= BLK_EVQ) { l->ev_n--; }", "event_queue_unbounded_or_uncounted"),
+ ("ble_link.h", "if ((uint32_t)(now_ms - s->created_ms) > BLK_INFERENCE_MAX_AGE_MS) { l->c.dropped_stale++; continue; }", "", "stale_inference_sent"),
+ ("ble_link.h", "    if (!l->last_inf_len || (uint32_t)(now_ms - l->last_inf_ms) > BLK_INFERENCE_MAX_AGE_MS) return;", "    (void)now_ms; if (!l->last_inf_len) return;", "stale_snapshot_queued_at_session_start"),
+ ("ble_link.h", "        if (!l->connected || e->conn != l->conn) break;\n        if (!e->flag)", "        if (!l->connected) break;\n        if (!e->flag)", "auth_outcome_not_bound_to_connection"),
+ ("ble_link.h", "    if (l->cur_active && l->cur_next > 0 && (uint32_t)(now_ms - l->cur_last_ms) >= BLK_TX_FRAGMENT_GAP_MS) {", "    if (0) {", "stalled_message_finished_after_client_timeout"),
+ ("ble_link.h", "        if (!e->flag) {                                   /* the stack did not send a fragment", "        if (0) {                                   /* the stack did not send a fragment", "failed_completion_ignored"),
+ ("ble_link.h", "        if (!l->connected || e->conn != l->conn) break;\n        if (l->credits < BLK_TX_CREDITS) l->credits++;", "        if (l->credits < BLK_TX_CREDITS) l->credits++;", "completion_of_other_connection_applied"),
+ ("ble_link.h", "    if (!l->session_active) return;\n    blk__clear_session_data(l);\n", "    if (!l->session_active) return;\n", "session_end_keeps_pending_work"),
+ ("ble_link.h", "    l->ev_missed += l->ev_n;\n", "", "undelivered_events_not_reported"),
+ ("ble_link.h", "    l->cq_n = 0; l->cq_head = 0; l->dup_n = 0; l->dup_next = 0;", "    l->dup_n = 0; l->dup_next = 0;", "pending_command_survives_disconnect"),
+ ("ble_link.h", "            l->c.second_client_rejections++;\n            if (l->hal.disconnect) l->hal.disconnect(l->hal.ctx, e->conn);\n            break;", "            l->c.second_client_rejections++;", "second_client_replaces_first"),
+ ("ble_link.h", "        if (l->congested || l->credits == 0) return;", "        if (l->congested) return;", "credit_limit_ignored"),
+]
 GLUE_DEFINES = ("ARDUINO_XIAO_ESP32C3", "AURALIS_HW_REVC=1", "AURALIS_DIAGNOSTIC_BUILD=0", "AURALIS_REVC_WIRING_CONFIRMED=1",
                 "AURALIS_REVC_POWER_SENSE_CONFIRMED=1", "AURALIS_REVC_MOTOR_CONFIRMED=1", "AURALIS_REVC_MOTOR_PWM_HZ=1000",
                 "AURALIS_REVC_MOTOR_DUTY_PERMILLE=650")    # compile-only values, not approved
@@ -119,11 +161,12 @@ GLUE_SCENARIOS = ("normal", "create_fail", "start_fail", "stop_fail", "stop_not_
                   "pwm_timer_config_fail", "pwm_channel_config_fail", "pwm_duty_fail")
 FW = EB.FIRMWARE
 survived = []
-only = sys.argv[1] if len(sys.argv) > 1 else "all"           # all | pipeline | reliability | perfboard | glue
+only = sys.argv[1] if len(sys.argv) > 1 else "all"           # all | pipeline | reliability | perfboard | glue | ble
 jobs = ([(e, "pipeline_unit_tests.c") for e in M] if only in ("all", "pipeline") else []) + \
        ([(e, "reliability_tests.c") for e in R] if only in ("all", "reliability") else []) + \
        ([(e, "perfboard_tests.c") for e in P] if only in ("all", "perfboard") else []) + \
-       ([(e, "glue") for e in G] if only in ("all", "glue") else [])
+       ([(e, "glue") for e in G] if only in ("all", "glue") else []) + \
+       ([(e, "ble_tests.c") for e in B] if only in ("all", "ble") else [])
 for i, ((f, old, new, name), test) in enumerate(jobs):
     d = SCR / f"m{i}"
     if d.exists(): shutil.rmtree(d)

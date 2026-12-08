@@ -24,6 +24,12 @@ Standing rules for all work in this folder.
     inverted for the documented node placement (firmware uses the divider derivation; placement to be confirmed).
     Host-tested and compile-verified only; no worn or person-connected USB-powered testing.
     `documentation/system-architecture/perfboard-rev-c-hardware-integration.md`; tests `tests/test_perfboard_hardware.py`.
+  - BLE communication (protocol v1.0; off by default, `firmware_build.py --ble`): read-only telemetry / device status /
+    events over an LE Secure Connections Just Works link (encrypted, NOT MITM-protected); state-changing commands
+    refused by default, prohibited commands always refused; BLE never touches the actuator, GPIO, watchdog or safety
+    state. Host-tested and compile-verified only (radio, pairing, throughput NOT RUN). Not supported in the DevKit
+    diagnostic build (DRAM). `documentation/system-architecture/ble-communication-protocol.md`;
+    client `software/ble-reference-client/`; tests `tests/test_ble_communication.py`.
   Details: "Hardware and paper alignment".
 - Goal: a stress detection model trained on public WESAD wrist (Empatica E4) data, later deployed on the ESP32-C3
   (XIAO perfboard; backup: ESP32 DevKit). Frozen Model D is unchanged by the hardware target.

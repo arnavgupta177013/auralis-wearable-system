@@ -7,6 +7,8 @@
     python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_revc --define AURALIS_REVC_WIRING_CONFIRMED=1
                                                      # explicit compile-only override: build/custom/<board>,
                                                      # recorded as "explicit_override" in the manifest
+    python firmware/esp32/tools/firmware_build.py --ble                   # BLE communication compiled in (AURALIS_BLE_ENABLED=1)
+                                                     # into build/<board>-ble; the default builds stay BLE-free
     python firmware/esp32/tools/firmware_build.py --digest                # print the source digest only
     python firmware/esp32/tools/firmware_build.py --list-ports            # arduino-cli board list (read-only)
     python firmware/esp32/tools/firmware_build.py --print-upload-command --mode diagnostic --port COM5
@@ -293,6 +295,29 @@ def count_warnings(text: str) -> list:
     return [ln for ln in text.splitlines() if WARNING_RE.search(ln)]
 
 
+def classify_warnings(lines, sketch: Path = SKETCH) -> dict:
+    """Splits warning lines into project (sketch folder) and third-party (core, bundled libraries). Every warning
+    still fails the build; the split only says where it came from."""
+    key = str(sketch).replace("\\", "/").lower()
+    proj = [ln for ln in lines if key in ln.replace("\\", "/").lower() or "auralis_model_d.ino" in ln.lower()]
+    return {"project": len(proj), "third_party": len(lines) - len(proj)}
+
+
+BLE_DEFINE = "AURALIS_BLE_ENABLED=1"
+
+
+def ble_configuration(enabled: bool, protocol_text: str, core_version: str) -> dict:
+    """Manifest block describing the BLE configuration (values read from ble_protocol.h, never assumed)."""
+    major = int(re.search(r"#define BLP_PROTO_MAJOR\s+(\d+)", protocol_text).group(1))
+    minor = int(re.search(r"#define BLP_PROTO_MINOR\s+(\d+)", protocol_text).group(1))
+    state_cmd = int(re.search(r"#define AURALIS_BLE_STATE_COMMANDS\s+(\d+)", protocol_text).group(1))
+    return {"ble_enabled": enabled, "protocol_version": f"{major}.{minor}",
+            "stack": "Bluedroid via the ESP32 Arduino core's bundled BLE library" if enabled else None,
+            "library_version": core_version if enabled else None,
+            "state_commands_default": bool(state_cmd),
+            "security": "LE Secure Connections, bonded, Just Works (encrypted; no MITM protection)" if enabled else None}
+
+
 def parse_sizes(text: str) -> dict:
     out = {}
     for k, rx in SIZE_RE.items():
@@ -316,16 +341,17 @@ def firmware_version(identity_text: str) -> str:
     return re.search(r'#define AURALIS_FIRMWARE_VERSION\s+"([^"]+)"', identity_text).group(1)
 
 
-def build_dir(board: str, mode: str, custom: bool = False) -> Path:
-    """Build folder; explicit overrides build into custom/<board> so they never replace the default artifacts."""
-    return (BUILD_ROOT / "custom" if custom else BUILD_ROOT) / board / mode
+def build_dir(board: str, mode: str, custom: bool = False, ble: bool = False) -> Path:
+    """Build folder; explicit overrides build into custom/<board> so they never replace the default artifacts;
+    BLE builds go to <board>-ble so the BLE-free default artifacts stay untouched."""
+    return (BUILD_ROOT / "custom" if custom else BUILD_ROOT) / (board + ("-ble" if ble else "")) / mode
 
 
-def upload_command(cli: str, config, board: str, mode: str, port: str) -> list:
+def upload_command(cli: str, config, board: str, mode: str, port: str, ble: bool = False) -> list:
     cmd = [cli]
     if config:
         cmd += ["--config-file", str(config)]
-    return cmd + ["upload", "--fqbn", fqbn(board), "--port", port, "--input-dir", str(build_dir(board, mode)),
+    return cmd + ["upload", "--fqbn", fqbn(board), "--port", port, "--input-dir", str(build_dir(board, mode, ble=ble)),
                   str(SKETCH)]
 
 
@@ -456,8 +482,9 @@ def source_date_epoch() -> int:
     return int(out) if out.isdigit() else 0
 
 
-def compile_mode(cli, config, board, mode, digest32, pins, probe, clean=False, epoch=0, defines=(), custom=False) -> dict:
-    out_dir = build_dir(board, mode, custom)
+def compile_mode(cli, config, board, mode, digest32, pins, probe, clean=False, epoch=0, defines=(), custom=False,
+                 ble=False) -> dict:
+    out_dir = build_dir(board, mode, custom, ble)
     cmd = cli_base(cli, config) + ["compile", "--fqbn", fqbn(board), "--warnings", "all", "--build-path", str(out_dir),
                                    "--build-property", f"build.defines={build_defines(mode, digest32, defines)}"]
     cmd += (["--clean"] if clean else []) + [str(SKETCH)]
@@ -466,7 +493,7 @@ def compile_mode(cli, config, board, mode, digest32, pins, probe, clean=False, e
     warnings = count_warnings(text)
     res = {"mode": mode, "defines": build_defines(mode, digest32, defines), "clean": clean, "source_date_epoch": epoch,
            "returncode": r.returncode,
-           "warnings": len(warnings), "warning_lines": warnings[:50], **parse_sizes(text),
+           "warnings": len(warnings), "warning_classes": classify_warnings(warnings), "warning_lines": warnings[:50], **parse_sizes(text),
            "actuator": actuator_state(mode, pins, probe), "actuator_config": actuator_config(mode, pins, probe)}
     if r.returncode != 0:
         res["error_tail"] = text[-4000:]
@@ -489,14 +516,18 @@ def main(argv=None) -> int:
     ap.add_argument("--port", default="<PORT>")
     ap.add_argument("--clean", action="store_true", help="rebuild everything (core included) from scratch")
     ap.add_argument("--allow-toolchain-mismatch", action="store_true")
+    ap.add_argument("--ble", action="store_true",
+                    help="compile the BLE communication subsystem in (AURALIS_BLE_ENABLED=1); builds into <board>-ble")
     ap.add_argument("--define", action="append", default=[], metavar="AURALIS_NAME=INT",
                     help="explicit compile-only override (e.g. a confirmation flag); builds into custom/<board>")
     a = ap.parse_args(argv)
     for x in a.define:
         if not DEFINE_RE.match(x):
             ap.error(f"--define must be AURALIS_NAME=integer, got {x!r}")
+        if x.startswith("AURALIS_BLE_ENABLED="):
+            ap.error("use --ble instead of --define AURALIS_BLE_ENABLED=...")
     custom = bool(a.define)
-    defines = board_defines(a.board, a.define)
+    defines = board_defines(a.board, ([BLE_DEFINE] if a.ble else []) + a.define)
 
     files = source_files()
     digest, per_file = source_digest(files)
@@ -515,7 +546,7 @@ def main(argv=None) -> int:
         if custom:
             print("# refused: explicit-override builds are compile-only and have no upload command")
             return 2
-        print(" ".join(f'"{c}"' if " " in str(c) else str(c) for c in upload_command(cli, config, a.board, mode, a.port)))
+        print(" ".join(f'"{c}"' if " " in str(c) else str(c) for c in upload_command(cli, config, a.board, mode, a.port, a.ble)))
         return 0
 
     tc = toolchain_info(cli, config, a.board)
@@ -547,6 +578,7 @@ def main(argv=None) -> int:
         "configuration": {"kind": "explicit_override" if custom else "default", "board_defines": board_defines(a.board),
                           "overrides": list(a.define),
                           "note": "explicit overrides are compile-only checks; they confirm no hardware"},
+        "communication": ble_configuration(a.ble, (SKETCH / "ble_protocol.h").read_text(encoding="utf-8"), tc.get("core_version")),
         "hardware": hardware_probe(gxx, board_macro, defines, pmode),
         "source_digest": digest, "source_digest32": digest32, "source_files": per_file,
         "model": {"config": "D", "features": ["hr_mean", "eda_slope_rel", "scr_count_rel"], "window_s": 30, "step_s": 5,
@@ -571,25 +603,27 @@ def main(argv=None) -> int:
     for mode in modes:
         print(f"compiling {mode} ...", flush=True)
         mprobe = actuator_probe(gxx, board_macro, a.board, defines, mode) if mode == "diagnostic" else probe
-        b = compile_mode(cli, config, a.board, mode, digest32, pins, mprobe, a.clean, epoch, defines, custom)
+        b = compile_mode(cli, config, a.board, mode, digest32, pins, mprobe, a.clean, epoch, defines, custom, a.ble)
         if b["returncode"] == 0:
-            b["model_symbols"] = nm_model_symbols(gcc, build_dir(a.board, mode, custom) / "auralis_model_d.ino.elf")
+            b["model_symbols"] = nm_model_symbols(gcc, build_dir(a.board, mode, custom, a.ble) / "auralis_model_d.ino.elf")
         b["hardware"] = hardware_probe(gxx, board_macro, defines, mode)
         manifest["builds"][mode] = b
         state = "OK" if b["returncode"] == 0 and b["warnings"] == 0 else "FAILED"
         ok &= state == "OK"
-        print(f"  {mode}: {state}, warnings {b['warnings']}, flash {b.get('flash_bytes')} / {b.get('flash_max_bytes')} B, "
+        print(f"  {mode}: {state}, warnings {b['warnings']} (project {b['warning_classes']['project']}, "
+              f"third-party {b['warning_classes']['third_party']}), flash {b.get('flash_bytes')} / {b.get('flash_max_bytes')} B, "
               f"static RAM {b.get('ram_bytes')} / {b.get('ram_max_bytes')} B")
         print(f"  {mode} actuator: {b['actuator']}")
         for w in b["warning_lines"][:10]:
             print("   ", w)
         if b["returncode"] != 0:
             print(b.get("error_tail", ""))
-    out = build_dir(a.board, "normal", custom).parent / "build_manifest.json"
+    out = build_dir(a.board, "normal", custom, a.ble).parent / "build_manifest.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     if a.mode != "both" and out.is_file():                 # keep the other build's entry
         old = json.loads(out.read_text(encoding="utf-8"))
-        if old.get("source_digest") == digest and old.get("configuration") == manifest["configuration"]:
+        if (old.get("source_digest") == digest and old.get("configuration") == manifest["configuration"]
+                and old.get("communication") == manifest["communication"]):
             manifest["builds"] = {**old.get("builds", {}), **manifest["builds"]}
     out.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"source digest {digest32}; manifest {out.relative_to(ROOT)}")

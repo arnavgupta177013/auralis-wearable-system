@@ -53,6 +53,13 @@
   inhibits alerts until cleared. A STATUS line is printed on every state change.
   Serial commands:  c = recalibrate   z = redo the zero step (restarts the pipeline)   d = dismiss the active alert
                     s = status        L = clear a latched fault                         v = toggle CSV output
+                    BLE builds only:  b = open the 120 s pairing window   B = remove all bonds   n = BLE status
+
+  BLE (optional, firmware_build.py --ble; AURALIS_BLE_ENABLED=1): peripheral with one versioned GATT service
+  (ble_protocol.h wire format, ble_records.h record mapping, ble_link.h session / security / scheduling,
+  ble_transport_esp32.h Bluedroid glue). It only transmits copies of the records this sketch already produces and
+  accepts read-only queries; it never drives an output, never feeds the watchdog and is not needed for safe local
+  operation. Specification: documentation/system-architecture/ble-communication-protocol.md
 
   Two builds of this one sketch (firmware/esp32/tools/firmware_build.py; see README.md in this folder):
     normal       (default)                     the behaviour above
@@ -86,6 +93,13 @@
 #include "power_safety.h"
 #include "status_indicator.h"
 #include "event_button.h"
+#include "ble_protocol.h"
+#if AURALIS_BLE_ENABLED
+#include "ble_transport_esp32.h"
+#define BLE_ONLY(x) x
+#else
+#define BLE_ONLY(x)
+#endif
 #if AURALIS_HW_REVC
 #include "driver/gpio.h"
 #include "driver/ledc.h"
@@ -434,6 +448,10 @@ static void powerService(int64_t now) {
   return si_select(REL.power_inhibit, fault, (int)REL.state);
 }
 
+#if AURALIS_BLE_ENABLED
+[[maybe_unused]] static void bleOnButton(const eb_event &e);
+#endif
+
 // Status LED and event button (Rev C, confirmed only). Non-blocking; at most EB_QUEUE events printed per pass.
 static void boardIoService() {
   uint32_t ms = millis();
@@ -446,8 +464,11 @@ static void boardIoService() {
     lastBtnMs = ms;
     eb_sample(&BTN, digitalRead(AURALIS_PIN_BUTTON) == LOW, ms);
     eb_event e;
-    while (eb_pop(&BTN, &e)) Serial.printf("EVENT button %s seq %lu t_ms %lu\n", e.kind == EB_PRESS ? "press" : "release",
-                                           (unsigned long)e.seq, (unsigned long)e.t_ms);
+    while (eb_pop(&BTN, &e)) {
+      Serial.printf("EVENT button %s seq %lu t_ms %lu\n", e.kind == EB_PRESS ? "press" : "release",
+                    (unsigned long)e.seq, (unsigned long)e.t_ms);
+      BLE_ONLY(bleOnButton(e));                        // generic event only: no command semantics
+    }
   }
 #endif
   (void)ms;
@@ -832,7 +853,155 @@ void printIdentity() {
   Serial.println("*** BENCH-ONLY EXCITATION CONFIGURATION: resistor fixtures only. NEVER connect a person. ***");
 #endif
 #endif
+  Serial.printf("BLE %s (protocol %d.%d; state-changing BLE commands %s)\n", AURALIS_BLE_ENABLED ? "compiled in" : "not compiled in",
+                BLP_PROTO_MAJOR, BLP_PROTO_MINOR, AURALIS_BLE_STATE_COMMANDS ? "need a MITM-authenticated bond" : "disabled");
 }
+
+// ------------------------------------------------------------------ BLE communication (AURALIS_BLE_ENABLED, both builds)
+// Producer side of ble_link.h. Every value is copied from the records above (inference status, reliability manager,
+// alert manager, watchdog, power interlock, hardware object): no measurement, decision or output is made here.
+#if AURALIS_BLE_ENABLED
+static blr_watch bleWatch;
+static long bleLastWindow = -1;                       // window index of the latest published window (-1 = none)
+static uint32_t bleBootId = 0;
+
+// Hardware object: the same expressions as the serial device-status record (diagnostic_firmware.h fillHwStatus).
+static void bleFillHw(blr_hw_status *h) {
+  memset(h, 0, sizeof *h);
+  h->board = AURALIS_BOARD_ID; h->hw_revision = AURALIS_HW_REVISION; h->pin_profile = AURALIS_PIN_PROFILE;
+  h->pins_confirmed = AURALIS_PINS_CONFIRMED;
+  h->perm_eda_excitation = AURALIS_REVC_EXCITATION_PERMITTED; h->perm_finger_eda = AURALIS_REVC_FINGER_PERMITTED;
+  h->perm_power_sense = AURALIS_REVC_POWER_SENSE; h->perm_status_led = AURALIS_PIN_STATUS_LED >= 0;
+  h->perm_motor = AURALIS_ACTUATOR_ENABLED && AURALIS_ACTUATOR_PWM; h->bench_only = AURALIS_REVC_BENCH_ONLY;
+  h->eda_topology = AURALIS_EDA_SWITCHED ? "switched" : "fixed_divider";
+  h->excitation_state = AURALIS_EDA_SWITCHED ? EDX_CHANNEL_NAMES[EXC.active] : "not_present";
+  h->excitation_fault = EDX_FAULT_NAMES[EXC.fault]; h->excitation_selects = EXC.selects; h->excitation_discarded = EXC.discarded;
+  h->wrist_last_valid = wristLastValid;
+  h->finger_status = !AURALIS_EDA_SWITCHED ? "not_present" : AURALIS_REVC_FINGER_PERMITTED ? "disabled_acquisition_budget" : "not_permitted";
+  h->power_sensed = AURALIS_REVC_POWER_SENSE;
+  h->usb = AURALIS_REVC_POWER_SENSE ? PS_USB_NAMES[PWR.usb] : "not_sensed";
+  h->battery_mv = (AURALIS_REVC_POWER_SENSE && PWR.batt_have) ? (long)PWR.batt_filtered_mv : -1;
+  h->battery_state = AURALIS_REVC_POWER_SENSE ? ps_battery_state(&PWR) : "not_sensed";
+  h->interlock_active = REL.power_inhibit; h->interlock_raw = AURALIS_HW_REVC ? PWR.reasons : 0u; h->interlock_epoch = PWR.epoch;
+  h->actuator_backend = PIN_ALERT < 0 ? "none" : AURALIS_ACTUATOR_PWM ? "pwm" : "gpio";
+  h->actuator_fault = actuatorFaultId();
+#if AURALIS_PIN_ALERT >= 0 && AURALIS_ACTUATOR_ENABLED && !AURALIS_DIAGNOSTIC_BUILD
+  h->actuator_configured = 1; h->cap_trips = ACT.cap_trips; h->stale_callbacks = ACT.stale_callbacks;
+#endif
+  h->led_pattern = AURALIS_PIN_STATUS_LED >= 0 ? SI_PATTERN_NAMES[statusLedPattern()] : "not_configured";
+  h->button_events = AURALIS_PIN_BUTTON >= 0 ? (long)BTN.seq : -1; h->button_stuck = BTN.stuck;
+}
+
+static void bleOfferStatus(int snapshot) {
+  uint32_t ms = millis();
+  blr_wdt_info wd;
+  wd.subscribed = wdtSubscribed ? 1 : 0;
+#ifdef CONFIG_ESP_TASK_WDT_TIMEOUT_S
+  wd.timeout_s = (long)CONFIG_ESP_TASK_WDT_TIMEOUT_S;
+#else
+  wd.timeout_s = -1;
+#endif
+  wd.reset_reason = resetReasonName(bootReason);
+  blr_diag_meas dm; dm.skin_temp_c = tempC; dm.supply_v = supplyV;
+  blr_hw_status hw; bleFillHw(&hw);
+  uint8_t body[BLP_MAX_BODY];
+  uint16_t n = blr_status_body(body, sizeof body, &REL, &IP, &AM, &PW, &wd, bleLastWindow, ms, &dm, &hw);
+  if (n) blk_offer_status(&BLE_LINK, body, n, snapshot, ms);
+}
+
+// Existing command paths only (the same calls as the serial 'c' and 'd' commands). Reached only when the link layer
+// has authorised a state-changing command, which requires AURALIS_BLE_STATE_COMMANDS=1 and a MITM-authenticated bond.
+static uint8_t bleExecute(void *, uint8_t cmd, uint8_t *detail) {
+  uint32_t ms = millis();
+  if (cmd == BLP_CMD_RECALIBRATE) {
+    rel_cmd_result r = rel_cmd_request_recalibration(&REL, &IP, ms);
+    *detail = (uint8_t)r;
+    Serial.printf("BLE recalibration request: %s\n", REL_CMD_NAMES[r]);
+    return r == REL_CMD_ACCEPTED ? BLP_RES_OK : BLP_RES_REFUSED_STATE;
+  }
+  if (cmd == BLP_CMD_DISMISS_ALERT) {
+    int ok = am_dismiss(&AM, ms);
+    *detail = ok ? 0 : 1;
+    Serial.printf("BLE alert dismissal: %s\n", ok ? "dismissed (cool-down follows)" : "no active alert");
+    return ok ? BLP_RES_OK : BLP_RES_REFUSED_STATE;
+  }
+  return BLP_RES_UNSUPPORTED_COMMAND;
+}
+static void bleStates(void *, uint8_t *rel, uint8_t *am) { *rel = (uint8_t)REL.state; *am = (uint8_t)AM.state; }
+
+[[maybe_unused]] static void bleOnButton(const eb_event &e) {
+  blr_event ev; ev.kind = BLP_EV_BUTTON; ev.a = e.kind; ev.b = 0; ev.detail = e.seq; ev.t_ms = e.t_ms;
+  blk_offer_event(&BLE_LINK, &ev, millis());
+}
+
+static void bleOpenPairing() {
+  if (!BLE_LINK.init_ok) { Serial.println("BLE: not running (initialisation failed or BLE disabled)"); return; }
+  blk_open_pairing_window(&BLE_LINK, millis());
+  Serial.println("BLE: pairing window open for 120 s (LE Secure Connections, Just Works: encrypted, NOT MITM-protected). "
+                 "Pair only in a controlled setting.");
+}
+
+static void blePrintStatus() {
+  const blk_counters &c = BLE_LINK.c;
+  Serial.printf("BLE %s | session %u mtu %u subscribed %u encrypted %u bonded %u mitm %u pairing %s | bonds %d\n",
+                BLK_STATE_NAMES[BLE_LINK.state], BLE_LINK.session_id, BLE_LINK.mtu, BLE_LINK.subscribed,
+                BLE_LINK.encrypted, BLE_LINK.bonded, BLE_LINK.mitm, BLE_LINK.pair_open ? "open" : "closed", bleBondCount());
+  Serial.printf("  connections %lu disconnections %lu sent %lu msgs / %lu frags, tx failures %lu, aborted %lu, dropped "
+                "superseded %lu stale %lu full %lu no-session %lu, queue hwm %lu, security failures %lu, unauthorized %lu, "
+                "protocol errors %lu, commands %lu ok / %lu refused\n",
+                (unsigned long)c.connections, (unsigned long)c.disconnections, (unsigned long)c.messages_sent,
+                (unsigned long)c.fragments_sent, (unsigned long)c.tx_failures, (unsigned long)c.messages_aborted,
+                (unsigned long)c.dropped_superseded, (unsigned long)c.dropped_stale, (unsigned long)c.dropped_queue_full,
+                (unsigned long)c.dropped_no_session, (unsigned long)c.queue_high_water, (unsigned long)c.security_failures,
+                (unsigned long)c.unauthorized_requests, (unsigned long)c.protocol_errors,
+                (unsigned long)c.commands_accepted, (unsigned long)c.commands_rejected);
+}
+
+// Called once in setup() before acquisition. A failure leaves the link in BLK_FAILED (no runtime retries): the
+// monitoring, alert and safety behaviour is then exactly that of a build without BLE.
+static void bleStart(uint32_t bootId) {
+  bleBootId = bootId;
+  blr_device_info d; memset(&d, 0, sizeof d);
+  d.diagnostic_build = AURALIS_DIAGNOSTIC_BUILD; d.security_level = BLP_SEC_LESC_JUST_WORKS_BONDED;
+  d.capabilities = BLP_CAP_INFERENCE | BLP_CAP_DEVICE_STATUS | BLP_CAP_HARDWARE_STATUS | BLP_CAP_EVENTS | BLP_CAP_COMM_DIAG |
+                   BLP_CAP_CMD_QUERY | BLP_CAP_SKIN_TEMP_UNCALIBRATED | BLP_CAP_SECURE_CONNECTIONS | BLP_CAP_BONDING_WINDOW |
+                   (mpuOk ? (uint32_t)BLP_CAP_MOTION_DIAG : 0u) | (AURALIS_REVC_POWER_SENSE ? (uint32_t)BLP_CAP_BATTERY_VOLTAGE : 0u) |
+                   (AURALIS_PIN_BUTTON >= 0 ? (uint32_t)BLP_CAP_EVENT_BUTTON : 0u);
+  // state-changing commands are advertised only if they could ever be accepted (never with Just Works pairing)
+  d.source_digest32 = AURALIS_SOURCE_DIGEST; d.model_digest = auralis_model_digest(); d.boot_id = bootId;
+  d.reset_reason = resetReasonName(bootReason); d.board = AURALIS_BOARD_ID; d.hw_revision = AURALIS_HW_REVISION;
+  d.pin_profile = AURALIS_PIN_PROFILE; d.fw_name = AURALIS_FIRMWARE_NAME; d.fw_version = AURALIS_FIRMWARE_VERSION;
+  d.model_config = AURALIS_MODEL_CONFIG; d.feature_spec = AURALIS_FEATURE_SPEC_VERSION;
+  d.window_s = AURALIS_WINDOW_S; d.step_s = AURALIS_STEP_S; d.status_period_s = BLK_STATUS_PERIOD_MS / 1000u;
+  d.diag_period_s = BLK_DIAG_PERIOD_MS / 1000u; d.cal_duration_s = AURALIS_CAL_DURATION_S;
+  uint8_t body[BLP_MAX_BODY], msg[BLP_MAX_MESSAGE];
+  uint16_t n = blr_info_body(body, sizeof body, &d);
+  uint16_t mlen = n ? blp_msg_build(msg, sizeof msg, BLP_T_DEVICE_INFO, AURALIS_DIAGNOSTIC_BUILD ? BLP_F_DIAG_BUILD : 0, millis(), body, n) : 0;
+  bool ok = mlen != 0 && bleTransportInit(msg, mlen);
+  blk_hal hal = {};
+  hal.adv_start = bleHalAdvStart; hal.notify = bleHalNotify; hal.disconnect = bleHalDisconnect;
+  hal.clear_subscription = bleHalClearSubscription; hal.lock = bleLock; hal.unlock = bleUnlock;
+  hal.execute = bleExecute; hal.states = bleStates; hal.ctx = nullptr;
+  blk_init(&BLE_LINK, &hal, ok, millis());
+  if (ok) blk_set_info(&BLE_LINK, body, n, millis());
+  Serial.printf("BLE: %s (protocol %d.%d, Bluedroid, core library BLE %s)%s\n", ok ? "advertising as \"" BLP_DEVICE_NAME "\"" : "INITIALISATION FAILED",
+                BLP_PROTO_MAJOR, BLP_PROTO_MINOR, ESP_ARDUINO_VERSION_STR,
+                ok ? "" : " - BLE stays off; monitoring and safety behaviour are unaffected");
+  if (!ok) Serial.printf("BLE: failed at initialisation step %lu\n", (unsigned long)bleInitStep);
+}
+
+// Every loop pass: link service (bounded), transition events, status refresh.
+static void bleService() {
+  uint32_t ms = millis();
+  blk_service(&BLE_LINK, ms);
+  if (!BLE_LINK.init_ok) return;
+  blr_event ev[BLR_WATCH_MAX];
+  int n = blr_watch_poll(&bleWatch, &REL, &AM, AURALIS_HW_REVC ? PWR.reasons : 0u,
+                         blp_code(BLP_ACT_FAULT_NAMES, 5, actuatorFaultId()), ms, ev);
+  for (int i = 0; i < n; i++) blk_offer_event(&BLE_LINK, &ev[i], ms);
+  if (n || blk_wants_status(&BLE_LINK)) bleOfferStatus(n == 0);
+}
+#endif
 
 // ------------------------------------------------------------------ sensors (both builds)
 // Returns false, after printing why, when a required sensor (MAX30100, ADS1115) is missing. The device does not halt:
@@ -884,6 +1053,11 @@ void handleCommand(char c, int64_t now) {
     if (r == REL_CMD_ACCEPTED) rel_reset_record_clear_consecutive(&resetRecord);
     Serial.printf("Clear latched fault: %s%s\n", REL_CMD_NAMES[r], r == REL_CMD_ACCEPTED ? " (a new calibration is required)" : "");
   }
+#if AURALIS_BLE_ENABLED
+  if (c == 'b') bleOpenPairing();
+  if (c == 'B') { int n = bleRemoveAllBonds(); Serial.printf("BLE: %d bond(s) removed\n", n); }
+  if (c == 'n') blePrintStatus();
+#endif
   if (c == 'v') { csvOut = !csvOut; Serial.printf("CSV output %s\n", csvOut ? "on" : "off");
                   if (csvOut) Serial.println("t_s,phase,cal_state,inference,reasons,hr_mean,eda_slope_rel,scr_count_rel,logit,"
                                              "window_alert,smoothed_alert,alert_state,actuator,ppg_quality,n_beats,eda_mean_uS,"
@@ -902,11 +1076,13 @@ void pushEdaSample(const eda_sample *e, int64_t t, const ip_ppg_status *ps) {
   rel_note_eda_sample(&REL, &IP, e->invalid == 0 && isfinite(e->conductance_us), ms);
   if (got) {
     DIAG(uint32_t pushUs = (uint32_t)(esp_timer_get_time() - t0));
+    BLE_ONLY(bleLastWindow = (long)st.window_index);
     rel_on_window(&REL, &IP, ps, &st, ms);
     am_context c = am_context_from(&REL, &IP);
     am_on_window(&AM, &c, &st, ms);
     report(st);
     reliabilityService(esp_timer_get_time());          // every window updates the actuator command
+    BLE_ONLY(blk_offer_inference(&BLE_LINK, &st, millis()));   // a copy of the published record; nothing waits
     DIAG(diagOnWindow(st, pushUs));
   }
 }
@@ -966,6 +1142,7 @@ void pipelineStep(bool readCommands) {
   edaTickStep(now);
   reliabilityService(esp_timer_get_time());            // every loop: loss detection, alert manager, actuator, watchdog
   boardIoService();                                    // Rev C status LED and event button (if confirmed)
+  BLE_ONLY(bleService());                              // bounded, non-blocking; last: acquisition is serviced first
 }
 
 // ------------------------------------------------------------------ setup / loop
@@ -986,6 +1163,7 @@ void setup() {
   reliabilityInit();
   revcHardwareInit();
   if (!sensorsInit()) Serial.println("Continuing: missing sensors are retried with back-off; no alert until all are healthy.");
+  BLE_ONLY(bleStart(esp_random()));                    // before acquisition starts; failure leaves BLE off only
   eda_tick_reset(&edaClock, EDA_TICK_US);
   startPipeline();
   sketchPhase = ZEROING; phaseStartUs = esp_timer_get_time();

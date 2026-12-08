@@ -34,14 +34,19 @@ compatibility is not physical validation. Full design, gating rules and verifica
 | `power_safety.h` | Rev C power interlock: USB detect (debounced, USB-host cross-check) and battery low-voltage inhibition with hysteresis; battery-only operation required |
 | `status_indicator.h` | Rev C status LED patterns (power inhibit > fault > reliability state) |
 | `event_button.h` | Rev C event button: debounced, bounded queue, held-at-boot and stuck detection; generic events without command semantics |
+| `ble_protocol.h` | BLE protocol v1.0: UUIDs, code tables, CRC-16, message framing, fragmentation, bounded reassembly, commands ([specification](../../../documentation/system-architecture/ble-communication-protocol.md)) |
+| `ble_records.h` | BLE message bodies built from the existing records (read-only, `const` inputs) and the state-transition detector for events |
+| `ble_link.h` | BLE connection / session state machine, bounded queues, scheduling, notification credits, command policy (no stack calls) |
+| `ble_transport_esp32.h` | **only with `AURALIS_BLE_ENABLED=1`**: GATT server, LE Secure Connections security, stack callbacks into the link's bounded inbox |
 | `firmware_identity.h` | firmware version, source digest (set by the build tool) and model digest (`f52d357a`) |
 | `diagnostic_firmware.h` | **diagnostic build only**: serial menu for verification, benchmarks, sensor diagnostics, physical faults and the soak run; actuator held off |
 | `device_verification.h` | **diagnostic build only** (and host test): parity harness, end-to-end synthetic scenarios, latency benchmarks, evidence records |
 | `device_reference_vectors.h` | **generated** synthetic reference vectors and scenarios (`src/device_reference_vectors.py`); no WESAD data |
-| `test/` | host programs: `perfboard_tests.c` (Rev C excitation, conversion, timing model, power interlock, LED, button, two-topology replay), `actuator_glue_host.cpp` (sketch actuator glue incl. the PWM backend), `reliability_tests.c` (reliability, alert-management, watchdog and power-interlock checks; device-status fixture), `pipeline_unit_tests.c` (synthetic unit checks), `pipeline_replay.c` (WESAD replay, emulated MAX30100 acquisition, peak ties), `harness.c` + `gen_and_compare.py` (front-end parity), `afe_test.c` (conversions), `device_verification_host.c` (host build of the device harness) |
+| `test/` | host programs: `perfboard_tests.c` (Rev C excitation, conversion, timing model, power interlock, LED, button, two-topology replay), `actuator_glue_host.cpp` (sketch actuator glue incl. the PWM backend), `ble_tests.c` (BLE protocol, reassembly, link, commands, integration; golden vectors and serial parity generators), `reliability_tests.c` (reliability, alert-management, watchdog and power-interlock checks; device-status fixture), `pipeline_unit_tests.c` (synthetic unit checks), `pipeline_replay.c` (WESAD replay, emulated MAX30100 acquisition, peak ties), `harness.c` + `gen_and_compare.py` (front-end parity), `afe_test.c` (conversions), `device_verification_host.c` (host build of the device harness) |
 
-All headers are plain C99 without Arduino code. **No third-party library**: the MAX30100, the ADS1115 and the MPU6500
-are read with `Wire`. MAX30100lib is no longer used: its FIFO read returned 0 samples once the 16-sample FIFO was full
+All headers are plain C99 without Arduino code (except `ble_transport_esp32.h`, the ESP32 BLE binding). **No
+third-party library**: the MAX30100, the ADS1115 and the MPU6500 are read with `Wire`. BLE (off by default; build with
+`firmware_build.py --ble`) uses only the BLE library bundled with the ESP32 Arduino core 3.1.3 (Bluedroid). MAX30100lib is no longer used: its FIFO read returned 0 samples once the 16-sample FIFO was full
 and so stalled permanently (seen on the bench on 2026-11-12), and it hid the overflow counter.
 
 ## Hardware assumed

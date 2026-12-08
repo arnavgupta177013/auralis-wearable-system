@@ -1,0 +1,75 @@
+{
+  "schema": "auralis.ble-gatt-registry",
+  "version": 1,
+  "protocol_version": "1.0",
+  "note": "Machine-readable registry of the AURALIS BLE peripheral. Values must equal firmware/esp32/auralis_model_d/ble_protocol.h (checked by tests/test_ble_communication.py). Specification: documentation/system-architecture/ble-communication-protocol.md.",
+  "advertising": {
+    "local_name": "Auralis",
+    "service_uuids": ["7a3e0001-5c2b-4f8e-9d61-2b4c8e1f9a70"],
+    "manufacturer_data": null,
+    "service_data": null,
+    "contains_physiological_data": false,
+    "contains_device_identifier": false,
+    "note": "advertising and scan response carry only the name and the service UUID; no score, alert, battery level, serial number or measurement"
+  },
+  "service": {
+    "uuid": "7a3e0001-5c2b-4f8e-9d61-2b4c8e1f9a70",
+    "name": "auralis",
+    "characteristics": [
+      {
+        "uuid": "7a3e0002-5c2b-4f8e-9d61-2b4c8e1f9a70",
+        "name": "info",
+        "properties": ["read"],
+        "permissions": ["read_encrypted"],
+        "value": "one complete DEVICE_INFO message (not fragmented)"
+      },
+      {
+        "uuid": "7a3e0003-5c2b-4f8e-9d61-2b4c8e1f9a70",
+        "name": "data",
+        "properties": ["notify"],
+        "permissions": ["read_encrypted"],
+        "cccd_permissions": ["read_encrypted", "write_encrypted"],
+        "value": "fragments of device -> client messages"
+      },
+      {
+        "uuid": "7a3e0004-5c2b-4f8e-9d61-2b4c8e1f9a70",
+        "name": "command",
+        "properties": ["write"],
+        "permissions": ["write_encrypted"],
+        "value": "fragments of client -> device COMMAND messages (at most 32 bytes per message)"
+      }
+    ]
+  },
+  "standard_services": {
+    "battery_service": "not exposed: the Battery Level characteristic is a percentage, and no validated battery percentage exists (battery_mv in DEVICE_STATUS is an uncalibrated ADC estimate)",
+    "device_information_service": "not exposed: identity and versions are in DEVICE_INFO (protocol, firmware, model digest, board, pin profile)"
+  },
+  "security": {
+    "pairing": "LE Secure Connections only, bonding, IO capability NoInputNoOutput (Just Works)",
+    "mitm_protection": false,
+    "pairing_window": "closed by default; opened locally on the device for 120 s (serial 'b' in the normal build, 'K' in the diagnostic build)",
+    "data_before_encryption": "none",
+    "state_changing_commands": "refused unless built with AURALIS_BLE_STATE_COMMANDS=1 AND the link is bonded with MITM protection (not possible on the current hardware)"
+  },
+  "message_types": {
+    "0x01": "device_info", "0x02": "inference", "0x03": "device_status", "0x04": "event", "0x05": "comm_diag",
+    "0x06": "session_start", "0x07": "cmd_response", "0x40": "command"
+  },
+  "minimum_body_bytes": {
+    "device_info": 45, "inference": 118, "device_status": 234, "event": 16, "comm_diag": 128, "session_start": 28,
+    "cmd_response": 8, "command": 3
+  },
+  "limits": {
+    "max_message_bytes": 320, "max_command_message_bytes": 32, "max_fragments": 20, "default_att_mtu": 23,
+    "requested_att_mtu": 247, "reassembly_timeout_ms": 2000
+  },
+  "commands": {
+    "0x01": {"name": "get_device_info", "class": "query"},
+    "0x02": {"name": "get_status", "class": "query"},
+    "0x03": {"name": "get_comm_diag", "class": "query"},
+    "0x04": {"name": "get_snapshot", "class": "query"},
+    "0x10": {"name": "recalibrate", "class": "state_changing"},
+    "0x11": {"name": "dismiss_alert", "class": "state_changing"},
+    "0x20-0x2F": {"name": "prohibited", "class": "prohibited", "note": "always refused, never executed"}
+  }
+}

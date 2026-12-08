@@ -482,6 +482,73 @@ Evidence files: the stage logs (`firmware/esp32/evidence/YYYY-MM-DD_revc_C<n>.lo
 `device_evidence.py --manifest firmware/esp32/build/xiao_esp32c3_revc/build_manifest.json`; the C0 measurement table;
 and the oscilloscope captures. Until each item has been run, it stays NOT RUN in the results template.
 
+## BLE communication (PROVISIONAL)
+
+Protocol and design: [ble-communication-protocol.md](../system-architecture/ble-communication-protocol.md).
+Nothing in this section has been run. Every result starts as **NOT RUN**.
+
+Rules for every BLE step:
+- Bench only. **No person connected** to the device at any time: no electrodes on skin, no finger on the PPG,
+  nothing worn. No participant testing before IEC approval.
+- Flash only after flashing approval, with the board and port checked as in stage 1. Use the BLE builds from
+  `firmware_build.py --ble`, which build into `firmware/esp32/build/<board>-ble/`.
+- The client is the reference client in an isolated virtual environment (`software/ble-reference-client/README.md`).
+  Use no other app, except where step B12 says so.
+- Do not change `AURALIS_BLE_STATE_COMMANDS` (it stays 0). Do not try to send state-changing or prohibited commands
+  except through step B14's fault-injection checks, which expect refusals.
+
+| board | BLE builds |
+|---|---|
+| XIAO ESP32-C3 (primary), Rev C perfboard | normal and diagnostic |
+| ESP32 DevKit (backup) | normal only. The diagnostic build with BLE does not fit the classic ESP32's DRAM and stops with an `#error`. |
+
+| step | what | pass criterion |
+|---|---|---|
+| B1 | build `--ble` (normal + diagnostic); keep the manifest | 0 warnings; manifest `communication.ble_enabled` true, protocol 1.0 |
+| B2 | flash the BLE diagnostic build (XIAO / Rev C) or BLE normal build (DevKit) | identity line `BLE compiled in (protocol 1.0; …)`; boot line `BLE: advertising as "Auralis" …`, not `INITIALISATION FAILED` |
+| B3 | serial `k` (diagnostic) / `n` (normal) right after boot | link state `advertising`; counters all 0 except `adv_starts` |
+| B4 | `python -m auralis_ble scan` | the device appears with name `Auralis` and the service UUID; record RSSI at 1 m |
+| B5 | inspect the advertisement with the scan output | only the name and the service UUID; no other data |
+| B6 | with an **unbonded** client and the window closed: (a) `connect --pair`; (b) pair from the operating system's own Bluetooth settings; (c) connect without `--pair` and read DEVICE_INFO | every attempt refused (no bond created: `n` shows the same bond count); `security_failures` / `unauthorized_requests` increase; no data received; in (c) the read fails with insufficient encryption and the device closes the link after 30 s |
+| B7 | open the window (`b` normal / `K` diagnostic), connect with `--pair` within 120 s | encrypted link; first record `session_start`, then `device_info` |
+| B8 | the window closes | after 120 s `pairing_window` false in `k` / `n` |
+| B9 | stream 10 min | inference records every 5 s, status every 10 s; `sequence_gaps` 0; canonical records pass `telemetry_contract.py` |
+| B10 | the negotiated MTU (`comm_diag.mtu`) | record the value; inference arrives in `ceil(130 / (MTU − 7))` notifications |
+| B11 | disconnect (client stops), wait 60 s, reconnect | new `session_start` with `disconnected_ms` ≈ 60000 and missed counts > 0; no old windows replayed |
+| B12 | a second client (a phone BLE scanner app) connects while the first is connected | refused; `second_client_rejections` + 1; the first session continues |
+| B13 | out of range for 1 min, then back | the device returns to advertising; the client reconnects with stored bonds |
+| B14 | fault injection from the client: malformed frame, a prohibited command, `recalibrate` | responses `malformed` / `prohibited` / `disabled_in_configuration`; nothing changes on the device |
+| B15 | 100 rapid connect / disconnect cycles (scripted client) | device keeps acquiring; free heap (`k`) returns to its first value ± 1 kB |
+| B16 | coexistence (diagnostic build): 30 min with a client connected and 30 min without | `max_gap_ppg_ms`, `max_gap_eda_ms` and stall counts of the two runs within the existing limits |
+| B17 | memory: `k` before connect, during the session, after B15 | record `free_heap` / `min_free_heap` |
+| B18 | serial `B` (normal build) removes the bonds | the client must pair again (window needed) |
+| B19 | Rev C only: USB inserted during a session (power interlock) | `event` power_interlock and the status record `interlock_active` true; actuator not commanded |
+| B20 | power (bench supply, no person): advertising, connected idle, streaming | record the current in each state; NOT RUN until a supply and meter are available |
+| B21 | Rev C, power sense confirmed: provisioning over USB (procedure below) | while USB is attached the status record shows `interlock_active` true and the actuator is not commanded; the bond is created inside the window |
+| B22 | after B21, reboot the device; the bonded client reconnects with the window closed | encrypted session without a pairing prompt; bond count unchanged |
+| B23 | battery only (USB removed, bench, no person): bonded client connects and streams 10 min | session as in B9; `interlock_active` false; no serial needed |
+| B24 | battery only: an unbonded client tries to pair | refused as in B6 (the window cannot be opened without the serial console) |
+
+### Provisioning, bonded reconnection and battery-only monitoring (Rev C)
+
+* The pairing window opens only from the serial console (`b` normal build, `K` diagnostic build). On the XIAO the
+  console is the native USB port, so a new client can be paired **only while USB is attached**. With the power
+  sense confirmed (`AURALIS_REVC_POWER_SENSE_CONFIRMED`), USB attached means the power interlock is active and the
+  actuator is inhibited; BLE itself does not depend on the interlock and keeps running.
+* Provisioning is therefore a bench step: device on the bench, **nobody wearing it or touching the electrodes**,
+  USB attached, window opened, client paired within 120 s, USB removed. The window may still be open for the rest
+  of its 120 s after USB is removed; leave the device on the bench until it closes (`n` / `k`, or wait 120 s).
+* Bonded clients re-encrypt with the stored keys and need no window, so monitoring on battery only works without
+  the console. Bonds are stored in NVS and are expected to survive reboots and an upload without flash erase (unverified; B22);
+  a full flash erase removes them.
+* Limitations: no new client can be paired on battery only; removing bonds (`B`) also needs the console; without a
+  confirmed power sense the firmware cannot tell that USB is attached, so nothing but the bench rule keeps a person
+  away from a USB-connected device during provisioning. The device never starts pairing itself (see the protocol
+  document, section 4); B6 and B24 check that pairing outside the window is refused.
+
+Return the client `.jsonl` files and the `k` / `n` outputs with the other artifacts. Fill in the BLE table of the
+device results template. A failed step is a result too: record it with what was seen.
+
 ## Hardware details that are still open
 
 These are not known yet. Do not guess them; record what you find.
