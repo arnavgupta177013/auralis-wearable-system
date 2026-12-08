@@ -36,6 +36,7 @@
 #include "reliability_manager.h"
 #include "alert_manager.h"
 #include "progress_watchdog.h"
+#include "power_safety.h"
 #include "max30100_fifo.h"
 #include "acquisition_schedule.h"
 #include "firmware_identity.h"
@@ -48,8 +49,8 @@
 
 #define DV_SCHEMA          "auralis.device-evidence"
 #define DV_SCHEMA_VERSION  1
-#define DV_LINE_MAX        2048             /* worst-case telemetry record (all reason and flag bits) ~1.5 kB */
-#define DV_MAX_DEPTH       4
+#define DV_LINE_MAX        4096             /* worst-case record: device status with the hardware object ~3.2 kB (status-max test) */
+#define DV_MAX_DEPTH       6                /* record > ds > hardware > power > interlock[]: 5 */
 
 /* Cycle counter for the benchmarks. The device defines DV_CYCLES() (CPU cycle counter) and DV_TIMER_NAME before
    including this file. The host default is a SYNTHETIC counter: it only exercises the statistics plumbing. */
@@ -123,8 +124,8 @@ static inline void dv_fn(dv_out *o, const char *k, double v) {
     if (!isfinite(v)) { dv_null(o, k); return; }
     char b[32]; snprintf(b, sizeof b, "%.9g", v); dv__key(o, k); dv__put(o, b);
 }
-static inline void dv_obj(dv_out *o, const char *k) { dv__key(o, k); dv__put(o, "{"); if (o->depth < DV_MAX_DEPTH - 1) o->depth++; o->first[o->depth] = 1; }
-static inline void dv_arr(dv_out *o, const char *k) { dv__key(o, k); dv__put(o, "["); if (o->depth < DV_MAX_DEPTH - 1) o->depth++; o->first[o->depth] = 1; }
+static inline void dv_obj(dv_out *o, const char *k) { dv__key(o, k); dv__put(o, "{"); if (o->depth < DV_MAX_DEPTH - 1) o->depth++; else o->overflow = 1; o->first[o->depth] = 1; }
+static inline void dv_arr(dv_out *o, const char *k) { dv__key(o, k); dv__put(o, "["); if (o->depth < DV_MAX_DEPTH - 1) o->depth++; else o->overflow = 1; o->first[o->depth] = 1; }
 static inline void dv_close_obj(dv_out *o) { dv__put(o, "}"); if (o->depth > 0) o->depth--; }
 static inline void dv_close_arr(dv_out *o) { dv__put(o, "]"); if (o->depth > 0) o->depth--; }
 static inline void dv_end(dv_out *o) {
@@ -429,10 +430,38 @@ static inline void dv__names(dv_out *o, const char *k, uint32_t bits, const char
 
 static inline long dv__permille(float p) { return isfinite(p) ? (long)(p * 1000.0f + 0.5f) : -1; }
 
+/* Optional "hardware" object of device status v1 (additive; absent in records of earlier firmware): board profile,
+   compile-time permissions, EDA excitation and channels, power interlock, actuator backend and faults, status LED and
+   event button. Values describe what the FIRMWARE configured and commanded; none is a physical measurement except
+   battery_mv (uncalibrated ADC estimate). Filled by the sketch (or a host test). */
+typedef struct {
+    const char *board, *hw_revision, *pin_profile;
+    uint8_t pins_confirmed;
+    uint8_t perm_eda_excitation, perm_finger_eda, perm_power_sense, perm_status_led, perm_motor, bench_only;
+    const char *eda_topology;          /* "fixed_divider" | "switched"                                          */
+    const char *excitation_state;      /* EDX_CHANNEL_NAMES, or "not_present"                                   */
+    const char *excitation_fault;      /* EDX_FAULT_NAMES                                                       */
+    uint32_t excitation_selects, excitation_discarded;
+    uint8_t wrist_last_valid;          /* latest wrist EDA sample valid                                          */
+    const char *finger_status;         /* "not_present" | "not_permitted" | "disabled_acquisition_budget"       */
+    uint8_t power_sensed;
+    const char *usb;                   /* "not_sensed" | PS_USB_NAMES                                           */
+    long battery_mv;                   /* filtered, uncalibrated; -1 = null                                     */
+    const char *battery_state;         /* "not_sensed" | ps_battery_state()                                     */
+    uint8_t interlock_active; uint32_t interlock_raw, interlock_epoch;
+    const char *actuator_backend;      /* "none" | "gpio" | "pwm"                                               */
+    uint8_t actuator_configured;       /* the firmware may drive the actuator (compile time, normal build)       */
+    const char *actuator_fault;        /* AO_FAULT_IDS                                                          */
+    uint32_t cap_trips, stale_callbacks;
+    const char *led_pattern;           /* "not_configured" | SI_PATTERN_NAMES                                   */
+    long button_events;                /* -1 = not configured (null)                                            */
+    uint8_t button_stuck;
+} dv_hw_status;
+
 static inline void dv_emit_device_status(dv_out *o, const reliability_manager *rm, const inference_pipeline *ip,
                                          const alert_manager *am, const progress_watchdog *pw, const dv_wdt_info *wd,
                                          const char *build, const char *provenance, uint32_t t_ms, uint32_t seq,
-                                         long window_index, uint32_t now_ms) {
+                                         long window_index, uint32_t now_ms, const dv_hw_status *hw) {
     uint32_t f = rel_faults(rm);
     dv_begin(o, "device_status");
     dv_obj(o, "ds");
@@ -484,6 +513,40 @@ static inline void dv_emit_device_status(dv_out *o, const reliability_manager *r
     dv_s(o, "reason", wd->reset_reason); dv_s(o, "class", REL_RESET_CLASS_NAMES[rm->reset_class % 3]);
     dv_u(o, "consecutive_abnormal", rm->consecutive_abnormal_resets); dv_b(o, "latched", rm->latched);
     dv_close_obj(o);
+    if (hw) {
+        dv_obj(o, "hardware");
+        dv_s(o, "board", hw->board); dv_s(o, "hw_revision", hw->hw_revision); dv_s(o, "pin_profile", hw->pin_profile);
+        dv_b(o, "pins_confirmed", hw->pins_confirmed); dv_s(o, "physical_verification", "not_verified_by_firmware");
+        dv_obj(o, "permissions");
+        dv_b(o, "eda_excitation", hw->perm_eda_excitation); dv_b(o, "finger_eda", hw->perm_finger_eda);
+        dv_b(o, "power_sense", hw->perm_power_sense); dv_b(o, "status_led", hw->perm_status_led);
+        dv_b(o, "motor", hw->perm_motor); dv_b(o, "bench_only", hw->bench_only);
+        dv_close_obj(o);
+        dv_obj(o, "eda");
+        dv_s(o, "topology", hw->eda_topology); dv_s(o, "excitation", hw->excitation_state);
+        dv_s(o, "excitation_fault", hw->excitation_fault); dv_u(o, "selects", hw->excitation_selects);
+        dv_u(o, "discarded_conversions", hw->excitation_discarded); dv_b(o, "wrist_last_valid", hw->wrist_last_valid);
+        dv_s(o, "finger", hw->finger_status);
+        dv_close_obj(o);
+        dv_obj(o, "power");
+        dv_b(o, "sensed", hw->power_sensed); dv_s(o, "usb", hw->usb);
+        if (hw->battery_mv >= 0) dv_i(o, "battery_mv", hw->battery_mv); else dv_null(o, "battery_mv");
+        dv_s(o, "battery_state", hw->battery_state); dv_b(o, "interlock_active", hw->interlock_active);
+        dv__names(o, "interlock", hw->interlock_raw, PS_REASON_NAMES, PS_R_COUNT); dv_u(o, "interlock_raw", hw->interlock_raw);
+        dv_u(o, "interlock_epoch", hw->interlock_epoch);
+        dv_close_obj(o);
+        dv_obj(o, "actuator");
+        dv_s(o, "backend", hw->actuator_backend); dv_b(o, "configured", hw->actuator_configured);
+        dv_s(o, "fault", hw->actuator_fault); dv_u(o, "cap_trips", hw->cap_trips); dv_u(o, "stale_callbacks", hw->stale_callbacks);
+        dv_s(o, "output_basis", "commanded_not_measured");
+        dv_close_obj(o);
+        dv_s(o, "status_led", hw->led_pattern);
+        dv_obj(o, "event_button");
+        if (hw->button_events >= 0) dv_i(o, "events", hw->button_events); else dv_null(o, "events");
+        dv_b(o, "stuck", hw->button_stuck);
+        dv_close_obj(o);
+        dv_close_obj(o);
+    }
     dv_close_obj(o);
     dv_end(o);
 }

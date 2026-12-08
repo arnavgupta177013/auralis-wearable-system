@@ -55,7 +55,7 @@ class ReliabilityUnitGroups(unittest.TestCase):
     MIN_CHECKS = {"state": 31, "calibration": 24, "sensors": 13, "watchdog": 20, "alerts": 34, "actuator": 15,
                   "timer": 27,
                   "integration": 2, "invariants": 10, "flat-ppg": 11,
-                  "integrity": 37}
+                  "integrity": 37, "power-interlock": 14}
 
     @classmethod
     def setUpClass(cls):
@@ -70,6 +70,9 @@ class ReliabilityUnitGroups(unittest.TestCase):
 
     def test_state_machine_and_transition_table(self):
         self._group("state")
+
+    def test_power_interlock_sequence(self):
+        self._group("power-interlock")
 
     def test_calibration_lifecycle(self):
         self._group("calibration")

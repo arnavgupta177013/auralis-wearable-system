@@ -27,6 +27,7 @@
 #include "../actuator_output.h"
 #include "../progress_watchdog.h"
 #include "../device_verification.h"
+#include "../status_indicator.h"
 
 static int g_fail = 0, g_pass = 0;
 #define CHECK(name, cond, ...) do { if (cond) { g_pass++; printf("PASS %s\n", name); } \
@@ -1049,6 +1050,94 @@ static void test_integration(void) {
            (unsigned long)sizeof(alert_manager), (unsigned long)sizeof(progress_watchdog));
 }
 
+/* ================================================================== Rev C power interlock (sketch sequence) */
+/* Mirrors enterPowerHold() / powerService() of auralis_model_d.ino on the production managers: the hold restarts the
+   pipeline (calibration discarded), notes the restart and sets the inhibit, then one reliability/alert pass runs.
+   While held no EDA frame reaches the pipeline (edaTickStep discards it); release restarts from the zero step. */
+static void ss_restart_pipeline(sess *s) { ip_config c; ip_default_config(&c); c.imu_present = 1; ip_init(&s->ip, &c); }
+static void ss_pass(sess *s) {
+    uint32_t now = ss_now(s); rel_state before = s->rm.state;
+    rel_service(&s->rm, &s->ip, &s->ps, s->t_us, now);
+    am_context c = am_context_from(&s->rm, &s->ip); s->cmd = am_service(&s->am, &c, now);
+    ss_observe(s, before);
+}
+static void ss_power_hold(sess *s) {
+    uint32_t now = ss_now(s);
+    ss_restart_pipeline(s); rel_note_pipeline_restart(&s->rm, &s->ip, now); rel_set_power_inhibit(&s->rm, &s->ip, 1, now);
+    ss_pass(s);
+}
+static void ss_hold_step(sess *s) { s->n_bvp += 16; s->n_eda++; s->t_us = (int64_t)s->n_eda * 250000; s->ps.last_discontinuity_us = s->t_us; ss_pass(s); }
+static void ss_power_release(sess *s) {
+    uint32_t now = ss_now(s);
+    rel_set_power_inhibit(&s->rm, &s->ip, 0, now); ss_restart_pipeline(s); rel_note_pipeline_restart(&s->rm, &s->ip, now);
+    s->reset_next = 1; ss_zero_done(s);
+}
+
+static void test_power_interlock(void) {
+    static sess s;
+    /* USB insertion during an active alert */
+    g_rng = 1201; ss_ready(&s); ss_stress(&s, 1);
+    long guard = 0; while (!(s.am.state == AM_ACTIVE && s.cmd) && guard++ < 4L * 600) ss_step(&s);
+    CHECK("power: alert commanded before the interlock", s.am.state == AM_ACTIVE && s.cmd, "am %d cmd %d", (int)s.am.state, s.cmd);
+    uint32_t inval = s.rm.cal_invalidations;
+    ss_power_hold(&s);
+    CHECK("power: interlock commands the actuator off in the same pass", s.cmd == 0 && !s.am.commanded_on && !am_actuator_permitted(&s.am),
+          "cmd %d inhibit 0x%x", s.cmd, (unsigned)s.am.inhibit);
+    CHECK("power: power_interlock inhibit and fault reported", (s.am.inhibit & AM_I_POWER_INTERLOCK) && (rel_faults(&s.rm) & REL_F_POWER_INTERLOCK),
+          "inhibit 0x%x faults 0x%x", (unsigned)s.am.inhibit, (unsigned)rel_faults(&s.rm));
+    CHECK("power: state startup and calibration discarded", s.rm.state == REL_STARTUP && !rel_calibration_valid(&s.ip) &&
+          s.rm.cal_invalidations == inval + 1 && s.rm.last_invalidation == REL_INV_PIPELINE_RESTART,
+          "state %d inval %u", (int)s.rm.state, s.rm.cal_invalidations);
+    long held_cmd = 0, held_bad = 0;
+    for (int i = 0; i < 4 * 120; i++) { ss_hold_step(&s); held_cmd += s.cmd; held_bad += s.rm.state != REL_STARTUP || s.am.state == AM_ACTIVE; }
+    CHECK("power: no resumption while held (120 s)", held_cmd == 0 && held_bad == 0, "cmd %ld bad %ld", held_cmd, held_bad);
+
+    /* release: nothing before a new zero step, warm-up and calibration; then fresh valid windows */
+    uint32_t acc = s.rm.cal_accepted; ss_stress(&s, 0);
+    ss_power_release(&s);
+    long first_ready = -1, cmd_before = 0;
+    for (long i = 0; i < 4L * 420 && first_ready < 0; i++) { ss_step(&s); if (s.rm.state == REL_MONITORING_READY) first_ready = i; else cmd_before += s.cmd; }
+    CHECK("power: release resumes only after recalibration", first_ready >= 4L * 300 && s.rm.cal_accepted == acc + 1 && cmd_before == 0,
+          "first ready %.1f s cal %u cmd %ld", first_ready / 4.0, s.rm.cal_accepted, cmd_before);
+    CHECK("power: inhibit cleared after release", !(rel_faults(&s.rm) & REL_F_POWER_INTERLOCK) && !s.rm.power_inhibit, "x");
+
+    /* inhibited from boot (the Rev C sketch holds before the zero step): even with data flowing and the startup flag
+       set (defence in depth), never ready, never commanded */
+    g_rng = 1202; ss_init(&s); rel_set_power_inhibit(&s.rm, &s.ip, 1, ss_now(&s)); ss_zero_done(&s); ss_stress(&s, 1);
+    long boot_ready = 0, boot_cmd = 0;
+    for (int i = 0; i < 4 * 420; i++) { ss_step(&s); boot_ready += s.rm.state == REL_MONITORING_READY; boot_cmd += s.cmd; }
+    CHECK("power: inhibited at boot is never ready or commanded", boot_ready == 0 && boot_cmd == 0 && s.rm.state == REL_STARTUP,
+          "ready %ld cmd %ld state %d", boot_ready, boot_cmd, (int)s.rm.state);
+
+    /* simultaneous power interlock and sensor fault: both reported; the interlock decides the state; the sensor fault
+       remains after the interlock is released */
+    g_rng = 1203; ss_ready(&s);
+    ss_ppg_fault(&s, 1); ss_run(&s, 1);
+    CHECK("power: sensor fault alone", s.rm.state == REL_SENSOR_FAULT, "state %d", (int)s.rm.state);
+    ss_power_hold(&s);
+    uint32_t f = rel_faults(&s.rm);
+    CHECK("power: both faults reported, interlock decides", s.rm.state == REL_STARTUP && (f & REL_F_POWER_INTERLOCK) && (f & REL_F_PPG_SENSOR) && s.cmd == 0,
+          "state %d faults 0x%x", (int)s.rm.state, (unsigned)f);
+    ss_hold_step(&s); rel_set_power_inhibit(&s.rm, &s.ip, 0, ss_now(&s)); ss_restart_pipeline(&s); rel_note_pipeline_restart(&s.rm, &s.ip, ss_now(&s));
+    rel_set_startup_complete(&s.rm, &s.ip, ss_now(&s)); ss_pass(&s);
+    CHECK("power: sensor fault remains after release", s.rm.state == REL_SENSOR_FAULT && !(rel_faults(&s.rm) & REL_F_POWER_INTERLOCK), "state %d", (int)s.rm.state);
+
+    /* excitation fault (eda_excitation.h latch) from READY during an alert: SENSOR_FAULT, commanded off */
+    g_rng = 1204; ss_ready(&s); ss_stress(&s, 1);
+    guard = 0; while (!(s.am.state == AM_ACTIVE && s.cmd) && guard++ < 4L * 600) ss_step(&s);
+    rel_set_excitation_fault(&s.rm, &s.ip, 1, ss_now(&s)); ss_pass(&s);
+    CHECK("power: excitation fault is a sensor fault and stops the output", s.rm.state == REL_SENSOR_FAULT && (rel_faults(&s.rm) & REL_F_EXCITATION) &&
+          s.cmd == 0 && !am_actuator_permitted(&s.am), "state %d cmd %d", (int)s.rm.state, s.cmd);
+    long ex_bad = 0; for (int i = 0; i < 4 * 120; i++) { ss_step(&s); ex_bad += s.cmd || s.rm.state == REL_MONITORING_READY; }
+    CHECK("power: excitation fault holds (latched until reset)", ex_bad == 0, "%ld", ex_bad);
+
+    /* the interlock alone (every other condition ready) withdraws the actuator permission and is a fault-class end */
+    { static alert_manager a; am_init(&a, NULL, 1, 0, 0); am_context c = ctx_ready(); c.power_inhibit = 1;
+      am_service(&a, &c, 1000);
+      CHECK("power: interlock alone withdraws actuator permission", !am_actuator_permitted(&a) &&
+            (a.inhibit & AM_I_PERMISSION_MASK) == AM_I_POWER_INTERLOCK && am_fault_class(&c), "inhibit 0x%x", (unsigned)a.inhibit); }
+}
+
 /* ================================================================== invariants under randomized fault injection */
 static void test_invariants(void) {
     static sess s; long steps = 0, v_cmd = 0, v_ready = 0, v_active = 0, cmd_steps = 0, ready_steps = 0;
@@ -1099,7 +1188,7 @@ static void fx_emit(sess *s, int force) {
     g_fx_sig = sig;
     progress_watchdog pw; pw_init(&pw, PW_CP_ACQUISITION, 0);   /* host: no watchdog; the record still carries the fields */
     dv_emit_device_status(&g_fx, &s->rm, &s->ip, &s->am, &pw, &FX_WDT, "host", "synthetic", ss_now(s) - s->ms0, g_fx_seq++,
-                          s->got ? (long)s->last.window_index : -1, ss_now(s));
+                          s->got ? (long)s->last.window_index : -1, ss_now(s), NULL);
 }
 static void fx_run(sess *s, double seconds) { long n = (long)(seconds * 4); for (long i = 0; i < n; i++) { ss_step(s); fx_emit(s, 0); } }
 
@@ -1122,6 +1211,37 @@ static void run_fixture(void) {
     rel_cmd_request_recalibration(&s.rm, &s.ip, ss_now(&s)); fx_emit(&s, 1);
 }
 
+/* Rev C records from a live session (power interlock, excitation fault) with the hardware object filled the way the
+   sketch's fillHwStatus() does for a wiring-confirmed board with power sensing and the motor (host: "normal" build). */
+static void fx_emit_revc(sess *s, const char *excitation, const char *exc_fault, uint32_t interlock_raw, uint32_t epoch, const char *usb) {
+    dv_hw_status hw; memset(&hw, 0, sizeof hw);
+    hw.board = "xiao_esp32c3_revc"; hw.hw_revision = "rev_c"; hw.pin_profile = "perfboard_rev_c_wiring_confirmed"; hw.pins_confirmed = 1;
+    hw.perm_eda_excitation = 1; hw.perm_power_sense = 1; hw.perm_status_led = 1; hw.perm_motor = 1;
+    hw.eda_topology = "switched"; hw.excitation_state = excitation; hw.excitation_fault = exc_fault;
+    hw.excitation_selects = 2; hw.wrist_last_valid = !strcmp(excitation, "wrist"); hw.finger_status = "not_permitted";
+    hw.power_sensed = 1; hw.usb = usb; hw.battery_mv = 3900; hw.battery_state = "ok";
+    hw.interlock_active = s->rm.power_inhibit; hw.interlock_raw = interlock_raw; hw.interlock_epoch = epoch;
+    hw.actuator_backend = "pwm"; hw.actuator_configured = 1; hw.actuator_fault = "none";
+    int fault = (rel_faults(&s->rm) & (REL_F_PPG_SENSOR | REL_F_EDA_SENSOR | REL_F_LATCHED | REL_F_EXCITATION)) != 0;
+    hw.led_pattern = SI_PATTERN_NAMES[si_select(s->rm.power_inhibit, fault, (int)s->rm.state)]; hw.button_events = 0;
+    progress_watchdog pw; pw_init(&pw, PW_CP_ACQUISITION, 0);
+    dv_emit_device_status(&g_fx, &s->rm, &s->ip, &s->am, &pw, &FX_WDT, "normal", "synthetic", ss_now(s) - s->ms0, g_fx_seq++,
+                          s->got ? (long)s->last.window_index : -1, ss_now(s), &hw);
+}
+static void run_status_revc(void) {
+    static sess s; dv_out_init(&g_fx, fx_sink, 0); g_fx_seq = 0;
+    g_rng = 1301; ss_ready(&s); ss_stress(&s, 1);
+    for (int i = 0; i < 4 * 600 && !(s.am.state == AM_ACTIVE && s.cmd); i++) ss_step(&s);
+    fx_emit_revc(&s, "wrist", "none", 0, 0, "absent");                               /* ready, alert commanded    */
+    ss_power_hold(&s); fx_emit_revc(&s, "idle", "none", PS_R_USB_PRESENT, 1, "present");   /* USB inserted        */
+    for (int i = 0; i < 40; i++) ss_hold_step(&s);
+    fx_emit_revc(&s, "idle", "none", PS_R_USB_SETTLING, 1, "absent");                /* removed, still settling   */
+    ss_stress(&s, 0); ss_power_release(&s); fx_emit_revc(&s, "wrist", "none", 0, 1, "absent");   /* zero step again */
+    ss_run(&s, 60 + 300 + 10); fx_emit_revc(&s, "wrist", "none", 0, 1, "absent");    /* recalibrated, ready       */
+    rel_set_excitation_fault(&s.rm, &s.ip, 1, ss_now(&s)); ss_pass(&s);
+    fx_emit_revc(&s, "idle", "readback_mismatch", 0, 1, "absent");                   /* excitation fault          */
+}
+
 static void run_status_max(void) {
     static reliability_manager rm; static inference_pipeline ip; static alert_manager am; static progress_watchdog pw;
     ip_config c; ip_default_config(&c); ip_init(&ip, &c); ip.phase = AURALIS_PHASE_CALIBRATING; ip.fe.calibrating = 1;
@@ -1133,7 +1253,13 @@ static void run_status_max(void) {
     memset(&pw, 0xFF, sizeof pw);
     dv_wdt_info wd = { 1, 2147483647L, "interrupt_wdt" };
     dv_out_init(&g_fx, fx_sink, 0);
-    dv_emit_device_status(&g_fx, &rm, &ip, &am, &pw, &wd, "diagnostic", "synthetic", 0xFFFFFFFFu, 0xFFFFFFFFu, 2147483647L, 1u);
+    /* hardware object with the longest names, every interlock bit and maximal counters */
+    dv_hw_status hw = { "xiao_esp32c3_revc", "breadboard_v0.3", "perfboard_rev_c_wiring_confirmed", 1, 1, 1, 1, 1, 1, 1,
+                        "fixed_divider", "not_present", "readback_mismatch", 0xFFFFFFFFu, 0xFFFFFFFFu, 1,
+                        "disabled_acquisition_budget", 1, "not_sensed", 2147483647L, "recovering", 1,
+                        (1u << PS_R_COUNT) - 1u, 0xFFFFFFFFu, "none", 1, "timer_create", 0xFFFFFFFFu, 0xFFFFFFFFu,
+                        "power_inhibit", 2147483647L, 1 };
+    dv_emit_device_status(&g_fx, &rm, &ip, &am, &pw, &wd, "diagnostic", "synthetic", 0xFFFFFFFFu, 0xFFFFFFFFu, 2147483647L, 1u, &hw);
 }
 
 /* ------------------------------------------------------------------ actuator output: off-timer fail-safe
@@ -1282,6 +1408,7 @@ int main(int argc, char **argv) {
     const char *g = argc > 1 ? argv[1] : "all";
     if (!strcmp(g, "fixture")) { run_fixture(); return 0; }
     if (!strcmp(g, "status-max")) { run_status_max(); return 0; }
+    if (!strcmp(g, "status-revc")) { run_status_revc(); return 0; }
     int all = !strcmp(g, "all");
     if (all || !strcmp(g, "state"))       test_state();
     if (all || !strcmp(g, "calibration")) test_calibration();
@@ -1294,6 +1421,7 @@ int main(int argc, char **argv) {
     if (all || !strcmp(g, "invariants"))  test_invariants();
     if (all || !strcmp(g, "flat-ppg"))    test_flat_ppg();
     if (all || !strcmp(g, "integrity"))   test_integrity();
+    if (all || !strcmp(g, "power-interlock")) test_power_interlock();
     printf("SUMMARY group=%s passed=%d failed=%d\n", g, g_pass, g_fail);
     return g_fail > 100 ? 100 : g_fail;
 }

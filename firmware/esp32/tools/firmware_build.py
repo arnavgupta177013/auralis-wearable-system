@@ -3,6 +3,10 @@
     python firmware/esp32/tools/firmware_build.py                         # XIAO ESP32-C3, both builds + manifest
     python firmware/esp32/tools/firmware_build.py --mode diagnostic
     python firmware/esp32/tools/firmware_build.py --board esp32_devkit    # legacy breadboard board
+    python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_revc   # provisional Rev C perfboard profile
+    python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_revc --define AURALIS_REVC_WIRING_CONFIRMED=1
+                                                     # explicit compile-only override: build/custom/<board>,
+                                                     # recorded as "explicit_override" in the manifest
     python firmware/esp32/tools/firmware_build.py --digest                # print the source digest only
     python firmware/esp32/tools/firmware_build.py --list-ports            # arduino-cli board list (read-only)
     python firmware/esp32/tools/firmware_build.py --print-upload-command --mode diagnostic --port COM5
@@ -10,6 +14,8 @@
 Boards (BOARDS below; each with a fully pinned FQBN, every menu option stated):
   xiao_esp32c3   Seeed Studio XIAO ESP32-C3, perfboard prototype           PRIMARY (default)
   esp32_devkit   generic ESP32 Dev Module, breadboard schematic v0.3       legacy, comparison builds only
+  xiao_esp32c3_revc  XIAO ESP32-C3, Rev C perfboard profile (AURALIS_HW_REVC=1)  PROVISIONAL: same FQBN as the XIAO;
+                 every Rev C output disabled until its confirmation flag is set (board_config.h)
 
 What it does
   * checks the pinned toolchain (arduino-cli 1.6.0, core esp32:esp32 3.1.3) and that the board's expanded build
@@ -78,7 +84,15 @@ BOARDS = {
         "actuator_macro": "AURALIS_DEVKIT_ACTUATOR_CONFIRMED",
     },
 }
+BOARDS["xiao_esp32c3_revc"] = {
+    **BOARDS["xiao_esp32c3"],
+    "label": "Seeed Studio XIAO ESP32-C3, Rev C perfboard profile",
+    "role": "provisional (Rev C perfboard pin map of 2026-12-07, not physically confirmed)",
+    "board_defines": ["AURALIS_HW_REVC=1"],
+    "actuator_macro": "AURALIS_REVC_MOTOR_CONFIRMED",
+}
 DEFAULT_BOARD = "xiao_esp32c3"
+DEFINE_RE = re.compile(r"^AURALIS_[A-Z0-9_]+=-?\d+$")
 SOURCE_SUFFIXES = (".ino", ".h", ".c", ".cpp")
 MODES = ("normal", "diagnostic")
 WARNING_RE = re.compile(r"\bwarning:", re.IGNORECASE)
@@ -109,14 +123,21 @@ def parse_properties(text: str) -> dict:
 
 def parse_pin_macros(text: str) -> dict:
     """Pin configuration from preprocessor output (gcc -E -dM of board_config.h). Integers stay integers."""
-    found = {}
+    defs = {}
     for ln in text.splitlines():
         m = re.match(r"#define (\w+) (.+)$", ln.strip())
-        if m and m.group(1) in PIN_MACROS:
+        if m:
             v = m.group(2).strip()
             while v.startswith("(") and v.endswith(")"):
                 v = v[1:-1].strip()
-            found[m.group(1)] = v[1:-1] if v.startswith('"') else int(v)
+            defs[m.group(1)] = v
+    found = {}
+    for k in PIN_MACROS:
+        v, hops = defs.get(k), 0
+        while v is not None and re.fullmatch(r"[A-Za-z_]\w*", v) and hops < 8:   # alias of another macro
+            v, hops = defs.get(v), hops + 1
+        if v is not None:
+            found[k] = v[1:-1] if v.startswith('"') else int(v)
     missing = [k for k in PIN_MACROS if k not in found]
     if missing:
         raise ValueError(f"board_config.h did not define {missing}")
@@ -137,7 +158,64 @@ auralis_probe enabled 0
 #endif
 auralis_probe AURALIS_XIAO AURALIS_XIAO_ACTUATOR_CONFIRMED
 auralis_probe AURALIS_DEVKIT AURALIS_DEVKIT_ACTUATOR_CONFIRMED
+auralis_probe AURALIS_REVC_MOTOR AURALIS_REVC_MOTOR_CONFIRMED
 """
+
+# Hardware functions and effective permissions as the firmware is compiled (labels are not macros).
+HARDWARE_PROBE = """#include "board_config.h"
+auralis_hw hw_revc AURALIS_HW_REVC
+auralis_hw eda_switched AURALIS_EDA_SWITCHED
+auralis_hw wiring_confirmed AURALIS_PINS_CONFIRMED
+auralis_hw eda_excitation AURALIS_REVC_EXCITATION_PERMITTED
+auralis_hw finger_eda AURALIS_REVC_FINGER_PERMITTED
+auralis_hw power_sense AURALIS_REVC_POWER_SENSE
+auralis_hw bench_only AURALIS_REVC_BENCH_ONLY
+auralis_hw actuator_pwm AURALIS_ACTUATOR_PWM
+auralis_hw motor_pwm_hz AURALIS_REVC_MOTOR_PWM_HZ
+auralis_hw motor_duty_permille AURALIS_REVC_MOTOR_DUTY_PERMILLE
+auralis_hw pin_eda_exc_w AURALIS_PIN_EDA_EXC_W
+auralis_hw pin_eda_ret_w AURALIS_PIN_EDA_RET_W
+auralis_hw pin_eda_exc_f AURALIS_PIN_EDA_EXC_F
+auralis_hw pin_eda_ret_f AURALIS_PIN_EDA_RET_F
+auralis_hw pin_vbat AURALIS_PIN_VBAT
+auralis_hw pin_usb_det AURALIS_PIN_USB_DET
+auralis_hw pin_status_led AURALIS_PIN_STATUS_LED
+auralis_hw pin_button AURALIS_PIN_BUTTON
+auralis_hw pin_alert AURALIS_PIN_ALERT
+auralis_hw_s hw_revision AURALIS_HW_REVISION
+"""
+HW_INT_RE = re.compile(r"^\s*auralis_hw\s+(\w+)\s+\(*\s*(-?\d+)\s*\)*\s*$", re.M)
+HW_STR_RE = re.compile(r'^\s*auralis_hw_s\s+(\w+)\s+"([^"]*)"\s*$', re.M)
+HW_KEYS = ("hw_revc", "eda_switched", "wiring_confirmed", "eda_excitation", "finger_eda", "power_sense", "bench_only",
+           "actuator_pwm", "motor_pwm_hz", "motor_duty_permille", "pin_eda_exc_w", "pin_eda_ret_w", "pin_eda_exc_f",
+           "pin_eda_ret_f", "pin_vbat", "pin_usb_det", "pin_status_led", "pin_button", "pin_alert")
+
+
+def parse_hardware_probe(text: str) -> dict:
+    """Hardware revision, EDA topology, effective pins and permissions from the preprocessed HARDWARE_PROBE."""
+    ints = {k: int(v) for k, v in HW_INT_RE.findall(text)}
+    strs = dict(HW_STR_RE.findall(text))
+    missing = [k for k in HW_KEYS if k not in ints] + ([] if "hw_revision" in strs else ["hw_revision"])
+    if missing:
+        raise ValueError(f"hardware probe incomplete: {missing}")
+    pin = lambda k: ints[k] if ints[k] >= 0 else None
+    return {
+        "hw_revision": strs["hw_revision"], "eda_topology": "switched" if ints["eda_switched"] else "fixed_divider",
+        "rev_c_profile": bool(ints["hw_revc"]),
+        "permissions": {"pin_map_confirmed": bool(ints["wiring_confirmed"]), "eda_excitation": bool(ints["eda_excitation"]),
+                        "finger_eda_wired": bool(ints["finger_eda"]), "power_sense": bool(ints["power_sense"]),
+                        "status_led": ints["pin_status_led"] >= 0, "event_button": ints["pin_button"] >= 0,
+                        "bench_only_excitation": bool(ints["bench_only"])},
+        "effective_pins": {k[4:]: pin(k) for k in HW_KEYS if k.startswith("pin_")},
+        "actuator_backend": "none" if ints["pin_alert"] < 0 else ("pwm" if ints["actuator_pwm"] else "gpio"),
+        "motor_pwm": ({"frequency_hz": ints["motor_pwm_hz"], "duty_permille": ints["motor_duty_permille"],
+                       "status": "approved values entered in board_config.h (not measured)"}
+                      if ints["actuator_pwm"] and ints["pin_alert"] >= 0 else None),
+        "finger_eda_acquisition": "disabled (acquisition budget; see the Rev C integration document)",
+        "basis": "compile-time configuration",
+        "physical_verification": "not performed by this tool (hardware validation guide, Rev C section)",
+    }
+
 
 
 def parse_actuator_probe(text: str, board: str) -> dict:
@@ -145,7 +223,7 @@ def parse_actuator_probe(text: str, board: str) -> dict:
     # "auralis_probe AURALIS_XIAO <value>": the label is not a macro, so only the value is expanded
     found = dict(re.findall(r"^\s*auralis_probe\s+(\w+)\s+\(?\s*(\d+)\s*\)?\s*$", text, re.M))
     macro = BOARDS[board]["actuator_macro"]
-    key = macro.replace("_ACTUATOR_CONFIRMED", "")
+    key = macro.replace("_ACTUATOR_CONFIRMED", "").replace("_CONFIRMED", "")
     if "enabled" not in found or key not in found:
         raise ValueError(f"actuator probe output incomplete for {board}: {found}")
     return {"macro": macro, "confirmed": found[key] != "0", "enabled": found["enabled"] != "0"}
@@ -193,13 +271,22 @@ def source_digest(files) -> tuple:
     return h.hexdigest(), per
 
 
-def build_defines(mode: str, digest32: str) -> str:
+def build_defines(mode: str, digest32: str, extra=()) -> str:
+    """Compiler defines of one build. extra: board profile defines, then explicit overrides (NAME=integer)."""
     if mode not in MODES:
         raise ValueError(mode)
     d = [f"-DAURALIS_SOURCE_DIGEST=0x{digest32}u"]
     if mode == "diagnostic":
         d.insert(0, "-DAURALIS_DIAGNOSTIC_BUILD=1")
+    for x in extra:
+        if not DEFINE_RE.match(x) or x.startswith(("AURALIS_SOURCE_DIGEST=", "AURALIS_DIAGNOSTIC_BUILD=")):
+            raise ValueError(f"not an allowed define: {x}")
+        d.append(f"-D{x}")
     return " ".join(d)
+
+
+def board_defines(board: str, overrides=()) -> list:
+    return list(BOARDS[board].get("board_defines", [])) + list(overrides)
 
 
 def count_warnings(text: str) -> list:
@@ -229,8 +316,9 @@ def firmware_version(identity_text: str) -> str:
     return re.search(r'#define AURALIS_FIRMWARE_VERSION\s+"([^"]+)"', identity_text).group(1)
 
 
-def build_dir(board: str, mode: str) -> Path:
-    return BUILD_ROOT / board / mode
+def build_dir(board: str, mode: str, custom: bool = False) -> Path:
+    """Build folder; explicit overrides build into custom/<board> so they never replace the default artifacts."""
+    return (BUILD_ROOT / "custom" if custom else BUILD_ROOT) / board / mode
 
 
 def upload_command(cli: str, config, board: str, mode: str, port: str) -> list:
@@ -250,7 +338,7 @@ def find_cli(explicit=None) -> str:
     cands.append(shutil.which("arduino-cli"))
     for c in cands:
         if c and Path(c).is_file():
-            return c
+            return str(Path(c).resolve())          # absolute: tools run with cwd=ROOT (run())
     raise SystemExit("arduino-cli not found: pass --cli or set AURALIS_ARDUINO_CLI")
 
 
@@ -259,12 +347,15 @@ def find_config(explicit=None):
               str(Path(os.environ["LOCALAPPDATA"]) / "auralis-toolchain" / "arduino-cli.yaml")
               if os.environ.get("LOCALAPPDATA") else None):
         if c and Path(c).is_file():
-            return Path(c)
+            return Path(c).resolve()
     return None
 
 
 def run(cmd, check=True, env=None) -> subprocess.CompletedProcess:
-    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
+    # Fixed working directory: GCC records it in the DWARF compilation directory, which the ELF hash in the app
+    # descriptor covers. Inheriting the caller's directory made builds differ with its spelling (c:\ vs C:\ on
+    # Windows); ROOT is resolved, so its drive-letter case is canonical.
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=str(ROOT))
     if check and r.returncode != 0:
         raise SystemExit(f"command failed ({r.returncode}): {' '.join(map(str, cmd))}\n{r.stdout}\n{r.stderr}")
     return r
@@ -305,20 +396,29 @@ def toolchain_info(cli, config, board) -> dict:
             "_board_macro": "ARDUINO_" + pmap.get("build.board", "")}
 
 
-def pin_configuration(gxx: Path, board_macro: str) -> dict:
+def pin_configuration(gxx: Path, board_macro: str, defines=(), mode: str = "normal") -> dict:
     """board_config.h as the firmware sees it: the board's C++ preprocessor with the board's Arduino macro."""
-    r = run([str(gxx), "-E", "-dM", "-x", "c++", f"-D{board_macro}", str(SKETCH / "board_config.h")], check=False)
+    dflags = [f"-D{d}" for d in defines] + (["-DAURALIS_DIAGNOSTIC_BUILD=1"] if mode == "diagnostic" else [])
+    r = run([str(gxx), "-E", "-dM", "-x", "c++", f"-D{board_macro}", *dflags, str(SKETCH / "board_config.h")], check=False)
     if r.returncode != 0:
         raise SystemExit(f"board_config.h rejected for {board_macro}:\n{r.stderr}")
     return parse_pin_macros(r.stdout)
 
 
-def actuator_probe(gxx: Path, board_macro: str, board: str) -> dict:
+def _preprocess(gxx: Path, board_macro: str, text: str, defines=(), mode: str = "normal") -> str:
+    dflags = [f"-D{d}" for d in defines] + (["-DAURALIS_DIAGNOSTIC_BUILD=1"] if mode == "diagnostic" else [])
     with tempfile.TemporaryDirectory() as d:
-        probe = Path(d) / "actuator_probe.cpp"
-        probe.write_text(ACTUATOR_PROBE, encoding="utf-8")
-        r = run([str(gxx), "-E", "-P", "-x", "c++", f"-D{board_macro}", f"-I{SKETCH}", str(probe)])
-    return parse_actuator_probe(r.stdout, board)
+        probe = Path(d) / "probe.cpp"
+        probe.write_text(text, encoding="utf-8")
+        return run([str(gxx), "-E", "-P", "-x", "c++", f"-D{board_macro}", *dflags, f"-I{SKETCH}", str(probe)]).stdout
+
+
+def actuator_probe(gxx: Path, board_macro: str, board: str, defines=(), mode: str = "normal") -> dict:
+    return parse_actuator_probe(_preprocess(gxx, board_macro, ACTUATOR_PROBE, defines, mode), board)
+
+
+def hardware_probe(gxx: Path, board_macro: str, defines=(), mode: str = "normal") -> dict:
+    return parse_hardware_probe(_preprocess(gxx, board_macro, HARDWARE_PROBE, defines, mode))
 
 
 def nm_model_symbols(gcc: Path, elf: Path) -> dict:
@@ -356,15 +456,15 @@ def source_date_epoch() -> int:
     return int(out) if out.isdigit() else 0
 
 
-def compile_mode(cli, config, board, mode, digest32, pins, probe, clean=False, epoch=0) -> dict:
-    out_dir = build_dir(board, mode)
+def compile_mode(cli, config, board, mode, digest32, pins, probe, clean=False, epoch=0, defines=(), custom=False) -> dict:
+    out_dir = build_dir(board, mode, custom)
     cmd = cli_base(cli, config) + ["compile", "--fqbn", fqbn(board), "--warnings", "all", "--build-path", str(out_dir),
-                                   "--build-property", f"build.defines={build_defines(mode, digest32)}"]
+                                   "--build-property", f"build.defines={build_defines(mode, digest32, defines)}"]
     cmd += (["--clean"] if clean else []) + [str(SKETCH)]
     r = run(cmd, check=False, env={**os.environ, "SOURCE_DATE_EPOCH": str(epoch)})
     text = r.stdout + "\n" + r.stderr
     warnings = count_warnings(text)
-    res = {"mode": mode, "defines": build_defines(mode, digest32), "clean": clean, "source_date_epoch": epoch,
+    res = {"mode": mode, "defines": build_defines(mode, digest32, defines), "clean": clean, "source_date_epoch": epoch,
            "returncode": r.returncode,
            "warnings": len(warnings), "warning_lines": warnings[:50], **parse_sizes(text),
            "actuator": actuator_state(mode, pins, probe), "actuator_config": actuator_config(mode, pins, probe)}
@@ -389,7 +489,14 @@ def main(argv=None) -> int:
     ap.add_argument("--port", default="<PORT>")
     ap.add_argument("--clean", action="store_true", help="rebuild everything (core included) from scratch")
     ap.add_argument("--allow-toolchain-mismatch", action="store_true")
+    ap.add_argument("--define", action="append", default=[], metavar="AURALIS_NAME=INT",
+                    help="explicit compile-only override (e.g. a confirmation flag); builds into custom/<board>")
     a = ap.parse_args(argv)
+    for x in a.define:
+        if not DEFINE_RE.match(x):
+            ap.error(f"--define must be AURALIS_NAME=integer, got {x!r}")
+    custom = bool(a.define)
+    defines = board_defines(a.board, a.define)
 
     files = source_files()
     digest, per_file = source_digest(files)
@@ -405,6 +512,9 @@ def main(argv=None) -> int:
     if a.print_upload_command:
         mode = "diagnostic" if a.mode == "both" else a.mode
         print("# NOT EXECUTED. Run manually only after approval, with the board and port verified (see the guide):")
+        if custom:
+            print("# refused: explicit-override builds are compile-only and have no upload command")
+            return 2
         print(" ".join(f'"{c}"' if " " in str(c) else str(c) for c in upload_command(cli, config, a.board, mode, a.port)))
         return 0
 
@@ -418,11 +528,12 @@ def main(argv=None) -> int:
         print(f"toolchain or board configuration differs from the pinned one: {mismatch} "
               f"{tc['board_property_mismatches']}", file=sys.stderr)
         return 2
-    pins = pin_configuration(gxx, board_macro)
+    pmode = "diagnostic" if a.mode == "diagnostic" else "normal"     # bench-only overrides exist only in diagnostic
+    pins = pin_configuration(gxx, board_macro, defines, pmode)
     if pins["board"] != a.board:
         print(f"board_config.h selected profile {pins['board']!r} for {a.board!r}", file=sys.stderr)
         return 2
-    probe = actuator_probe(gxx, board_macro, a.board)
+    probe = actuator_probe(gxx, board_macro, a.board, defines, pmode)
 
     ref = json.loads(REFERENCE.read_text(encoding="utf-8"))
     header = (SKETCH / "stress_lr_D_w30.h").read_text(encoding="utf-8")
@@ -433,6 +544,10 @@ def main(argv=None) -> int:
         "board": {"id": a.board, "label": bdef["label"], "role": bdef["role"], "fqbn": fqbn(a.board),
                   "architecture": bdef["architecture"], "serial": bdef["serial"], "arduino_macro": board_macro},
         "pins": {**pins, "note": "confirmed=false: compile-test or schematic configuration, not physically approved"},
+        "configuration": {"kind": "explicit_override" if custom else "default", "board_defines": board_defines(a.board),
+                          "overrides": list(a.define),
+                          "note": "explicit overrides are compile-only checks; they confirm no hardware"},
+        "hardware": hardware_probe(gxx, board_macro, defines, pmode),
         "source_digest": digest, "source_digest32": digest32, "source_files": per_file,
         "model": {"config": "D", "features": ["hr_mean", "eda_slope_rel", "scr_count_rel"], "window_s": 30, "step_s": 5,
                   "fs_bvp_hz": 64, "fs_eda_hz": 4, "arithmetic": "float32", "smoothing": "4 of 5",
@@ -455,9 +570,11 @@ def main(argv=None) -> int:
           f"{probe['macro']}={int(probe['confirmed'])}")
     for mode in modes:
         print(f"compiling {mode} ...", flush=True)
-        b = compile_mode(cli, config, a.board, mode, digest32, pins, probe, a.clean, epoch)
+        mprobe = actuator_probe(gxx, board_macro, a.board, defines, mode) if mode == "diagnostic" else probe
+        b = compile_mode(cli, config, a.board, mode, digest32, pins, mprobe, a.clean, epoch, defines, custom)
         if b["returncode"] == 0:
-            b["model_symbols"] = nm_model_symbols(gcc, build_dir(a.board, mode) / "auralis_model_d.ino.elf")
+            b["model_symbols"] = nm_model_symbols(gcc, build_dir(a.board, mode, custom) / "auralis_model_d.ino.elf")
+        b["hardware"] = hardware_probe(gxx, board_macro, defines, mode)
         manifest["builds"][mode] = b
         state = "OK" if b["returncode"] == 0 and b["warnings"] == 0 else "FAILED"
         ok &= state == "OK"
@@ -468,11 +585,11 @@ def main(argv=None) -> int:
             print("   ", w)
         if b["returncode"] != 0:
             print(b.get("error_tail", ""))
-    out = BUILD_ROOT / a.board / "build_manifest.json"
+    out = build_dir(a.board, "normal", custom).parent / "build_manifest.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     if a.mode != "both" and out.is_file():                 # keep the other build's entry
         old = json.loads(out.read_text(encoding="utf-8"))
-        if old.get("source_digest") == digest:
+        if old.get("source_digest") == digest and old.get("configuration") == manifest["configuration"]:
             manifest["builds"] = {**old.get("builds", {}), **manifest["builds"]}
     out.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"source digest {digest32}; manifest {out.relative_to(ROOT)}")

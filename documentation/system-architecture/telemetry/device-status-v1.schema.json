@@ -38,7 +38,8 @@
         "inference_eligible": {"type": "boolean", "description": "True only in monitoring_ready."},
         "faults": {"type": "array", "uniqueItems": true,
                    "items": {"enum": ["ppg_sensor", "eda_sensor", "ppg_needs_attention", "eda_needs_attention",
-                                      "repeated_reset_latched", "signal_loss", "progress_stall"]}},
+                                      "repeated_reset_latched", "signal_loss", "progress_stall", "power_interlock",
+                                      "eda_excitation_fault"]}},
         "faults_raw": {"$ref": "#/$defs/count"},
         "transitions": {"$ref": "#/$defs/count"},
         "illegal_transitions": {"$ref": "#/$defs/count", "description": "Transitions refused by the transition table (expected 0)."}
@@ -80,7 +81,7 @@
         "state": {"enum": ["idle", "active", "inhibited", "dismissed", "cooldown"]},
         "inhibit": {"type": "array", "uniqueItems": true,
                     "items": {"enum": ["no_actuator", "diagnostic_build", "not_ready", "invalid_window", "signal_loss",
-                                       "not_calibrated", "latched_fault", "no_active_alert", "pulse_gap"]}},
+                                       "not_calibrated", "latched_fault", "no_active_alert", "pulse_gap", "power_interlock"]}},
         "inhibit_raw": {"$ref": "#/$defs/count"},
         "actuator_permitted": {"type": "boolean"},
         "policy_output": {"type": "boolean", "description": "What the bounded alert pattern asks for."},
@@ -113,6 +114,75 @@
         "class": {"enum": ["power_on", "abnormal", "other"]},
         "consecutive_abnormal": {"$ref": "#/$defs/count"},
         "latched": {"type": "boolean"}
+      }
+    },
+    "hardware": {
+      "description": "Optional (additive; absent in records of earlier firmware and of the host fixtures). What the firmware configured and commanded; no field is a physical measurement except battery_mv (uncalibrated ADC estimate). physical_verification is always not_verified_by_firmware.",
+      "type": "object", "additionalProperties": false,
+      "required": ["board", "hw_revision", "pin_profile", "pins_confirmed", "physical_verification", "permissions", "eda",
+                   "power", "actuator", "status_led", "event_button"],
+      "properties": {
+        "board": {"enum": ["esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc"]},
+        "hw_revision": {"enum": ["breadboard_v0.3", "generic", "rev_c"]},
+        "pin_profile": {"type": "string"},
+        "pins_confirmed": {"type": "boolean"},
+        "physical_verification": {"const": "not_verified_by_firmware"},
+        "permissions": {
+          "type": "object", "additionalProperties": false,
+          "required": ["eda_excitation", "finger_eda", "power_sense", "status_led", "motor", "bench_only"],
+          "properties": {
+            "eda_excitation": {"type": "boolean"}, "finger_eda": {"type": "boolean"}, "power_sense": {"type": "boolean"},
+            "status_led": {"type": "boolean"}, "motor": {"type": "boolean"},
+            "bench_only": {"type": "boolean", "description": "Diagnostic bench configuration for resistor fixtures; interlock bypassed. Never connect a person."}
+          }
+        },
+        "eda": {
+          "type": "object", "additionalProperties": false,
+          "required": ["topology", "excitation", "excitation_fault", "selects", "discarded_conversions", "wrist_last_valid", "finger"],
+          "properties": {
+            "topology": {"enum": ["fixed_divider", "switched"]},
+            "excitation": {"enum": ["not_present", "idle", "wrist", "finger"]},
+            "excitation_fault": {"enum": ["none", "gpio_error", "readback_mismatch", "not_permitted"]},
+            "selects": {"$ref": "#/$defs/count"}, "discarded_conversions": {"$ref": "#/$defs/count"},
+            "wrist_last_valid": {"type": "boolean"},
+            "finger": {"enum": ["not_present", "not_permitted", "disabled_acquisition_budget"],
+                       "description": "Auxiliary finger EDA: never a model input, never substituted for wrist EDA."}
+          }
+        },
+        "power": {
+          "type": "object", "additionalProperties": false,
+          "required": ["sensed", "usb", "battery_mv", "battery_state", "interlock_active", "interlock", "interlock_raw", "interlock_epoch"],
+          "properties": {
+            "sensed": {"type": "boolean"},
+            "usb": {"enum": ["not_sensed", "unknown", "absent", "present"]},
+            "battery_mv": {"type": ["integer", "null"], "minimum": 0, "description": "Filtered, uncalibrated divider estimate."},
+            "battery_state": {"enum": ["not_sensed", "unknown", "ok", "low", "recovering"]},
+            "interlock_active": {"type": "boolean"},
+            "interlock": {"type": "array", "uniqueItems": true,
+                          "items": {"enum": ["not_sensed", "usb_present", "usb_unknown", "usb_settling", "battery_unknown", "battery_low"]}},
+            "interlock_raw": {"$ref": "#/$defs/count"},
+            "interlock_epoch": {"$ref": "#/$defs/count"}
+          }
+        },
+        "actuator": {
+          "type": "object", "additionalProperties": false,
+          "required": ["backend", "configured", "fault", "cap_trips", "stale_callbacks", "output_basis"],
+          "properties": {
+            "backend": {"enum": ["none", "gpio", "pwm"]},
+            "configured": {"type": "boolean"},
+            "fault": {"enum": ["none", "timer_create", "timer_start", "timer_stop", "output_init"]},
+            "cap_trips": {"$ref": "#/$defs/count"}, "stale_callbacks": {"$ref": "#/$defs/count"},
+            "output_basis": {"const": "commanded_not_measured"}
+          }
+        },
+        "status_led": {"enum": ["not_configured", "off", "power_inhibit", "fault", "startup", "calibration", "ready", "degraded"]},
+        "event_button": {
+          "type": "object", "additionalProperties": false, "required": ["events", "stuck"],
+          "properties": {
+            "events": {"type": ["integer", "null"], "minimum": 0, "description": "Generic timestamped press/release events; no command semantics."},
+            "stuck": {"type": "boolean"}
+          }
+        }
       }
     }
   }
