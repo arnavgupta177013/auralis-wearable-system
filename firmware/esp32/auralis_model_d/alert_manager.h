@@ -54,7 +54,7 @@ enum {
     AM_I_LATCHED_FAULT    = 1u << 6,   /* repeated abnormal resets                                       */
     AM_I_NO_ACTIVE_ALERT  = 1u << 7,   /* user-facing alert state is not ACTIVE                          */
     AM_I_PULSE_GAP        = 1u << 8,   /* active and permitted, but in the off part of the bounded pattern */
-    AM_I_POWER_INTERLOCK  = 1u << 9    /* Rev C: USB present, battery low / unknown (power_safety.h)      */
+    AM_I_POWER_INTERLOCK  = 1u << 9    /* P1: USB present, battery low / unknown (power_safety.h)      */
 };
 #define AM_I_COUNT 10
 #define AM_I_PERMISSION_MASK 0x27Fu     /* bits 0-6 and 9: actuator permission conditions */
@@ -96,7 +96,7 @@ typedef struct {
     uint8_t cal_valid;
     uint8_t latched;
     uint8_t loss_window;       /* latest window degraded by an acquisition event         */
-    uint8_t power_inhibit;     /* Rev C power interlock active                           */
+    uint8_t power_inhibit;     /* P1 power interlock active                           */
 } am_context;
 
 static inline am_context am_context_from(const reliability_manager *rm, const inference_pipeline *ip) {

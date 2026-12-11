@@ -83,9 +83,14 @@ static void test_protocol(void) {
     blr_event ev; memset(&ev, 0, sizeof ev);
     CHECK("event_body_size", blr_event_body(body, sizeof body, 1, &ev) == BLP_BODY_EVENT, "size");
     blr_device_info di; memset(&di, 0, sizeof di);
-    di.fw_name = "auralis_model_d"; di.fw_version = "0.4.0"; di.model_config = "D"; di.feature_spec = "stepc-1";
-    di.pin_profile = "perfboard_rev_c_wiring_confirmed"; di.reset_reason = "power_on"; di.board = "xiao_esp32c3_revc"; di.hw_revision = "rev_c";
+    di.fw_name = "auralis_model_d"; di.fw_version = "0.5.0"; di.model_config = "D"; di.feature_spec = "stepc-1";
+    di.pin_profile = "perfboard_p1_wiring_confirmed"; di.reset_reason = "power_on"; di.board = "xiao_esp32c3_p1"; di.hw_revision = "perfboard_p1";
     bn = blr_info_body(body, sizeof body, &di);
+    CHECK("p1_board_and_revision_codes_are_3_and_retired_codes_kept",
+          blp_code(BLP_BOARD_NAMES, 4, "xiao_esp32c3_p1") == 3 && blp_code(BLP_HW_REVISION_NAMES, 4, "perfboard_p1") == 3 &&
+          blp_code(BLP_BOARD_NAMES, 4, "xiao_esp32c3_revc") == 2 && blp_code(BLP_HW_REVISION_NAMES, 4, "rev_c") == 2 &&
+          blp_code(BLP_BOARD_NAMES, 4, "rev_c_pcb") == 0xFF && body[0] == BLP_PROTO_MAJOR && body[1] == 1 && body[25] == 3 && body[26] == 3,
+          "minor %d board %d rev %d", body[1], body[25], body[26]);
     CHECK("device_info_body_within_limit", bn >= BLP_BODY_DEVICE_INFO_MIN && bn + BLP_MSG_OVERHEAD <= BLP_MAX_MESSAGE, "%d", bn);
     blp_command c; uint8_t cm[64];
     n = blp_command_build(cm, sizeof cm, BLP_CMD_GET_STATUS, 0x1234, 5);
@@ -889,8 +894,8 @@ static void fill_hw_pair(blr_hw_status *b, dv_hw_status *d, int variant, uint8_t
         b->eda_topology = "fixed_divider"; b->excitation_state = "not_present"; b->excitation_fault = "none"; b->finger_status = "not_present";
         b->usb = "not_sensed"; b->battery_mv = -1; b->battery_state = "not_sensed"; b->actuator_backend = "gpio"; b->actuator_fault = "none";
         b->led_pattern = "not_configured"; b->button_events = -1;
-    } else {              /* Rev C, every function confirmed (compile-only values) */
-        b->board = "xiao_esp32c3_revc"; b->hw_revision = "rev_c"; b->pin_profile = "perfboard_rev_c_wiring_confirmed"; b->pins_confirmed = 1;
+    } else {              /* P1, every function confirmed (compile-only values) */
+        b->board = "xiao_esp32c3_p1"; b->hw_revision = "perfboard_p1"; b->pin_profile = "perfboard_p1_wiring_confirmed"; b->pins_confirmed = 1;
         b->perm_eda_excitation = 1; b->perm_power_sense = 1; b->perm_status_led = 1; b->perm_motor = 1;
         b->eda_topology = "switched"; b->excitation_state = power_inhibit ? "idle" : "wrist"; b->excitation_fault = "none";
         b->excitation_selects = 3; b->excitation_discarded = 17; b->wrist_last_valid = !power_inhibit; b->finger_status = "not_permitted";
@@ -989,10 +994,10 @@ static void run_vectors(void) {
     n = blr_status_body(body, sizeof body, &s.rm, &s.ip, &s.am, &pw, &wd, (long)s.last.window_index, sm_now(&s), &dm, &hw);
     ml = blp_msg_build(m, sizeof m, BLP_T_DEVICE_STATUS, BLP_F_SYNTHETIC, sm_now(&s), body, n);
     {   char e[256]; snprintf(e, sizeof e, "{\"type\": 3, \"reliability_state\": \"calibrating\", \"calibration_valid\": false, \"progress_permille\": %d, "
-                              "\"board\": \"xiao_esp32c3_revc\", \"battery_mv\": 3912, \"skin_temp_c\": 31.25, \"interlock_active\": false}",
+                              "\"board\": \"xiao_esp32c3_p1\", \"battery_mv\": 3912, \"skin_temp_c\": 31.25, \"interlock_active\": false}",
                               (int)blr__permille(ip_calibration_progress(&s.ip)));
         vec("status_calibrating", m, ml, e); }
-    /* Rev C power interlock (USB present) */
+    /* P1 power interlock (USB present) */
     rel_set_power_inhibit(&s.rm, &s.ip, 1, sm_now(&s)); sm_step(&s, NULL, NULL);
     fill_hw_pair(&hw, &dh, 1, 1, PS_R_USB_PRESENT, "present", "ok", 4105);
     n = blr_status_body(body, sizeof body, &s.rm, &s.ip, &s.am, &pw, &wd, (long)s.last.window_index, sm_now(&s), &dm, &hw);
@@ -1055,10 +1060,10 @@ static void run_vectors(void) {
     blr_device_info di; memset(&di, 0, sizeof di);
     di.security_level = BLP_SEC_LESC_JUST_WORKS_BONDED; di.capabilities = BLP_CAP_INFERENCE | BLP_CAP_DEVICE_STATUS | BLP_CAP_EVENTS | BLP_CAP_CMD_QUERY;
     di.source_digest32 = 0x2dc81df1u; di.model_digest = 0x12345678u; di.boot_id = 0xCAFEF00Du; di.reset_reason = "power_on";
-    di.board = "xiao_esp32c3"; di.hw_revision = "generic"; di.pin_profile = "compile_test"; di.fw_name = "auralis_model_d"; di.fw_version = "0.4.0";
+    di.board = "xiao_esp32c3"; di.hw_revision = "generic"; di.pin_profile = "compile_test"; di.fw_name = "auralis_model_d"; di.fw_version = "0.5.0";
     di.model_config = "D"; di.feature_spec = "stepc-1"; di.window_s = 30; di.step_s = 5; di.status_period_s = 10; di.diag_period_s = 30; di.cal_duration_s = 300;
     n = blr_info_body(body, sizeof body, &di); ml = blp_msg_build(m, sizeof m, BLP_T_DEVICE_INFO, BLP_F_SYNTHETIC, 1500u, body, n);
-    vec("device_info", m, ml, "{\"type\": 1, \"protocol\": \"1.0\", \"board\": \"xiao_esp32c3\", \"fw_version\": \"0.4.0\", \"model_config\": \"D\", "
+    vec("device_info", m, ml, "{\"type\": 1, \"protocol\": \"1.1\", \"board\": \"xiao_esp32c3\", \"fw_version\": \"0.5.0\", \"model_config\": \"D\", "
         "\"window_s\": 30, \"step_s\": 5, \"capabilities_include\": \"inference\", \"cmd_recalibrate\": false}");
     /* unknown / unsupported protocol data */
     uint8_t b0[4] = { 1, 2, 3, 4 };

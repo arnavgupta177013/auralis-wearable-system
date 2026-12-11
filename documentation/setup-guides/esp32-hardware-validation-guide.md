@@ -358,129 +358,146 @@ The boot line shows `Board esp32_devkit`, `alert output held LOW (diagnostic bui
    python firmware/esp32/tools/firmware_build.py --board esp32_devkit --clean
    ```
 
-## Rev C perfboard (switched EDA, power interlock, PWM motor): PROVISIONAL
+## Perfboard P1 (XIAO ESP32-C3; series-sense EDA, power interlock, PWM motor)
 
-Design and limits: `documentation/system-architecture/perfboard-rev-c-hardware-integration.md`. Every result in this
-section is **NOT RUN** until it has been run on the assembled board. Rules for every step:
+Design: `documentation/system-architecture/perfboard-p1-hardware-integration.md`. Open items and their source pages in
+the assembly manual: `documentation/system-architecture/perfboard-p1-assembly-manual-correction-register.md` (C01–C27).
+Every result in this section is **NOT RUN** until it has been run on the assembled board. Rules for every step:
 
-- **No person is ever connected while USB is connected.** This holds in every build and with every flag. USB-powered
-  testing is done with resistor fixtures or with nothing on the electrodes, never with the device worn.
-- Never connect a person to the bench-only configuration (C4).
-- Do not wear the device and do not induce stress. Participant testing needs IEC approval.
+- **No person is ever connected while USB is connected**, in every build and with every flag, including a laptop on
+  battery (the manual's p. 5 allowance does not apply, register C19). USB-powered steps use resistor fixtures or
+  nothing on the electrodes.
+- Never connect a person to the bench-only configuration (P1-E). Do not wear the device and do not induce stress.
+  Participant testing needs IEC approval.
+- The manual's bench sketches (S1–S6) are for assembly checks only. S3 drives EXC before RET and pulses the
+  excitation; S5/S6 use 20 kHz PWM and buzz at boot and on low battery. None of this is production behaviour
+  (register C08, C13, C14). With production firmware: **no buzz at boot**, continuous (not pulsed) wrist excitation
+  only when permitted.
 - The motor PWM frequency and duty must be approved values. 65 % duty is not approved.
+- Flag edits are one-line changes in `board_config.h` (`AURALIS_P1_*`). Restore the defaults afterwards with
+  `git restore firmware/esp32/auralis_model_d/board_config.h`. The retired `AURALIS_REVC_*` flags are refused by the
+  compiler; earlier Rev C confirmations do not carry over.
 
-### C0. Unpowered checks (multimeter; nothing flashed)
+Record measurements in the results template. Expected numbers below are calculations from the manual's schematic
+(3.3 V), not measurements.
 
-Record each item in the results template:
+### P1-0. Unpowered checks (multimeter; nothing flashed)
 
-- Pin map, per function, against the table in the integration document (§1): GPIO 6/7 I2C, 2 VBAT, 3/4 wrist
-  EXC/RET, 5/10 finger EXC/RET, 21 LED, 20 motor, 8 USB_DET, 9 button.
-- The measured resistors: wrist and finger R_upper and R_lower, the battery divider (200 k / 200 k), the USB_DET
-  divider, and the 10 nF node capacitors.
-- **Which side of the electrodes the ADS1115 input sits on.** The firmware assumes EXC – R_upper – node – skin –
-  R_lower – RET. The reported equation fits only the other placement (integration document §3).
-- Motor driver: MOSFET, gate resistor and pull-down, flyback diode.
+- Pin map per function (integration document §1): GPIO 6/7 I²C, 2 VBAT_DIV, 3/4 wrist EXC/RET, 5/10 finger EXC/RET,
+  21 LED, 20 motor gate, 8 USB_DET, 9 button. The manual's continuity tables (pp. 21–24) list every net.
+- **R3 (100 kΩ) on the EXC side (C11) and R4 (330 kΩ) on the RET side (C13)**; R5/R6 likewise. Measure R3, R4, R5, R6,
+  R8/R9 (200 k), R10/R11 (68 k / 100 k), R14 and C2/C3 if a meter allows.
+- AIN3 continuity to 3V3; ADS1115 ADDR to GND.
+- Motor path: Q1 orientation, R13, R14, D1 polarity (band to VBAT_SW), C5 across the motor terminals.
 
-### C1. Default Rev C build (everything unconfirmed: no pin is driven)
-
-```
-python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_revc --clean
-python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_revc --print-upload-command --mode diagnostic --port COM5
-```
-
-Expected at boot, in the diagnostic and normal builds:
-
-- `hw_revision rev_c`;
-- the profile `perfboard_rev_c_provisional`;
-- `POWER INTERLOCK (startup) ... [not_sensed ...]`;
-- the state stays `startup`.
-
-Send `u`: the `hardware` object must show `pins_confirmed false`, every permission false, `excitation idle`,
-`interlock_active true`, and `actuator.backend none`.
-
-With an oscilloscope or multimeter, measure GPIO 2, 3, 4, 5, 8, 9, 10, 20 and 21 at three points:
-
-- during reset (EN held);
-- during the boot log;
-- after boot.
-
-Also check GPIO2 and GPIO8 (strapping pins) with the dividers fitted, against the ESP32-C3 datasheet.
-
-### C2. Power sensing (after C0; flag edits are one-line changes in `board_config.h`)
-
-Set `AURALIS_REVC_WIRING_CONFIRMED 1` and `AURALIS_REVC_POWER_SENSE_CONFIRMED 1`, then rebuild as in C1.
-
-Send `P` in the diagnostic build. It writes 30 s of `power_monitor` records and never excites an electrode. The
-evidence parser keeps these records in the raw log but does not summarise them. Record:
-
-- the `usb_det_level` and `usb` values with USB connected (expect `present`, `permitted false`);
-- the battery readings against a multimeter at about 3.3, 3.4, 3.5, 3.7 and 4.2 V (bench supply, no cell
-  required);
-- the `battery_state` transitions (low below 3400 mV; released at ≥ 3500 mV only after 10 s).
-
-The battery-only behaviour cannot be logged while USB is connected. Check it without USB:
-
-1. Run from the battery with the LED confirmed (C3). Expect the power-inhibit pattern for at least about 13 s after
-   boot, then the startup pattern.
-2. Reconnect USB. `interlock_epoch` increases, and the log shows `POWER INTERLOCK (inhibited)`.
-
-If the interlock releases during `P`, the firmware prints the zero-step prompt; the zero step then runs at the next
-live command.
-
-### C3. Status LED and event button
-
-Set `AURALIS_REVC_STATUS_LED_CONFIRMED 1`. Record:
-
-- the pattern for each state (power inhibit, fault, startup, calibration, ready, degraded);
-- the GPIO21 flicker during the boot log;
-- the button events (`EVENT button press seq ... t_ms ...`): debounce, a press held at boot is ignored, and a press
-  held over 10 s is reported as `stuck`;
-- that holding GPIO9 at reset enters the ROM bootloader. This is expected.
-
-### C4. EDA excitation with resistor fixtures (bench-only diagnostic configuration; NEVER a person)
-
-Fit a resistor fixture in place of each electrode pair, for example 100 kΩ, 470 kΩ, 1 MΩ and 4.7 MΩ (1 % parts,
-values measured). Build the bench-only diagnostic configuration. It cannot be built in normal mode, and the upload
-command is not printed for `--define` builds, so set the flags in `board_config.h`:
-
-- `AURALIS_REVC_WIRING_CONFIRMED 1`;
-- `AURALIS_REVC_EDA_EXCITATION_CONFIRMED 1`;
-- `AURALIS_REVC_BENCH_EXCITATION 1`.
-
-Then build:
+### P1-1. Default P1 build (everything unconfirmed)
 
 ```
-python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_revc --mode diagnostic --clean
+python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p1 --clean
+python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p1 --print-upload-command --mode diagnostic --port COM5
 ```
 
-The boot log must show `*** BENCH-ONLY EXCITATION CONFIGURATION ... NEVER connect a person. ***`. Then:
+Expected at boot (diagnostic and normal): `hw_revision perfboard_p1`, profile `perfboard_p1_provisional`,
+`POWER INTERLOCK (startup) ... [not_sensed ...]`, state `startup`. Send `u`: `hardware.board xiao_esp32c3_p1`,
+`pins_confirmed false`, every permission false, `excitation idle`, `interlock_active true`, `actuator.backend none`.
+The status LED must be **off** after the boot-log flicker (GPIO21 released, register C16).
 
-1. Run `z` (zero) with the fixture removed (open).
-2. Run `r <ohms>` for each fixture. Record the `conductance_us`, the `topology` and the `conversion_invalid_bits`
-   against 10⁶/R.
-3. With an oscilloscope on the node (AIN0), measure the settling time after a switch at boot or after `z`. The
-   firmware waits 30 ms (provisional).
-4. Measure the EXC current with the fixture shorted. It must be limited by R_upper + R_lower alone.
+With an oscilloscope or multimeter, measure GPIO 2, 3, 4, 5, 8, 9, 10, 20, 21 and the **Q1 gate (M22)** during reset
+(EN held), during the boot log, and after boot. Expected after boot: gate ≈ 0 V (internal pull-down set by
+`p1SafeStateInit`). During reset/boot the gate may sit near 2.3 V with R14 = 100 kΩ (register C11): record it, and
+whether the motor draws current. If the gate exceeds about 0.5 V at any time, stop motor work: a hardware change
+(register C11; a smaller R14 or another gate pin) is only PROPOSED and needs the hardware owner's approval first.
+Measure with the motor disconnected or replaced by a resistor.
 
-Restore the default flags afterwards (`git restore firmware/esp32/auralis_model_d/board_config.h`), then rebuild.
-In the firmware, wrist excitation on a person also requires POWER_SENSE (C2) and battery-only operation; any participant
-use additionally needs IEC approval. The bench-only build is never worn.
+### P1-P. Power sensing and boot straps
 
-### C5. Motor (after the frequency and duty are approved)
+**P1-P1 USB_DET.** Set `AURALIS_P1_WIRING_CONFIRMED 1` and `AURALIS_P1_POWER_SENSE_CONFIRMED 1`, rebuild. Send `P`
+(30 s of `power_monitor`, no electrode excited). Record `usb_det_level` / `usb` with USB connected (expected about
+2.98 V at the pin, `present`, `permitted false`), with a charger-only supply, and with a low VBUS if available.
 
-Enter the approved `AURALIS_REVC_MOTOR_PWM_HZ` and `AURALIS_REVC_MOTOR_DUTY_PERMILLE` values, then set
-`AURALIS_REVC_MOTOR_CONFIRMED 1` (POWER_SENSE is required). The manifest records `hardware.motor_pwm` as "approved
-values entered (not measured)". On the bench, with nothing worn, measure:
+**P1-P2 strapping.** Boot on battery and on USB, with and without the button held, at about 3.4 V and 4.2 V. Record
+GPIO2 (expected VBAT/2: 1.70–2.10 V, between VIL and VIH), GPIO8 and GPIO9 at reset, and whether the board enters SPI
+boot or download mode.
 
-- the PWM frequency and duty on GPIO20;
-- the motor current;
-- that the output is LOW during reset, boot and the initialisation of the normal build.
+**P1-P3 battery.** Battery readings against a multimeter at about 3.3, 3.4, 3.5, 3.7 and 4.2 V (bench supply);
+`battery_state` transitions (low below 3400 mV; released at ≥ 3500 mV after 10 s). XIAO charge current against the
+real cell capacity (≤ 1C); PCM present. Battery-only behaviour cannot be logged over USB: with the LED confirmed
+(P1-L), run from the battery and expect the power-inhibit pattern for at least about 13 s, then startup; reconnect
+USB and expect `POWER INTERLOCK (inhibited)` and a higher `interlock_epoch`.
 
-The diagnostic build never drives the motor.
+### P1-L. Status LED and event button
 
-Evidence files: the stage logs (`firmware/esp32/evidence/YYYY-MM-DD_revc_C<n>.log`), each parsed with
-`device_evidence.py --manifest firmware/esp32/build/xiao_esp32c3_revc/build_manifest.json`; the C0 measurement table;
-and the oscilloscope captures. Until each item has been run, it stays NOT RUN in the results template.
+Set `AURALIS_P1_STATUS_LED_CONFIRMED 1`. Record the pattern per state, the GPIO21 boot-log flicker, button events
+(debounce, press held at boot ignored, held > 10 s reported `stuck`), and that holding GPIO9 at reset enters the ROM
+bootloader (expected).
+
+### P1-I. I²C bus
+
+Scan (`S2` sketch or the diagnostic identity record): 0x48, 0x57, 0x68. Measure SDA/SCL idle level (calculation
+≈ 2.8 V), low level, and rise time at 400 kHz; the MAX30100 module's 1.8 V rail with the 2.2 kΩ pull-ups fitted
+(register C20).
+
+### P1-E. EDA with resistor fixtures (bench-only diagnostic configuration; NEVER a person)
+
+Fixtures in place of E1/E2: short (wire link), 100 kΩ, 220 kΩ, 470 kΩ, 1 MΩ, 2.2 MΩ, 4.7 MΩ (1 %, values measured),
+open. Build the bench-only diagnostic configuration (it cannot be built in normal mode; set the flags in
+`board_config.h`): `AURALIS_P1_WIRING_CONFIRMED 1`, `AURALIS_P1_EDA_EXCITATION_CONFIRMED 1`,
+`AURALIS_P1_BENCH_EXCITATION 1`.
+
+```
+python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p1 --mode diagnostic --clean
+```
+
+The boot log must show `*** BENCH-ONLY EXCITATION CONFIGURATION ... NEVER connect a person. ***`.
+
+**P1-E1 zero and reference.** With the fixture open run `z`. Record `node_offset_v` (accepted only within ±2 mV;
+otherwise the zero step repeats and prints the reading). With a meter record 3V3, AIN3 and GPIO3 (EXC high) under
+excitation, and GPIO4 (RET low).
+
+**P1-E2 known-resistor sweep.** Run `r <ohms>` for each fixture. Record `mean_us` against 10⁶/R, `node_v`, the
+invalid bits. Expected node voltages and results:
+
+| Fixture | Node (calc.) | Expected firmware result |
+|---|---|---|
+| short | 2.533 V | `shorted`, no value |
+| 100 kΩ | 2.055 V | 10.0 µS |
+| 220 kΩ | 1.675 V | 4.55 µS |
+| 470 kΩ | 1.210 V | 2.13 µS |
+| 1 MΩ | 0.762 V | 1.00 µS |
+| 2.2 MΩ | 0.414 V | 0.455 µS |
+| 4.7 MΩ | 0.212 V | 0.213 µS |
+| open | 0 V | `no_contact`, no value |
+
+A node near 2.54 V with the 1 MΩ fixture means R3/R4 are swapped (superseded placement). Fit effective R_sense and
+R_exc from the sweep (they include the ADS1115 input loading, which the zero step cannot see on P1) and enter them
+in the sketch (`R_EDA_OHM`, `R_EDA_EXC_OHM`). The acceptance tolerance for the parser
+(`device_evidence.py --eda-rel-tolerance`) is set by the hardware owner from the measured resistor tolerances
+before the run (the 1 % parts alone allow up to 3 % at 100 kΩ).
+
+**P1-E3 settling.** Oscilloscope on the node (I13) with the 2.2 MΩ and 4.7 MΩ fixtures: time from the excitation
+switch (boot, `z`) to within 0.5 LSB (≈ 63 µV) of the final value. The firmware waits 30 ms; the model predicts
+25 ms at 10 nF and 30.5 ms at 12 nF.
+
+**P1-E4 electrode current.** µA meter in place of the fixture (short through the meter), on battery: calculated
+7.67 µA (limit 10 µA).
+
+The finger channel (P1 Stage 9) stays unexcited in every firmware build; its network can be checked only with the
+manual's S3 sketch (`FINGER=true`) on resistor fixtures.
+
+### P1-M. Motor (after frequency and duty are approved, and after P1-1 shows the gate held off)
+
+Enter the approved `AURALIS_P1_MOTOR_PWM_HZ` and `AURALIS_P1_MOTOR_DUTY_PERMILLE`, set `AURALIS_P1_MOTOR_CONFIRMED 1`
+(POWER_SENSE required). On the bench, nothing worn: PWM frequency and duty on GPIO20, gate drive and drain current at
+the approved duty (2N7000 at 3.3 V is marginal, register C12), Q1 temperature, and that the output is LOW during
+reset, boot and initialisation of the normal build. Expected: **no buzz at boot or power-on**. The diagnostic build
+never drives the motor. Restart check (register C11): with the motor ON, force a panic (bench-only build) and
+record GPIO20 and the gate until `setup()` runs again; ESP-IDF's software restart does not reset LEDC or the GPIO
+matrix, so the PWM may persist through the boot interval. The motor may not be confirmed for worn use until this
+has been measured and accepted.
+
+Evidence files: stage logs `firmware/esp32/evidence/YYYY-MM-DD_p1_<step>.log`, each parsed with
+`device_evidence.py --manifest firmware/esp32/build/xiao_esp32c3_p1/build_manifest.json`; the P1-0 measurement table;
+oscilloscope captures. Until each item has been run it stays NOT RUN in the results template.
 
 ## BLE communication (PROVISIONAL)
 
@@ -499,13 +516,13 @@ Rules for every BLE step:
 
 | board | BLE builds |
 |---|---|
-| XIAO ESP32-C3 (primary), Rev C perfboard | normal and diagnostic |
+| XIAO ESP32-C3 (primary), perfboard P1 | normal and diagnostic |
 | ESP32 DevKit (backup) | normal only. The diagnostic build with BLE does not fit the classic ESP32's DRAM and stops with an `#error`. |
 
 | step | what | pass criterion |
 |---|---|---|
 | B1 | build `--ble` (normal + diagnostic); keep the manifest | 0 warnings; manifest `communication.ble_enabled` true, protocol 1.0 |
-| B2 | flash the BLE diagnostic build (XIAO / Rev C) or BLE normal build (DevKit) | identity line `BLE compiled in (protocol 1.0; …)`; boot line `BLE: advertising as "Auralis" …`, not `INITIALISATION FAILED` |
+| B2 | flash the BLE diagnostic build (XIAO / P1) or BLE normal build (DevKit) | identity line `BLE compiled in (protocol 1.1; …)`; boot line `BLE: advertising as "Auralis" …`, not `INITIALISATION FAILED` |
 | B3 | serial `k` (diagnostic) / `n` (normal) right after boot | link state `advertising`; counters all 0 except `adv_starts` |
 | B4 | `python -m auralis_ble scan` | the device appears with name `Auralis` and the service UUID; record RSSI at 1 m |
 | B5 | inspect the advertisement with the scan output | only the name and the service UUID; no other data |
@@ -522,18 +539,18 @@ Rules for every BLE step:
 | B16 | coexistence (diagnostic build): 30 min with a client connected and 30 min without | `max_gap_ppg_ms`, `max_gap_eda_ms` and stall counts of the two runs within the existing limits |
 | B17 | memory: `k` before connect, during the session, after B15 | record `free_heap` / `min_free_heap` |
 | B18 | serial `B` (normal build) removes the bonds | the client must pair again (window needed) |
-| B19 | Rev C only: USB inserted during a session (power interlock) | `event` power_interlock and the status record `interlock_active` true; actuator not commanded |
+| B19 | P1 only: USB inserted during a session (power interlock) | `event` power_interlock and the status record `interlock_active` true; actuator not commanded |
 | B20 | power (bench supply, no person): advertising, connected idle, streaming | record the current in each state; NOT RUN until a supply and meter are available |
-| B21 | Rev C, power sense confirmed: provisioning over USB (procedure below) | while USB is attached the status record shows `interlock_active` true and the actuator is not commanded; the bond is created inside the window |
+| B21 | P1, power sense confirmed: provisioning over USB (procedure below) | while USB is attached the status record shows `interlock_active` true and the actuator is not commanded; the bond is created inside the window |
 | B22 | after B21, reboot the device; the bonded client reconnects with the window closed | encrypted session without a pairing prompt; bond count unchanged |
 | B23 | battery only (USB removed, bench, no person): bonded client connects and streams 10 min | session as in B9; `interlock_active` false; no serial needed |
 | B24 | battery only: an unbonded client tries to pair | refused as in B6 (the window cannot be opened without the serial console) |
 
-### Provisioning, bonded reconnection and battery-only monitoring (Rev C)
+### Provisioning, bonded reconnection and battery-only monitoring (P1)
 
 * The pairing window opens only from the serial console (`b` normal build, `K` diagnostic build). On the XIAO the
   console is the native USB port, so a new client can be paired **only while USB is attached**. With the power
-  sense confirmed (`AURALIS_REVC_POWER_SENSE_CONFIRMED`), USB attached means the power interlock is active and the
+  sense confirmed (`AURALIS_P1_POWER_SENSE_CONFIRMED`), USB attached means the power interlock is active and the
   actuator is inhibited; BLE itself does not depend on the interlock and keeps running.
 * Provisioning is therefore a bench step: device on the bench, **nobody wearing it or touching the electrodes**,
   USB attached, window opened, client paired within 120 s, USB removed. The window may still be open for the rest
@@ -557,7 +574,8 @@ These are not known yet. Do not guess them; record what you find.
 |---|---|
 | SDA / SCL GPIOs on the perfboard, and any INT lines | confirmed pin profile; stage 5 and later |
 | alert LED / haptic motor: fitted, GPIO, driver, pull-down, flyback diode | enabling any actuator (separate approval; flags `AURALIS_XIAO_ACTUATOR_CONFIRMED` / `AURALIS_DEVKIT_ACTUATOR_CONFIRMED`, both 0) |
-| EDA circuit: measured series resistor, divider topology, AIN3 wiring | resistor-bench acceptance |
+| EDA circuit: measured series resistor, divider topology, AIN3 wiring (DevKit / generic XIAO); P1: effective R3/R4, open-node offset, ADC loading (P1-E) | resistor-bench acceptance |
+| P1 motor gate level during reset/boot (R14 vs the GPIO20 reset pull-up), strapping levels of GPIO2/8/9 | P1-1, P1-P2; register C11, C15 |
 | PPG physiological polarity | needs an approved protocol with an independent reference; not part of this guide |
 | PPG contact threshold (10000 counts, provisional) | later tuning with approved data |
 | NTC β value (3950 K assumed) and offset | calibration against a reference thermometer |

@@ -8,7 +8,7 @@
  * It checks the wiring and the compile-time gating of the production code. It says nothing about the real esp_timer
  * dispatch latency, the GPIO or any external circuit.
  *
- * Rev C PWM backend (AURALIS_ACTUATOR_PWM): the fake GPIO matrix and LEDC model "energised" as: pin routed to the
+ * P1 PWM backend (AURALIS_ACTUATOR_PWM): the fake GPIO matrix and LEDC model "energised" as: pin routed to the
  * LEDC signal AND a non-zero duty set. Routing the pin back to the GPIO output (latch LOW) is "off" whatever the LEDC
  * does. Extra checks: initialisation never energises, the duty is never changed while the pin is routed to LEDC,
  * and a PWM set-up error latches the actuator fault.
@@ -247,11 +247,11 @@ int main(int argc, char **argv) {
     } else if (!strcmp(s, "expiry_while_arming")) {
         boot(); F.fire_inside_start = 1; setAlertOutput(true);
         CHECK("expired_before_the_pin_write_never_drives_high", F.level == LOW && F.high_writes == 0);
-    } else if (!strcmp(s, "pwm_init")) {             /* Rev C PWM backend only */
+    } else if (!strcmp(s, "pwm_init")) {             /* P1 PWM backend only */
         boot();
         CHECK("pwm_init_never_energises", F.energised_during_init == 0 && F.level == LOW && F.high_writes == 0);
-        CHECK("pwm_configured_with_approved_values", F.ledc_configured && F.ledc_freq == (uint32_t)AURALIS_REVC_MOTOR_PWM_HZ &&
-              F.ledc_duty == (int)((1023u * (uint32_t)AURALIS_REVC_MOTOR_DUTY_PERMILLE + 500u) / 1000u));
+        CHECK("pwm_configured_with_approved_values", F.ledc_configured && F.ledc_freq == (uint32_t)AURALIS_P1_MOTOR_PWM_HZ &&
+              F.ledc_duty == (int)((1023u * (uint32_t)AURALIS_P1_MOTOR_DUTY_PERMILLE + 500u) / 1000u));
         CHECK("pwm_duty_never_changed_while_routed", F.duty_set_while_routed == 0 && !F.routed_ledc);
         setAlertOutput(true); F.now += 500000; setAlertOutput(false);
         CHECK("pwm_off_reroutes_to_the_low_latch", !F.routed_ledc && F.latch == 0 && F.level == LOW && !F.armed);

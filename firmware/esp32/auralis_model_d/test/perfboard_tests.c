@@ -1,13 +1,15 @@
 /*
- * perfboard_tests.c - deterministic host tests of the Rev C perfboard integration (PROVISIONAL hardware):
+ * perfboard_tests.c - deterministic host tests of the P1 perfboard integration (PROVISIONAL hardware):
  *   excitation   eda_excitation.h on a simulated GPIO that checks every electrical invariant on every operation
- *   conversion   switched-topology conductance (eda_frontend.h): known resistors, ADC loading, open / short /
- *                non-finite / invalid configuration, DevKit path unchanged, two-topology equivalence and resolution
- *   schedule     timing model of the sketch's Rev C ADS1115 loop with worst-case service costs: wrist conversions per
+ *   conversion   P1 series-sense conductance (eda_frontend.h) against an independent Kirchhoff model: manual
+ *                fixtures (short, 100k ... 4.7M, open), ADC codes, monotonicity, round trip, quantisation, reference
+ *                window, open / short / saturation / non-finite / invalid configuration, zero-step offset, superseded
+ *                equation (negative), DevKit fixed divider bit-exact, sensitivity and settling (INFO)
+ *   schedule     timing model of the sketch's P1 ADS1115 loop with worst-case service costs: wrist conversions per
  *                250 ms frame, settle enforcement, interruption, the finger-slot budget
  *   power        power_safety.h: USB debounce / host conflict, battery filter, low threshold, hysteresis, staleness
  *   io           status_indicator.h, event_button.h
- *   pipeline     the same synthetic physiology through the DevKit and the Rev C conversion into the production
+ *   pipeline     the same synthetic physiology through the DevKit and the P1 conversion into the production
  *                inference pipeline: units, features and decisions compared
  *
  *   usage: perfboard_tests <group>|all     output: "PASS <name>" / "FAIL <name>: <detail>" / "INFO <text>"
@@ -15,7 +17,7 @@
  * SYNTHETIC inputs and a MODEL of the hardware only (simulated GPIO, ideal resistors, an assumed ADS1115 input
  * resistance, assumed loop costs). Nothing here is evidence about the assembled perfboard, its wiring, electrode
  * current, settling, timing on the ESP32-C3, skin or physiology. Physical results come from the hardware validation
- * guide's Rev C procedures.
+ * guide's P1 procedures.
  */
 #ifdef _MSC_VER
 #pragma warning(disable: 4127)
@@ -103,6 +105,17 @@ static void test_excitation(void) {
     CHECK("switch_restarts_settle", !edx_node_ready(&e, EDX_FINGER, 100000 + 29999) && edx_node_ready(&e, EDX_FINGER, 130000), "x");
     edx_idle(&e, 200000);
     CHECK("idle_releases_everything", all_hiz() && e.active == EDX_IDLE && !G.latch[EXC_F] && !G.latch[EXC_W], "x");
+    {   /* The generation is part of the contract independent of the time check: a conversion that carries the
+           generation of an earlier excitation is refused even if its timestamp lies after the new settle time
+           (e.g. a conversion timestamped at completion instead of start). */
+        uint32_t g_old = e.generation;
+        edx_select(&e, EDX_WRIST, 205000);
+        uint32_t g_new = e.generation;
+        CHECK("stale_generation_refused_even_with_late_timestamp",
+              g_new != g_old && !edx_conversion_valid(&e, EDX_WRIST, g_old, 205000 + 40000) &&
+              edx_conversion_valid(&e, EDX_WRIST, g_new, 205000 + 40000), "old %u new %u", (unsigned)g_old, (unsigned)g_new);
+        edx_idle(&e, 250000);
+    }
     e.permitted = 0;
     CHECK("permission_withdrawn_refuses", !edx_select(&e, EDX_WRIST, 210000) && all_hiz(), "x");
 
@@ -156,119 +169,253 @@ static void test_excitation(void) {
 }
 
 /* ================================================================== conversion */
+/* Independent forward models of the two EDA networks (Kirchhoff, written here from the schematics, not from
+   eda_frontend.h). Ideal parts unless stated; R_ADC is an ASSUMED order of magnitude for the ADS1115 input loading. */
 #define VREF 3.3
-#define R_ADC 6.0e6          /* ASSUMED ADS1115 single-ended input resistance at +-4.096 V (datasheet order) */
-typedef struct { double ru, rl; } topo;   /* rl = 0: DevKit fixed divider */
-static double node_v(topo tp, double r_skin) {
-    double low = r_skin < 0 ? R_ADC : 1.0 / (1.0 / (r_skin + tp.rl) + 1.0 / R_ADC);   /* r_skin < 0: open */
-    return VREF * low / (tp.ru + low);
+#define R_ADC 6.0e6
+#define P1_REXC 100000.0
+#define P1_RSENSE 330000.0
+static double par(double a, double b) { return a * b / (a + b); }
+
+/* DevKit fixed divider: 3V3 -- 330k -- node -- (skin || R_ADC) -- GND. r_skin < 0: open (only R_ADC). */
+static double devkit_node_v(double r_skin) {
+    double low = r_skin < 0 ? R_ADC : par(r_skin, R_ADC);
+    return VREF * low / (330000.0 + low);
 }
+
+/* P1 series-sense: EXC (vexc) -- R_exc -- skin -- node -- (R_sense || r_adc) -- RET (vret). r_skin < 0: open.
+   r_adc <= 0: no loading. KCL at the node with the ADC shunt to GND (single-ended input). */
+typedef struct { double vexc, vret, r_exc, r_sense, r_adc; } p1_net;
+static p1_net p1_ideal(void) { p1_net n = { VREF, 0.0, P1_REXC, P1_RSENSE, 0.0 }; return n; }
+static double p1_node_v_net(p1_net n, double r_skin) {
+    double g_top = r_skin < 0 ? 0.0 : 1.0 / (n.r_exc + r_skin), g_bot = 1.0 / n.r_sense, g_adc = n.r_adc > 0 ? 1.0 / n.r_adc : 0.0;
+    return (n.vexc * g_top + n.vret * g_bot) / (g_top + g_bot + g_adc);
+}
+static double p1_node_v(double r_skin) { return p1_node_v_net(p1_ideal(), r_skin); }
+
 static int16_t code_of(double v) { double c = floor(v / (double)AFE_ADS_LSB_V + 0.5); if (c > 32767) c = 32767; if (c < -32768) c = -32768; return (int16_t)c; }
-static eda_sample frame_for(topo tp, double r_skin, float zero, double noise_lsb, int n) {
+
+static eda_sample devkit_frame(double r_skin, float zero, double noise_lsb, int n) {
     eda_frame f; eda_frame_reset(&f); eda_frame_add_supply_code(&f, code_of(VREF));
-    double v = node_v(tp, r_skin);
+    double v = devkit_node_v(r_skin);
     for (int i = 0; i < n; i++) eda_frame_add_node_code(&f, code_of(v + noise_lsb * nrand() * (double)AFE_ADS_LSB_V));
-    eda_fe_config c; eda_fe_default_config(&c); c.r_series_ohm = (float)tp.ru; c.r_lower_ohm = (float)tp.rl; c.zero_us = zero;
+    eda_fe_config c; eda_fe_default_config(&c); c.zero_us = zero;
     return eda_frame_finish(&f, &c);
 }
-static float zero_for(topo tp) { eda_sample s = frame_for(tp, -1, 0.0f, 0, 25); return s.raw_us; }
+static float devkit_zero(void) { eda_sample s = devkit_frame(-1, 0.0f, 0, 25); return s.raw_us; }
+
+/* One P1 frame from a node voltage: reference code from vref, n node conversions. */
+static eda_sample p1_frame_v(double v_node, double vref, double noise_lsb, int n, float offset_v) {
+    eda_frame f; eda_frame_reset(&f); eda_frame_add_supply_code(&f, code_of(vref));
+    for (int i = 0; i < n; i++) eda_frame_add_node_code(&f, code_of(v_node + noise_lsb * nrand() * (double)AFE_ADS_LSB_V));
+    eda_fe_config c; eda_fe_p1_config(&c); c.node_offset_v = offset_v;
+    return eda_frame_finish(&f, &c);
+}
+static eda_sample p1_frame(double r_skin, double noise_lsb, int n) { return p1_frame_v(p1_node_v(r_skin), VREF, noise_lsb, n, 0.0f); }
 
 static void test_conversion(void) {
-    topo dev = { 330000, 0 }, revc = { 330000, 100000 };
-    float zd = zero_for(dev), zr = zero_for(revc);
-    CHECK("zero_measures_adc_loading_both_topologies", fabs(zd - 1e6 / R_ADC) < 0.01 && fabs(zr - 1e6 / R_ADC) < 0.01, "zd %g zr %g", zd, zr);
-    const double rs[] = { 10.0e6, 2.0e6, 1.0e6, 500e3, 200e3, 100e3, 50e3, 20e3 };
-    double worst_rev = 0, worst_dev = 0, worst_pair = 0;
-    for (unsigned i = 0; i < sizeof rs / sizeof rs[0]; i++) {
-        double g = 1e6 / rs[i];
-        eda_sample a = frame_for(dev, rs[i], zd, 0, 25), b = frame_for(revc, rs[i], zr, 0, 25);
-        double ea = fabs(a.conductance_us - g) / g, eb = fabs(b.conductance_us - g) / g, ep = fabs(a.conductance_us - b.conductance_us) / g;
-        if (ea > worst_dev) worst_dev = ea; if (eb > worst_rev) worst_rev = eb; if (ep > worst_pair) worst_pair = ep;
-        if (a.invalid || b.invalid) { worst_rev = 1; printf("INFO invalid at %.0f ohm: dev 0x%x revc 0x%x\n", rs[i], (unsigned)a.invalid, (unsigned)b.invalid); }
+    /* ---------------- 1. manual fixtures: node voltages and ADC codes at 3.3 V (manual table, p. 12 / bench table).
+       Expected values are the manual's (rounded to 1 mV) and the exact fractions of the independent derivation. */
+    static const struct { const char *name; double r, v_exact; int code; } FX[] = {
+        { "short",  0.0,     1089.0 / 430.0,  20260 },
+        { "100k",   100e3,   2.0547169811320754, 16438 },
+        { "220k",   220e3,   1.6753846153846154, 13403 },
+        { "470k",   470e3,   1.21,               9680 },
+        { "1M",     1.0e6,   0.7615384615384615, 6092 },
+        { "2.2M",   2.2e6,   0.4140684410646388, 3313 },
+        { "4.7M",   4.7e6,   0.2122807017543860, 1698 },
+    };
+    int ok_v = 1, ok_code = 1, ok_inv = 1;
+    for (unsigned i = 0; i < sizeof FX / sizeof FX[0]; i++) {
+        double v = p1_node_v(FX[i].r);
+        if (fabs(v - FX[i].v_exact) > 1e-12) { ok_v = 0; printf("INFO fixture %s node %.9f V expected %.9f\n", FX[i].name, v, FX[i].v_exact); }
+        if (code_of(v) != FX[i].code) { ok_code = 0; printf("INFO fixture %s code %d expected %d\n", FX[i].name, code_of(v), FX[i].code); }
+        double r = eda_series_skin_ohm(v, VREF, P1_RSENSE, P1_REXC);
+        if (!(fabs(r - FX[i].r) <= 1e-9 * (FX[i].r + P1_REXC))) { ok_inv = 0; printf("INFO fixture %s inverse %.6f\n", FX[i].name, r); }
     }
-    printf("INFO known-resistor recovery 20 kOhm-10 MOhm (ideal parts, quantised, zero-corrected): worst relative error devkit %.4f %%, rev_c %.4f %%, between topologies %.4f %%\n",
-           100 * worst_dev, 100 * worst_rev, 100 * worst_pair);
-    CHECK("known_resistors_recovered_rev_c", worst_rev < 0.005, "worst %.5f", worst_rev);
-    CHECK("known_resistors_same_us_in_both_topologies", worst_pair < 0.005, "worst %.5f", worst_pair);
+    CHECK("p1_fixture_node_voltages_match_independent_derivation", ok_v, "x");
+    CHECK("p1_fixture_adc_codes_match", ok_code, "x");
+    CHECK("p1_exact_inverse_recovers_fixture_resistances", ok_inv, "x");
+    CHECK("p1_open_node_is_zero", p1_node_v(-1) == 0.0, "%g", p1_node_v(-1));
 
-    /* Evaluation of the reported equation for the documented placement (EXC - R_upper - node - skin - R_lower - RET),
-       ADC loading neglected: the firmware equals the divider derivation R_u*Vn/(Vref-Vn) - R_l; the reported
-       R_u*(Vref-Vn)/Vn - R_l (ratio inverted) does not recover the resistor. */
-    double rsk = 470e3, vn = VREF * (rsk + 100e3) / (330e3 + rsk + 100e3);
-    double r_div = 330e3 * vn / (VREF - vn) - 100e3, r_rep = 330e3 * (VREF - vn) / vn - 100e3;
-    float g_fw; { uint32_t inv = 0; float raw = afe_conductance_uS((float)vn, (float)VREF, 330000.0f); g_fw = eda_switched_skin_us(raw, 100000.0f, &inv); }
-    CHECK("matches_divider_derivation_without_adc_loading", fabs(1e6 / r_div - g_fw) / (1e6 / r_div) < 1e-4 && fabs(r_div - rsk) / rsk < 1e-9, "div %g fw %g", 1e6 / r_div, g_fw);
-    printf("INFO reported equation at 470 kOhm: R_skin %.0f Ohm (G %.3f uS) vs true 470000 Ohm (2.128 uS): ratio inverted for the documented node placement\n", r_rep, 1e6 / r_rep);
-    CHECK("reported_equation_differs_for_documented_placement", fabs(r_rep - rsk) / rsk > 0.5, "rep %g", r_rep);
+    /* ---------------- 2. quantised frames (synthetic, ideal parts). Tolerance fixed before running: 0.1 % of G.
+       Basis: 0.5 LSB (62.5 uV) of the frame mean changes R by at most 0.032 % over 100 kOhm-4.7 MOhm (1 LSB = 0.064 %
+       at 4.7 MOhm, the worst case), so 0.1 % leaves a 3x margin and still fails any formula or placement error. */
+    double worst = 0;
+    for (unsigned i = 1; i < sizeof FX / sizeof FX[0]; i++) {
+        eda_sample s = p1_frame(FX[i].r, 0, 25);
+        double g = 1e6 / FX[i].r, e = fabs(s.conductance_us - g) / g;
+        if (s.invalid) { e = 1; printf("INFO fixture %s invalid 0x%x\n", FX[i].name, (unsigned)s.invalid); }
+        if (e > worst) worst = e;
+    }
+    printf("INFO P1 quantised fixtures 100 kOhm-4.7 MOhm: worst relative conductance error %.4f %% (tolerance 0.1 %%)\n", 100 * worst);
+    CHECK("p1_quantised_fixtures_within_0p1_percent", worst < 0.001, "worst %.5f", worst);
+    g_rng = 11; worst = 0;
+    for (int k = 0; k < 400; k++) {                                   /* 2 LSB Gaussian noise, 25 conversions */
+        double r = 50e3 * pow(200.0, urand()), g = 1e6 / r;
+        eda_sample s = p1_frame(r, 2.0, 25);
+        double e = s.invalid ? 1.0 : fabs(s.conductance_us - g) / g;
+        if (e > worst) worst = e;
+    }
+    printf("INFO P1 noisy frames (2 LSB, 25 conversions) 50 kOhm-10 MOhm: worst relative error %.4f %%\n", 100 * worst);
+    CHECK("p1_noisy_frames_within_0p3_percent", worst < 0.003, "worst %.5f", worst);
 
-    /* invalid inputs are flagged, never clamped */
-    uint32_t inv = 0; float g;
-    g = eda_switched_skin_us(0.0f, 100000.0f, &inv);
-    CHECK("open_branch_is_no_contact", isnan(g) && (inv & EDA_INVALID_NO_CONTACT), "inv 0x%x", (unsigned)inv);
-    inv = 0; g = eda_switched_skin_us(-0.3f, 100000.0f, &inv);
-    CHECK("negative_branch_is_no_contact", isnan(g) && (inv & EDA_INVALID_NO_CONTACT), "x");
-    inv = 0; g = eda_switched_skin_us(10.5f, 100000.0f, &inv);              /* > 1/R_lower: negative skin resistance */
-    CHECK("negative_skin_resistance_is_shorted", isnan(g) && (inv & EDA_INVALID_SHORTED), "inv 0x%x", (unsigned)inv);
-    inv = 0; g = eda_switched_skin_us(10.0f, 100000.0f, &inv);              /* exactly 1/R_lower: zero resistance */
-    CHECK("zero_skin_resistance_is_shorted", isnan(g) && (inv & EDA_INVALID_SHORTED), "x");
-    inv = 0; g = eda_switched_skin_us(NAN, 100000.0f, &inv);
-    CHECK("nonfinite_is_out_of_range", isnan(g) && (inv & EDA_INVALID_OUT_OF_RANGE), "x");
-    inv = 0; g = eda_switched_skin_us(INFINITY, 100000.0f, &inv);
-    CHECK("infinite_is_out_of_range", isnan(g) && (inv & EDA_INVALID_OUT_OF_RANGE), "x");
+    /* ---------------- 3. monotonicity and round trip over 10 kOhm - 20 MOhm */
+    int mono = 1, rt = 1; double prev_v = 1e9, prev_r = -1;
+    for (int k = 0; k <= 400; k++) {
+        double r = 10e3 * pow(2000.0, k / 400.0), v = p1_node_v(r);
+        if (!(v < prev_v)) mono = 0;
+        double ri = eda_series_skin_ohm(v, VREF, P1_RSENSE, P1_REXC);
+        if (!(ri > prev_r)) mono = 0;
+        if (!(fabs(ri - r) / r < 1e-10)) rt = 0;
+        prev_v = v; prev_r = ri;
+    }
+    CHECK("p1_node_voltage_and_inverse_strictly_monotonic", mono, "x");
+    CHECK("p1_round_trip_exact_10k_to_20M", rt, "x");
 
+    /* ---------------- 4. boundaries and invalid inputs: flagged, never clamped */
     eda_sample s;
-    s = frame_for(revc, -1, zr, 0, 25);
-    CHECK("open_electrodes_rev_c_invalid_no_contact", (s.invalid & EDA_INVALID_NO_CONTACT) && isnan(s.conductance_us), "inv 0x%x", (unsigned)s.invalid);
-    s = frame_for(revc, 0.0, zr, 0, 25);
-    CHECK("shorted_electrodes_rev_c_invalid", (s.invalid & EDA_INVALID_SHORTED) && isnan(s.conductance_us), "inv 0x%x g %g", (unsigned)s.invalid, s.conductance_us);
-    s = frame_for(revc, 5000.0, zr, 0, 25);                                 /* 200 uS: above the supported range */
-    CHECK("above_range_rev_c_invalid_not_clamped", (s.invalid & EDA_INVALID_SHORTED) && isnan(s.conductance_us), "inv 0x%x", (unsigned)s.invalid);
-    s = frame_for(revc, 1.0e9, zr, 0, 25);                                  /* 0.001 uS: below contact */
-    CHECK("below_contact_rev_c_invalid", (s.invalid & EDA_INVALID_NO_CONTACT) && isnan(s.conductance_us), "inv 0x%x", (unsigned)s.invalid);
-    s = frame_for(revc, 1.0e6, zr, 0, 12);
-    CHECK("few_conversions_still_invalid", (s.invalid & EDA_INVALID_FEW_CONVERSIONS) && isnan(s.conductance_us), "x");
+    s = p1_frame(0.0, 0, 25);                                        /* short: node at the short level */
+    CHECK("p1_short_is_shorted_not_zero_ohm", (s.invalid & EDA_INVALID_SHORTED) && isnan(s.conductance_us), "inv 0x%x g %g", (unsigned)s.invalid, s.conductance_us);
+    s = p1_frame(-1, 0, 25);                                         /* open electrodes: node 0 V */
+    CHECK("p1_open_is_no_contact", (s.invalid & EDA_INVALID_NO_CONTACT) && isnan(s.conductance_us) && !(s.invalid & EDA_INVALID_SHORTED), "inv 0x%x", (unsigned)s.invalid);
+    s = p1_frame(4.7e6, 0, 25);
+    CHECK("p1_4M7_is_valid_low_conductance", s.invalid == 0 && fabs(s.conductance_us - 0.2128) < 0.001, "inv 0x%x g %g", (unsigned)s.invalid, s.conductance_us);
+    s = p1_frame(22e6, 0, 25);                                       /* 0.045 uS: below contact */
+    CHECK("p1_above_20M_is_no_contact", (s.invalid & EDA_INVALID_NO_CONTACT) && isnan(s.conductance_us), "inv 0x%x", (unsigned)s.invalid);
+    s = p1_frame(5e3, 0, 25);                                        /* 200 uS: above the supported range */
+    CHECK("p1_above_100uS_is_shorted", (s.invalid & EDA_INVALID_SHORTED) && isnan(s.conductance_us), "inv 0x%x", (unsigned)s.invalid);
+    s = p1_frame_v(2.60, VREF, 0, 25, 0.0f);                         /* above the short level: negative R */
+    CHECK("p1_node_above_short_level_is_shorted", (s.invalid & EDA_INVALID_SHORTED) && isnan(s.conductance_us) && isnan(s.raw_us), "inv 0x%x", (unsigned)s.invalid);
+    s = p1_frame_v(VREF, VREF, 0, 25, 0.0f);                         /* node at the reference: impossible */
+    CHECK("p1_node_at_reference_is_out_of_range", (s.invalid & EDA_INVALID_OUT_OF_RANGE) && isnan(s.conductance_us), "inv 0x%x", (unsigned)s.invalid);
+    s = p1_frame_v(-0.003, VREF, 0, 25, 0.0f);                       /* negative node */
+    CHECK("p1_negative_node_is_no_contact", (s.invalid & EDA_INVALID_NO_CONTACT) && isnan(s.conductance_us), "inv 0x%x", (unsigned)s.invalid);
+    s = p1_frame(470e3, 0, 12);
+    CHECK("p1_few_conversions_invalid", (s.invalid & EDA_INVALID_FEW_CONVERSIONS) && isnan(s.conductance_us), "x");
     { eda_frame f; eda_frame_reset(&f); eda_frame_add_supply_code(&f, code_of(VREF));
-      for (int i = 0; i < 25; i++) eda_frame_add_node_code(&f, 32767);
-      eda_fe_config c; eda_fe_default_config(&c); c.r_lower_ohm = 100000.0f;
-      s = eda_frame_finish(&f, &c);
-      CHECK("adc_saturation_invalid", (s.invalid & EDA_INVALID_ADC_RAIL) && isnan(s.conductance_us), "inv 0x%x", (unsigned)s.invalid); }
-    { eda_frame f; eda_frame_reset(&f); for (int i = 0; i < 25; i++) eda_frame_add_node_code(&f, 15000);
-      eda_fe_config c; eda_fe_default_config(&c); c.r_lower_ohm = 100000.0f;
-      s = eda_frame_finish(&f, &c);
-      CHECK("missing_reference_invalid", (s.invalid & EDA_INVALID_NO_SUPPLY) && isnan(s.conductance_us), "x"); }
-    { eda_frame f; eda_frame_reset(&f); eda_frame_add_supply_code(&f, code_of(VREF)); for (int i = 0; i < 25; i++) eda_frame_add_node_code(&f, 15000);
-      eda_fe_config c; eda_fe_default_config(&c);
-      int bad = 1; float vals[4] = { 0.0f, -330000.0f, NAN, INFINITY };
-      for (int k = 0; k < 4; k++) { c.r_series_ohm = vals[k]; c.r_lower_ohm = 100000.0f; s = eda_frame_finish(&f, &c); bad &= (s.invalid & EDA_INVALID_CONFIG) && isnan(s.conductance_us); }
-      c.r_series_ohm = 330000.0f; c.r_lower_ohm = -1.0f; s = eda_frame_finish(&f, &c); bad &= (s.invalid & EDA_INVALID_CONFIG) != 0;
-      CHECK("invalid_resistor_configuration_rejected", bad, "x"); }
+      for (int i = 0; i < 25; i++) eda_frame_add_node_code(&f, i == 7 ? 32767 : code_of(1.21));
+      eda_fe_config c; eda_fe_p1_config(&c); s = eda_frame_finish(&f, &c);
+      CHECK("p1_adc_saturation_invalid", (s.invalid & EDA_INVALID_ADC_RAIL) && isnan(s.conductance_us), "inv 0x%x", (unsigned)s.invalid); }
 
-    /* DevKit path arithmetic unchanged: same float operations as before the topology option */
+    /* ---------------- 5. reference validation and ratiometric behaviour */
+    { eda_frame f; eda_frame_reset(&f); for (int i = 0; i < 25; i++) eda_frame_add_node_code(&f, code_of(1.21));
+      eda_fe_config c; eda_fe_p1_config(&c); s = eda_frame_finish(&f, &c);
+      CHECK("p1_missing_reference_invalid", (s.invalid & EDA_INVALID_NO_SUPPLY) && isnan(s.conductance_us), "x"); }
+    { eda_frame f; eda_frame_reset(&f); eda_frame_add_supply_code(&f, code_of(VREF)); eda_frame_reset(&f);
+      for (int i = 0; i < 25; i++) eda_frame_add_node_code(&f, code_of(1.21));
+      eda_fe_config c; eda_fe_p1_config(&c); s = eda_frame_finish(&f, &c);
+      CHECK("p1_reference_of_previous_frame_not_reused", (s.invalid & EDA_INVALID_NO_SUPPLY) && isnan(s.conductance_us), "x"); }
+    s = p1_frame_v(1.21 * 2.9 / VREF, 2.9, 0, 25, 0.0f);
+    CHECK("p1_reference_below_window_rejected", (s.invalid & EDA_INVALID_NO_SUPPLY) && isnan(s.conductance_us), "inv 0x%x", (unsigned)s.invalid);
+    s = p1_frame_v(1.21 * 3.7 / VREF, 3.7, 0, 25, 0.0f);
+    CHECK("p1_reference_above_window_rejected", (s.invalid & EDA_INVALID_NO_SUPPLY) && isnan(s.conductance_us), "inv 0x%x", (unsigned)s.invalid);
+    { int ratio_ok = 1; const double refs[] = { 3.05, 3.2, 3.3, 3.45, 3.55 };
+      for (int k = 0; k < 5; k++) {
+          p1_net n = p1_ideal(); n.vexc = refs[k];
+          s = p1_frame_v(p1_node_v_net(n, 470e3), refs[k], 0, 25, 0.0f);
+          if (s.invalid || fabs(s.conductance_us - 1e6 / 470e3) / (1e6 / 470e3) > 0.001) ratio_ok = 0;
+      }
+      CHECK("p1_ratiometric_within_reference_window", ratio_ok, "x"); }
+
+    /* ---------------- 6. configuration validation */
+    { eda_frame f; eda_frame_reset(&f); eda_frame_add_supply_code(&f, code_of(VREF)); for (int i = 0; i < 25; i++) eda_frame_add_node_code(&f, code_of(1.21));
+      int bad = 1; eda_fe_config c;
+      const float rv[4] = { 0.0f, -330000.0f, NAN, INFINITY };
+      for (int k = 0; k < 4; k++) { eda_fe_p1_config(&c); c.r_series_ohm = rv[k]; s = eda_frame_finish(&f, &c); bad &= (s.invalid & EDA_INVALID_CONFIG) && isnan(s.conductance_us); }
+      for (int k = 0; k < 4; k++) { eda_fe_p1_config(&c); c.r_exc_ohm = rv[k]; s = eda_frame_finish(&f, &c); bad &= (s.invalid & EDA_INVALID_CONFIG) && isnan(s.conductance_us); }
+      eda_fe_p1_config(&c); c.topology = 7; s = eda_frame_finish(&f, &c); bad &= (s.invalid & EDA_INVALID_CONFIG) != 0;
+      eda_fe_p1_config(&c); c.zero_us = 0.2f; s = eda_frame_finish(&f, &c); bad &= (s.invalid & EDA_INVALID_CONFIG) != 0;
+      eda_fe_p1_config(&c); c.node_offset_v = 0.0025f; s = eda_frame_finish(&f, &c); bad &= (s.invalid & EDA_INVALID_CONFIG) != 0;
+      eda_fe_p1_config(&c); c.node_offset_v = NAN; s = eda_frame_finish(&f, &c); bad &= (s.invalid & EDA_INVALID_CONFIG) != 0;
+      eda_fe_p1_config(&c); c.ref_min_v = 3.6f; c.ref_max_v = 3.0f; s = eda_frame_finish(&f, &c); bad &= (s.invalid & EDA_INVALID_CONFIG) != 0;
+      eda_fe_default_config(&c); c.r_exc_ohm = 100000.0f; s = eda_frame_finish(&f, &c); bad &= (s.invalid & EDA_INVALID_CONFIG) != 0;
+      eda_fe_default_config(&c); c.node_offset_v = 0.001f; s = eda_frame_finish(&f, &c); bad &= (s.invalid & EDA_INVALID_CONFIG) != 0;
+      CHECK("invalid_configuration_rejected_both_topologies", bad, "x");
+      eda_fe_p1_config(&c);
+      CHECK("p1_default_config_values", c.topology == EDA_TOPOLOGY_SERIES_SENSE && c.r_series_ohm == 330000.0f && c.r_exc_ohm == 100000.0f &&
+            c.node_offset_v == 0.0f && c.zero_us == 0.0f && c.ref_min_v == 3.0f && c.ref_max_v == 3.6f && eda_fe_config_valid(&c), "x");
+      eda_fe_default_config(&c);
+      CHECK("devkit_default_config_values", c.topology == EDA_TOPOLOGY_FIXED_DIVIDER && c.r_series_ohm == 330000.0f && c.r_exc_ohm == 0.0f &&
+            eda_fe_config_valid(&c), "x"); }
+
+    /* ---------------- 7. zero step: open-electrode node offset */
+    CHECK("p1_zero_acceptance_limits", eda_series_zero_acceptable(0.0) && eda_series_zero_acceptable(0.0019) && eda_series_zero_acceptable(-0.0019) &&
+          !eda_series_zero_acceptable(0.0021) && !eda_series_zero_acceptable(-0.0021) && !eda_series_zero_acceptable(NAN) &&
+          !eda_series_zero_acceptable(INFINITY), "x");
+    { p1_net n = p1_ideal(); n.vret = 0.0012;                         /* RET 1.2 mV above ground (pin offset) */
+      double v_open = p1_node_v_net(n, -1);
+      eda_sample corr = p1_frame_v(p1_node_v_net(n, 4.7e6), VREF, 0, 25, (float)(code_of(v_open) * (double)AFE_ADS_LSB_V));
+      eda_sample raw = p1_frame_v(p1_node_v_net(n, 4.7e6), VREF, 0, 25, 0.0f);
+      double g = 1e6 / 4.7e6, ec = fabs(corr.conductance_us - g) / g, er = fabs(raw.conductance_us - g) / g;
+      printf("INFO RET offset 1.2 mV at 4.7 MOhm: error %.3f %% uncorrected, %.3f %% with the zero-step offset\n", 100 * er, 100 * ec);
+      CHECK("p1_zero_offset_correction_reduces_ret_offset_error", corr.invalid == 0 && ec < 0.002 && er > 3 * ec, "ec %.5f er %.5f", ec, er); }
+    { eda_sample o = p1_frame(-1, 0, 25);
+      CHECK("p1_open_frame_reports_node_and_reference_voltage", o.node_v == 0.0f && fabs(o.ref_v - VREF) < 1e-3, "node %g ref %g", o.node_v, o.ref_v); }
+
+    /* ---------------- 8. superseded topology assumption (negative test) */
+    {   /* Equation of the superseded provisional assumption (EXC - 330k - node - skin - 100k - RET) applied to the
+           P1 node voltages of the documented design topology: it must NOT recover the resistors, and the firmware must not equal it. */
+        int differs = 1;
+        for (unsigned i = 1; i < sizeof FX / sizeof FX[0]; i++) {
+            double v = p1_node_v(FX[i].r), r_old = 330e3 * v / (VREF - v) - 100e3;
+            eda_sample p = p1_frame(FX[i].r, 0, 25);
+            double r_fw = 1e6 / p.conductance_us;
+            if (!(fabs(r_old - FX[i].r) / FX[i].r > 0.05) || !(fabs(r_fw - r_old) / FX[i].r > 0.05)) differs = 0;
+            printf("INFO superseded equation at %s: %.0f Ohm (firmware %.0f Ohm)\n", FX[i].name, r_old, r_fw);
+        }
+        CHECK("superseded_equation_does_not_recover_p1_resistors", differs, "x"); }
+
+    /* ---------------- 9. DevKit fixed divider: arithmetic unchanged (bit-exact against the pre-change expression) */
+    float zd = devkit_zero();
+    CHECK("devkit_zero_measures_adc_loading", fabs(zd - 1e6 / R_ADC) < 0.01, "zd %g", zd);
     int same = 1; g_rng = 5;
     for (int k = 0; k < 2000; k++) {
         double r = 20e3 * pow(500.0, urand());
-        eda_sample a = frame_for(dev, r, zd, 3.0, 25);
-        float ref = isnan(a.raw_us) ? NAN : a.raw_us - zd;
-        if (!a.invalid && !(a.conductance_us == ref)) same = 0;
+        eda_frame f; eda_frame_reset(&f); eda_frame_add_supply_code(&f, code_of(VREF));
+        double v = devkit_node_v(r);
+        for (int i = 0; i < 25; i++) eda_frame_add_node_code(&f, code_of(v + 3.0 * nrand() * (double)AFE_ADS_LSB_V));
+        eda_fe_config c; eda_fe_default_config(&c); c.zero_us = zd;
+        eda_sample a = eda_frame_finish(&f, &c);
+        float v0 = (float)((double)f.node_sum / (double)f.n_node) * AFE_ADS_LSB_V, vs = (float)f.supply_code * AFE_ADS_LSB_V;
+        float raw = afe_conductance_uS(v0, vs, 330000.0f), ref = raw - zd;   /* pre-change expression */
+        if (!(a.raw_us == raw) || (!a.invalid && !(a.conductance_us == ref))) same = 0;
     }
     CHECK("devkit_conductance_is_raw_minus_zero_bit_exact", same, "x");
+    { const double rs[] = { 10.0e6, 2.0e6, 1.0e6, 500e3, 200e3, 100e3, 50e3, 20e3 }; double w = 0;
+      for (unsigned i = 0; i < 8; i++) { eda_sample a = devkit_frame(rs[i], zd, 0, 25); double g = 1e6 / rs[i], e = a.invalid ? 1 : fabs(a.conductance_us - g) / g; if (e > w) w = e; }
+      CHECK("devkit_known_resistors_recovered", w < 0.005, "worst %.5f", w); }
+    s = devkit_frame(-1, zd, 0, 25);
+    CHECK("devkit_open_still_no_contact", (s.invalid & EDA_INVALID_NO_CONTACT) && isnan(s.conductance_us), "inv 0x%x", (unsigned)s.invalid);
 
-    /* resolution: conductance change per ADC LSB of the frame mean (no dither), both topologies */
-    printf("INFO resolution per 1 LSB (125 uV) of the node mean, ideal parts:\n");
-    const double gs[] = { 0.1, 0.5, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0 };
-    for (unsigned i = 0; i < sizeof gs / sizeof gs[0]; i++) {
-        double r = 1e6 / gs[i], out[2];
-        topo t2[2] = { dev, revc };
-        for (int k = 0; k < 2; k++) {
-            double v = node_v(t2[k], r), dv = (double)AFE_ADS_LSB_V;
-            double vb = v - dv;   /* lower node voltage = higher conductance */
-            double rlow0 = t2[k].ru * v / (VREF - v), rlow1 = t2[k].ru * vb / (VREF - vb);
-            double r0 = 1.0 / (1.0 / rlow0 - 1.0 / R_ADC) - t2[k].rl, r1 = 1.0 / (1.0 / rlow1 - 1.0 / R_ADC) - t2[k].rl;
-            out[k] = 1e6 / r1 - 1e6 / r0;
+    /* ---------------- 10. physical-error sensitivities (INFO: these are bench-calibration inputs, not tolerances) */
+    printf("INFO P1 sensitivity (relative R error): 1 %% R3/R4 worst case | ADC shunt 6/10/22 MOhm | 1 LSB node | EXC 1 mV low | RET 1 mV high\n");
+    for (unsigned i = 1; i < sizeof FX / sizeof FX[0]; i++) {
+        double r = FX[i].r, v = p1_node_v(r), worst_tol = 0;
+        for (int a = -1; a <= 1; a += 2) for (int b = -1; b <= 1; b += 2) {
+            p1_net n = p1_ideal(); n.r_exc *= 1 + 0.01 * a; n.r_sense *= 1 + 0.01 * b;
+            double e = fabs(eda_series_skin_ohm(p1_node_v_net(n, r), VREF, P1_RSENSE, P1_REXC) - r) / r; if (e > worst_tol) worst_tol = e;
         }
-        printf("INFO   G %6.1f uS: devkit %.5f uS/LSB, rev_c %.5f uS/LSB (node %.3f V / %.3f V)\n", gs[i], out[0], out[1],
-               node_v(dev, r), node_v(revc, r));
+        double eadc[3]; const double radc[3] = { 6e6, 10e6, 22e6 };
+        for (int k = 0; k < 3; k++) { p1_net n = p1_ideal(); n.r_adc = radc[k]; eadc[k] = (eda_series_skin_ohm(p1_node_v_net(n, r), VREF, P1_RSENSE, P1_REXC) - r) / r; }
+        double elsb = (eda_series_skin_ohm(v - (double)AFE_ADS_LSB_V, VREF, P1_RSENSE, P1_REXC) - r) / r;
+        p1_net ne = p1_ideal(); ne.vexc = VREF - 0.001; double eexc = (eda_series_skin_ohm(p1_node_v_net(ne, r), VREF, P1_RSENSE, P1_REXC) - r) / r;
+        p1_net nr = p1_ideal(); nr.vret = 0.001; double eret = (eda_series_skin_ohm(p1_node_v_net(nr, r), VREF, P1_RSENSE, P1_REXC) - r) / r;
+        printf("INFO   %-5s %6.2f %% | %+6.2f %+6.2f %+6.2f %% | %+7.4f %% | %+6.3f %% | %+6.3f %%\n", FX[i].name, 100 * worst_tol,
+               100 * eadc[0], 100 * eadc[1], 100 * eadc[2], 100 * elsb, 100 * eexc, 100 * eret);
     }
+    printf("INFO   maximum electrode current (short, 3.3 V / 430 kOhm): %.3f uA\n", 1e6 * VREF / (P1_REXC + P1_RSENSE));
+
+    /* ---------------- 11. settling after a switch (first-order model: node C to (R_exc + R_skin) || R_sense) */
+    { double worst10 = 0, worst12 = 0; const double rs[] = { 0, 100e3, 220e3, 470e3, 1e6, 2.2e6, 4.7e6, 10e6, 20e6 };
+      for (unsigned i = 0; i < 9; i++) {
+          double v = p1_node_v(rs[i]), rth = par(P1_REXC + rs[i], P1_RSENSE);
+          double t10 = rth * 10e-9 * log(v / (0.5 * (double)AFE_ADS_LSB_V)), t12 = rth * 12e-9 * log(v / (0.5 * (double)AFE_ADS_LSB_V));
+          if (t10 > worst10) worst10 = t10; if (t12 > worst12) worst12 = t12;
+      }
+      printf("INFO settling from 0 V to 0.5 LSB (worst over 0-20 MOhm): %.1f ms at 10 nF, %.1f ms at 12 nF (+20 %%); provisional settle 30 ms\n",
+             1e3 * worst10, 1e3 * worst12);
+      CHECK("p1_nominal_10nF_settles_within_30ms_model", worst10 < 0.030, "%.4f s", worst10); }
 }
 
 /* ================================================================== schedule (timing model of the sketch's loop) */
@@ -277,14 +424,14 @@ typedef struct {
 } cost_model;
 typedef struct { long frames, frames_valid, min_wrist, min_wrist_steady, discarded, settle_starts; long counts[64]; } sched_result;
 
-/* Mirrors adsService() / edaTickStep() of the Rev C sketch: the excitation decision, edx_next_ads_channel(),
+/* Mirrors adsService() / edaTickStep() of the P1 sketch: the excitation decision, edx_next_ads_channel(),
    edx_conversion_valid(), eda_frame_* and eda_tick_poll() are the production functions. finger_every_frames > 0
    models a finger slot (switch, settle, finger_conv conversions, switch back) at the start of every Nth frame. */
 static sched_result run_schedule(const cost_model *m, double seconds, int finger_every_frames, int finger_conv, double usb_at_s) {
     sched_result R; memset(&R, 0, sizeof R); R.min_wrist = R.min_wrist_steady = 1000;
     edx_state e; g_reset(); edx_init(&e, &HAL, PW_, PF_, EDX_SETTLE_US_DEFAULT);
     eda_tick_clock clk; eda_tick_reset(&clk, 250000);
-    eda_frame f; eda_frame_reset(&f); eda_fe_config c; eda_fe_default_config(&c); c.r_lower_ohm = 100000.0f;
+    eda_frame f; eda_frame_reset(&f); eda_fe_config c; eda_fe_p1_config(&c);
     int64_t now = 0, adsT = 0, lastPpg = 0, lastBatt = 0, lastWin = 0; int busy = 0, ch = 0; uint32_t gen = 0;
     int needSupply = 1, needTemp = 1; long frameCount = 0; double supply = NAN; int in_finger = 0, finger_left = 0;
     int64_t usb_us = usb_at_s > 0 ? (int64_t)(usb_at_s * 1e6) : INT64_MAX; int last_frame_switched = 1;
@@ -499,8 +646,7 @@ static void test_pipeline(void) {
     ip_ppg_status ps; memset(&ps, 0, sizeof ps);
     ps.clock_locked = 1; ps.rate_plausible = 1; ps.rate_hz = 64.0f;
     ps.last_contact_loss_us = ps.last_saturation_us = ps.last_discontinuity_us = INT64_MIN;
-    topo tp[2] = { { 330000, 0 }, { 330000, 100000 } };
-    float zero[2] = { zero_for(tp[0]), zero_for(tp[1]) };
+    float zd = devkit_zero();     /* DevKit: zero step measures the ADC loading; P1: ideal network, offset 0 V */
     long nb = 0, windows = 0, both_valid = 0, dec_agree = 0, scr_agree = 0; double max_dg = 0, max_slope = 0, max_logit = 0;
     double max_dg_rel = 0;
     auralis_inference_status st[2];
@@ -518,9 +664,10 @@ static void test_pipeline(void) {
         eda_sample s[2]; int got[2];
         for (int k = 0; k < 2; k++) {
             eda_frame f; eda_frame_reset(&f); eda_frame_add_supply_code(&f, code_of(VREF));
-            double v = node_v(tp[k], r);
+            double v = k == 0 ? devkit_node_v(r) : p1_node_v(r);
             for (int i = 0; i < 25; i++) eda_frame_add_node_code(&f, code_of(v + noise[i] * (double)AFE_ADS_LSB_V));
-            eda_fe_config c; eda_fe_default_config(&c); c.r_lower_ohm = (float)tp[k].rl; c.zero_us = zero[k];
+            eda_fe_config c;
+            if (k == 0) { eda_fe_default_config(&c); c.zero_us = zd; } else eda_fe_p1_config(&c);
             s[k] = eda_frame_finish(&f, &c);
             got[k] = ip_push_eda(&P[k], &s[k], n * 250000LL, &ps, &st[k]);
         }
@@ -541,7 +688,7 @@ static void test_pipeline(void) {
         }
     }
     printf("INFO two-topology replay (900 s synthetic, 3 min synthetic stress segment; ADC noise 2 LSB identical in both):\n");
-    printf("INFO   per-sample |G_devkit - G_revc| max %.5f uS (%.3f %% of G); windows %ld, valid in both %ld\n", max_dg, 100 * max_dg_rel, windows, both_valid);
+    printf("INFO   per-sample |G_devkit - G_p1| max %.5f uS (%.3f %% of G); windows %ld, valid in both %ld\n", max_dg, 100 * max_dg_rel, windows, both_valid);
     printf("INFO   decisions agree %ld/%ld, scr_count_rel equal %ld/%ld, max |d eda_slope_rel| %.4f, max |d logit| %.4f\n",
            dec_agree, both_valid, scr_agree, both_valid, max_slope, max_logit);
     CHECK("same_physiology_same_units_within_quantisation", max_dg_rel < 0.002, "max rel %.5f", max_dg_rel);

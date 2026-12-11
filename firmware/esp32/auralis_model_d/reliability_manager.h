@@ -102,8 +102,8 @@ enum {
     REL_F_LATCHED          = 1u << 4,   /* REL_LATCH_ABNORMAL_RESETS abnormal resets in a row                   */
     REL_F_SIGNAL_LOSS      = 1u << 5,   /* acquisition event or stale PPG since the latest window               */
     REL_F_PROGRESS_STALL   = 1u << 6,   /* progress watchdog withholding its feed (set by the sketch)           */
-    REL_F_POWER_INTERLOCK  = 1u << 7,   /* Rev C: not a confirmed battery-only condition (power_safety.h)       */
-    REL_F_EXCITATION       = 1u << 8    /* Rev C: EDA excitation fault latched (eda_excitation.h)               */
+    REL_F_POWER_INTERLOCK  = 1u << 7,   /* P1: not a confirmed battery-only condition (power_safety.h)       */
+    REL_F_EXCITATION       = 1u << 8    /* P1: EDA excitation fault latched (eda_excitation.h)               */
 };
 #define REL_F_COUNT 9
 static const char *const REL_FAULT_NAMES[REL_F_COUNT] = {
@@ -220,8 +220,8 @@ typedef struct {
     int64_t prev_window_end_us;         /* INT64_MIN until the first window                         */
     uint32_t windows_seen, windows_by_class[5];
     uint32_t progress_stall;            /* REL_F_PROGRESS_STALL mirror, set by the sketch           */
-    uint8_t power_inhibit;              /* Rev C power interlock active (rel_set_power_inhibit)     */
-    uint8_t excitation_fault;           /* Rev C excitation fault latched (rel_set_excitation_fault) */
+    uint8_t power_inhibit;              /* P1 power interlock active (rel_set_power_inhibit)     */
+    uint8_t excitation_fault;           /* P1 excitation fault latched (rel_set_excitation_fault) */
     /* calibration lifecycle */
     auralis_cal_state seen_cal_state;
     unsigned long seen_rejections, seen_interruptions;
@@ -412,7 +412,7 @@ static inline void rel_note_pipeline_restart(reliability_manager *rm, const infe
     rel__update(rm, ip, now_ms);
 }
 
-/* Rev C power interlock (power_safety.h). While active the target is STARTUP (no inference, no alert); the sketch
+/* P1 power interlock (power_safety.h). While active the target is STARTUP (no inference, no alert); the sketch
    also restarts the pipeline (rel_note_pipeline_restart), so the calibration is discarded and a release resumes
    only through a new zero step, warm-up and calibration. */
 static inline void rel_set_power_inhibit(reliability_manager *rm, const inference_pipeline *ip, int on, uint32_t now_ms) {
@@ -420,7 +420,7 @@ static inline void rel_set_power_inhibit(reliability_manager *rm, const inferenc
     rel__update(rm, ip, now_ms);
 }
 
-/* Rev C excitation fault (latched by eda_excitation.h until reset): the EDA front end cannot acquire. */
+/* P1 excitation fault (latched by eda_excitation.h until reset): the EDA front end cannot acquire. */
 static inline void rel_set_excitation_fault(reliability_manager *rm, const inference_pipeline *ip, int on, uint32_t now_ms) {
     rm->excitation_fault = (uint8_t)(on != 0);
     rel__update(rm, ip, now_ms);

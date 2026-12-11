@@ -1,10 +1,10 @@
 /*
- * power_safety.h - USB / battery safety interlock of the Rev C perfboard. Plain C99, no Arduino code (the sketch
+ * power_safety.h - USB / battery safety interlock of the P1 perfboard. Plain C99, no Arduino code (the sketch
  * reads GPIO8 and the GPIO2 ADC and feeds the readings in; host tests: test/perfboard_tests.c, group "power").
  *
  * Policy: physiological monitoring and electrode excitation (and therefore any alert and the motor) are permitted
  * only in a CONFIRMED BATTERY-ONLY condition:
- *   - power sensing is configured (board_config.h AURALIS_REVC_POWER_SENSE_CONFIRMED);
+ *   - power sensing is configured (board_config.h AURALIS_P1_POWER_SENSE_CONFIRMED);
  *   - USB_DET has read "absent" continuously for usb_absent_ms, and the USB Serial/JTAG controller (when the caller
  *     can query it) does not report a connected host. Any "present" reading inhibits at once (fast to inhibit,
  *     slow to release); an unreadable or inconsistent reading counts as unknown and also inhibits;
@@ -19,7 +19,7 @@
  * VBUS connection or a pin stuck LOW - all read as "absent". The host-connection cross-check only sees a USB host
  * that enumerates (not a charger). Firmware inhibition is not an electrical isolation and does not replace the
  * battery protection circuit. Battery voltage is not calibrated: no state of charge is derived from it.
- * All thresholds are PROVISIONAL engineering settings (Rev C document: 3.4 V inhibit; operating range 3.4-4.2 V).
+ * All thresholds are PROVISIONAL engineering settings (P1 document: 3.4 V inhibit; operating range 3.4-4.2 V).
  */
 #ifndef AURALIS_POWER_SAFETY_H
 #define AURALIS_POWER_SAFETY_H
@@ -54,7 +54,7 @@ typedef struct {
     uint32_t batt_stale_ms;       /* no valid reading for this long: unknown                                */
 } ps_config;
 
-/* PROVISIONAL defaults. 3.40 V is the Rev C document's inhibit level; 100 mV hysteresis and 10 s dwell keep the
+/* PROVISIONAL defaults. 3.40 V is the P1 document's inhibit level; 100 mV hysteresis and 10 s dwell keep the
    state from oscillating under load steps and ADC noise; 2.5-4.5 V brackets a single Li-Po cell with margin. */
 static inline void ps_default_config(ps_config *c) {
     c->usb_absent_ms = 2000u; c->batt_low_mv = 3400u; c->batt_release_mv = 3500u; c->batt_release_ms = 10000u;

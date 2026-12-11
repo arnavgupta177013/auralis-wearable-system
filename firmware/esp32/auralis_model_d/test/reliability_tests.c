@@ -1050,7 +1050,7 @@ static void test_integration(void) {
            (unsigned long)sizeof(alert_manager), (unsigned long)sizeof(progress_watchdog));
 }
 
-/* ================================================================== Rev C power interlock (sketch sequence) */
+/* ================================================================== P1 power interlock (sketch sequence) */
 /* Mirrors enterPowerHold() / powerService() of auralis_model_d.ino on the production managers: the hold restarts the
    pipeline (calibration discarded), notes the restart and sets the inhibit, then one reliability/alert pass runs.
    While held no EDA frame reaches the pipeline (edaTickStep discards it); release restarts from the zero step. */
@@ -1101,7 +1101,7 @@ static void test_power_interlock(void) {
           "first ready %.1f s cal %u cmd %ld", first_ready / 4.0, s.rm.cal_accepted, cmd_before);
     CHECK("power: inhibit cleared after release", !(rel_faults(&s.rm) & REL_F_POWER_INTERLOCK) && !s.rm.power_inhibit, "x");
 
-    /* inhibited from boot (the Rev C sketch holds before the zero step): even with data flowing and the startup flag
+    /* inhibited from boot (the P1 sketch holds before the zero step): even with data flowing and the startup flag
        set (defence in depth), never ready, never commanded */
     g_rng = 1202; ss_init(&s); rel_set_power_inhibit(&s.rm, &s.ip, 1, ss_now(&s)); ss_zero_done(&s); ss_stress(&s, 1);
     long boot_ready = 0, boot_cmd = 0;
@@ -1211,11 +1211,11 @@ static void run_fixture(void) {
     rel_cmd_request_recalibration(&s.rm, &s.ip, ss_now(&s)); fx_emit(&s, 1);
 }
 
-/* Rev C records from a live session (power interlock, excitation fault) with the hardware object filled the way the
+/* P1 records from a live session (power interlock, excitation fault) with the hardware object filled the way the
    sketch's fillHwStatus() does for a wiring-confirmed board with power sensing and the motor (host: "normal" build). */
-static void fx_emit_revc(sess *s, const char *excitation, const char *exc_fault, uint32_t interlock_raw, uint32_t epoch, const char *usb) {
+static void fx_emit_p1(sess *s, const char *excitation, const char *exc_fault, uint32_t interlock_raw, uint32_t epoch, const char *usb) {
     dv_hw_status hw; memset(&hw, 0, sizeof hw);
-    hw.board = "xiao_esp32c3_revc"; hw.hw_revision = "rev_c"; hw.pin_profile = "perfboard_rev_c_wiring_confirmed"; hw.pins_confirmed = 1;
+    hw.board = "xiao_esp32c3_p1"; hw.hw_revision = "perfboard_p1"; hw.pin_profile = "perfboard_p1_wiring_confirmed"; hw.pins_confirmed = 1;
     hw.perm_eda_excitation = 1; hw.perm_power_sense = 1; hw.perm_status_led = 1; hw.perm_motor = 1;
     hw.eda_topology = "switched"; hw.excitation_state = excitation; hw.excitation_fault = exc_fault;
     hw.excitation_selects = 2; hw.wrist_last_valid = !strcmp(excitation, "wrist"); hw.finger_status = "not_permitted";
@@ -1228,18 +1228,18 @@ static void fx_emit_revc(sess *s, const char *excitation, const char *exc_fault,
     dv_emit_device_status(&g_fx, &s->rm, &s->ip, &s->am, &pw, &FX_WDT, "normal", "synthetic", ss_now(s) - s->ms0, g_fx_seq++,
                           s->got ? (long)s->last.window_index : -1, ss_now(s), &hw);
 }
-static void run_status_revc(void) {
+static void run_status_p1(void) {
     static sess s; dv_out_init(&g_fx, fx_sink, 0); g_fx_seq = 0;
     g_rng = 1301; ss_ready(&s); ss_stress(&s, 1);
     for (int i = 0; i < 4 * 600 && !(s.am.state == AM_ACTIVE && s.cmd); i++) ss_step(&s);
-    fx_emit_revc(&s, "wrist", "none", 0, 0, "absent");                               /* ready, alert commanded    */
-    ss_power_hold(&s); fx_emit_revc(&s, "idle", "none", PS_R_USB_PRESENT, 1, "present");   /* USB inserted        */
+    fx_emit_p1(&s, "wrist", "none", 0, 0, "absent");                               /* ready, alert commanded    */
+    ss_power_hold(&s); fx_emit_p1(&s, "idle", "none", PS_R_USB_PRESENT, 1, "present");   /* USB inserted        */
     for (int i = 0; i < 40; i++) ss_hold_step(&s);
-    fx_emit_revc(&s, "idle", "none", PS_R_USB_SETTLING, 1, "absent");                /* removed, still settling   */
-    ss_stress(&s, 0); ss_power_release(&s); fx_emit_revc(&s, "wrist", "none", 0, 1, "absent");   /* zero step again */
-    ss_run(&s, 60 + 300 + 10); fx_emit_revc(&s, "wrist", "none", 0, 1, "absent");    /* recalibrated, ready       */
+    fx_emit_p1(&s, "idle", "none", PS_R_USB_SETTLING, 1, "absent");                /* removed, still settling   */
+    ss_stress(&s, 0); ss_power_release(&s); fx_emit_p1(&s, "wrist", "none", 0, 1, "absent");   /* zero step again */
+    ss_run(&s, 60 + 300 + 10); fx_emit_p1(&s, "wrist", "none", 0, 1, "absent");    /* recalibrated, ready       */
     rel_set_excitation_fault(&s.rm, &s.ip, 1, ss_now(&s)); ss_pass(&s);
-    fx_emit_revc(&s, "idle", "readback_mismatch", 0, 1, "absent");                   /* excitation fault          */
+    fx_emit_p1(&s, "idle", "readback_mismatch", 0, 1, "absent");                   /* excitation fault          */
 }
 
 static void run_status_max(void) {
@@ -1254,7 +1254,7 @@ static void run_status_max(void) {
     dv_wdt_info wd = { 1, 2147483647L, "interrupt_wdt" };
     dv_out_init(&g_fx, fx_sink, 0);
     /* hardware object with the longest names, every interlock bit and maximal counters */
-    dv_hw_status hw = { "xiao_esp32c3_revc", "breadboard_v0.3", "perfboard_rev_c_wiring_confirmed", 1, 1, 1, 1, 1, 1, 1,
+    dv_hw_status hw = { "xiao_esp32c3_p1", "breadboard_v0.3", "perfboard_p1_wiring_confirmed", 1, 1, 1, 1, 1, 1, 1,
                         "fixed_divider", "not_present", "readback_mismatch", 0xFFFFFFFFu, 0xFFFFFFFFu, 1,
                         "disabled_acquisition_budget", 1, "not_sensed", 2147483647L, "recovering", 1,
                         (1u << PS_R_COUNT) - 1u, 0xFFFFFFFFu, "none", 1, "timer_create", 0xFFFFFFFFu, 0xFFFFFFFFu,
@@ -1408,7 +1408,7 @@ int main(int argc, char **argv) {
     const char *g = argc > 1 ? argv[1] : "all";
     if (!strcmp(g, "fixture")) { run_fixture(); return 0; }
     if (!strcmp(g, "status-max")) { run_status_max(); return 0; }
-    if (!strcmp(g, "status-revc")) { run_status_revc(); return 0; }
+    if (!strcmp(g, "status-p1")) { run_status_p1(); return 0; }
     int all = !strcmp(g, "all");
     if (all || !strcmp(g, "state"))       test_state();
     if (all || !strcmp(g, "calibration")) test_calibration();

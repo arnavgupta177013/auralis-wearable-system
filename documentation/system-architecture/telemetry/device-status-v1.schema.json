@@ -122,8 +122,10 @@
       "required": ["board", "hw_revision", "pin_profile", "pins_confirmed", "physical_verification", "permissions", "eda",
                    "power", "actuator", "status_led", "event_button"],
       "properties": {
-        "board": {"enum": ["esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc"]},
-        "hw_revision": {"enum": ["breadboard_v0.3", "generic", "rev_c"]},
+        "board": {"enum": ["esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc", "xiao_esp32c3_p1"],
+                  "description": "xiao_esp32c3_p1 = XIAO ESP32-C3 perfboard P1 (current). xiao_esp32c3_revc = retired provisional profile with a superseded EDA topology: kept only so that earlier records stay valid; current firmware never reports it."},
+        "hw_revision": {"enum": ["breadboard_v0.3", "generic", "rev_c", "perfboard_p1"],
+                        "description": "perfboard_p1 = P1 perfboard (assembly manual rev P1). rev_c = retired provisional value of earlier records (NOT the future custom PCB, which has no firmware profile)."},
         "pin_profile": {"type": "string"},
         "pins_confirmed": {"type": "boolean"},
         "physical_verification": {"const": "not_verified_by_firmware"},

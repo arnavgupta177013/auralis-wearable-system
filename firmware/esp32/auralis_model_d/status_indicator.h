@@ -1,5 +1,5 @@
 /*
- * status_indicator.h - status LED indication of the Rev C perfboard (GPIO21, only when AURALIS_REVC_STATUS_LED_CONFIRMED).
+ * status_indicator.h - status LED indication of the P1 perfboard (GPIO21, only when AURALIS_P1_STATUS_LED_CONFIRMED).
  * Plain C99, no Arduino code; the sketch writes the returned level. Host tests: test/perfboard_tests.c, group "io".
  *
  * Five fixed patterns, priority from top to bottom (period / on time in ms):

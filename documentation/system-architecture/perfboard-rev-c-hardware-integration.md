@@ -1,4 +1,14 @@
-# Rev C perfboard: hardware abstraction and firmware integration (PROVISIONAL)
+# Rev C perfboard: hardware abstraction and firmware integration (PROVISIONAL) — SUPERSEDED
+
+> **Superseded on 11 Dec 2026 — historical record only.** The board described here is the XIAO ESP32-C3 perfboard,
+> now named **P1** and documented by the P1 perfboard assembly manual. Its EDA network is
+> EXC – **100 kΩ** – skin – node – **330 kΩ** – RET, not the placement assumed below (§2, §3). The conversion in §3 and
+> the statement that the reported equation has an inverted ratio are **wrong for the documented P1 design topology** (physical confirmation on the assembled board pending): the reported
+> equation R_skin = 330 k·(V_ref − V)/V − 100 k is correct. The profile `AURALIS_HW_REVC` / `xiao_esp32c3_revc` is
+> retired and refused by the build; "Rev C" now names the future custom PCB, which has no firmware profile.
+> Current documents: [perfboard-p1-hardware-integration.md](perfboard-p1-hardware-integration.md) and
+> [perfboard-p1-assembly-manual-correction-register.md](perfboard-p1-assembly-manual-correction-register.md).
+> The text below is unchanged from commit 54f14a0, which reproduces the firmware it describes.
 
 Status, 2026-12-08: **implemented and verified on the host and by compilation only.** The pin map and parts come from
 the Rev C pin-mapping document of 2026-12-07. Nothing here has been checked on an assembled board. Wiring, electrical

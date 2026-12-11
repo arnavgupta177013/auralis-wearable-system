@@ -1,11 +1,15 @@
 /*
- * eda_excitation.h - switched EDA excitation of the Rev C perfboard (two channels: wrist and finger) and the ADS1115
+ * eda_excitation.h - switched EDA excitation of the P1 perfboard (two channels: wrist and finger) and the ADS1115
  * conversion gating that goes with it. Plain C99, no Arduino code: GPIO operations come in through edx_hal
  * (auralis_model_d.ino; host tests: test/perfboard_tests.c with a simulated GPIO that checks every step).
  *
- * Circuit (PROVISIONAL, Rev C pin-mapping document 2026-12-07; not confirmed against the assembled board):
- *     EXC pin -- R_upper 330k --+-- electrode ~ skin ~ electrode -- R_lower 100k -- RET pin
- *                               +-- 10 nF -- GND,  ADS1115 AINx (wrist AIN0, finger AIN2)
+ * Circuit (P1 perfboard assembly manual rev P1, 11 Dec 2026, schematic p. 12; not yet checked on the assembled board):
+ *     EXC pin -- R_exc 100k (R3/R5) -- electrode E1 ~ skin ~ electrode E2 --+-- R_sense 330k (R4/R6) -- RET pin
+ *                                                                          +-- 10 nF (C2/C3) -- GND, ADS1115 AINx
+ *                                                                              (wrist AIN0, finger AIN2)
+ * The conversion of this series-sense network is in eda_frontend.h (EDA_TOPOLOGY_SERIES_SENSE). The earlier
+ * provisional placement (330k on the EXC side, 100k on the RET side) is superseded; the switching rules below do not
+ * depend on the resistor placement.
  * A channel is EXCITED when its RET pin drives LOW and then its EXC pin drives HIGH. Every other state is IDLE: all
  * EXC and RET pins are high-impedance inputs (no internal pull-up / pull-down), output latches LOW.
  *
@@ -22,13 +26,14 @@
  *      pin) latches a fault and returns to idle; the fault stays until edx_init() (device reset).
  *   7. Conversions are valid only if they STARTED at least settle_us after the current excitation state began and
  *      the excitation did not change since (generation counter): the 10 nF input capacitor and the electrode
- *      interface need time to settle after a switch (PROVISIONAL minimum 30 ms, Rev C document).
+ *      interface need time to settle after a switch (PROVISIONAL minimum 30 ms: assembly manual
+ *      "wait 30 ms"; settling analysis in the P1 integration document, marginal for +20 % capacitance at 2.2 MOhm).
  *
  * Scope: these invariants hold for the firmware's own commands. They cannot de-energise the electrodes if the MCU
  * hangs with a channel excited (the task watchdog then resets the chip, which returns the pins to their reset state),
  * if a pin is damaged, or during reset / boot / flashing before this code runs. The physical circuit must limit the
  * electrode current on its own (series resistors) and its reset-state behaviour must be measured (hardware
- * validation guide, Rev C section). Continuous wrist excitation is the normal monitoring state (as on the DevKit,
+ * validation guide, P1 section). Continuous wrist excitation is the normal monitoring state (as on the DevKit,
  * whose fixed divider is always energised).
  */
 #ifndef AURALIS_EDA_EXCITATION_H
@@ -37,7 +42,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#define EDX_SETTLE_US_DEFAULT 30000   /* PROVISIONAL: Rev C document "minimum 30 ms settling after switching" */
+#define EDX_SETTLE_US_DEFAULT 30000   /* PROVISIONAL: assembly manual P1 "wait 30 ms" (10 nF node) */
 
 typedef enum { EDX_IDLE = 0, EDX_WRIST = 1, EDX_FINGER = 2 } edx_channel;
 static const char *const EDX_CHANNEL_NAMES[3] = { "idle", "wrist", "finger" };
