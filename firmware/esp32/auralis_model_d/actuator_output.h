@@ -6,7 +6,7 @@
  * Scope: this is a software cut-off. It depends on the MCU running, on the esp_timer task being dispatched and on the
  * external driver circuit; it is not an independent or electrically validated hardware cut-off.
  *
- * Backends: pin_high / pin_low either write a GPIO (DevKit LED) or, on the Rev C motor, connect the pin to a PWM
+ * Backends: pin_high / pin_low either write a GPIO (DevKit LED) or, on the P1 motor, connect the pin to a PWM
  * signal that runs continuously at the approved duty / reconnect it to the GPIO output latch held LOW (GPIO matrix
  * routing: register writes, safe inside the critical section and independent of the PWM peripheral's state). A PWM
  * initialisation error is reported through ao_init() as an output-initialisation fault: same latch, never driven.

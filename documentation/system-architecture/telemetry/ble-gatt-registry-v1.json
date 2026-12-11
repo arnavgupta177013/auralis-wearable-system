@@ -1,7 +1,7 @@
 {
   "schema": "auralis.ble-gatt-registry",
   "version": 1,
-  "protocol_version": "1.0",
+  "protocol_version": "1.1",
   "note": "Machine-readable registry of the AURALIS BLE peripheral. Values must equal firmware/esp32/auralis_model_d/ble_protocol.h (checked by tests/test_ble_communication.py). Specification: documentation/system-architecture/ble-communication-protocol.md.",
   "advertising": {
     "local_name": "Auralis",

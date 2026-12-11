@@ -768,7 +768,7 @@ static inline void dv_eda_ticks(dv_out *o, dv_sim *s, int scenario, int telemetr
     ip_ppg_status ps; ip_ppg_status_from_frontend(&s->ppg, &ps);
     dv_push_eda(o, s, scenario, telemetry, &e, first, &ps);
     for (int k = 1; k < n; k++) {
-        eda_sample bad; bad.conductance_us = NAN; bad.raw_us = NAN; bad.invalid = EDA_INVALID_FEW_CONVERSIONS;
+        eda_sample bad; bad.conductance_us = NAN; bad.raw_us = NAN; bad.node_v = NAN; bad.ref_v = NAN; bad.invalid = EDA_INVALID_FEW_CONVERSIONS;
         dv_push_eda(o, s, scenario, telemetry, &bad, first + (int64_t)k * DV_EDA_TICK_US, &ps);
     }
     s->frame_start_us = now;
@@ -830,7 +830,7 @@ static inline long dv_run_scenario(dv_out *o, int idx, int telemetry) {
             }
             if (c->imu_present) for (int j = 0; j < 8; j++) ip_push_motion(&s->ip, 1.0f);
             int32_t g = dv_eda_ns(s, te);
-            eda_sample e; e.conductance_us = (float)g / 1000.0f; e.raw_us = e.conductance_us; e.invalid = 0;
+            eda_sample e; e.conductance_us = (float)g / 1000.0f; e.raw_us = e.conductance_us; e.node_v = NAN; e.ref_v = NAN; e.invalid = 0;
             int nw = s->g1_n < FE_N_BVP ? (int)s->g1_n : FE_N_BVP;
             for (int i = 0; i < nw; i++) dv_g1_tmp[i] = s->g1[(s->g1_head - nw + i + FE_N_BVP) % FE_N_BVP];
             ip_ppg_status ps; ps.clock_locked = 1; ps.rate_plausible = 1; ps.flat_railed = auralis_flat_railed(dv_g1_tmp, nw);

@@ -3,17 +3,21 @@ Mutation check of the embedded C tests (manual tool, not part of a test tier; ~3
 
 Each entry below injects one deliberate defect into a COPY of firmware/esp32/auralis_model_d (in the git-ignored
 build folder) and recompiles test/pipeline_unit_tests.c (pipeline mutants), test/reliability_tests.c (reliability,
-alert-management, progress-watchdog and power-interlock mutants, the "R" list), test/perfboard_tests.c (Rev C
+alert-management, progress-watchdog and power-interlock mutants, the "R" list), test/perfboard_tests.c (P1
 excitation, conversion, power-safety and board-I/O mutants, the "P" list) or the sketch's actuator glue in
-test/actuator_glue_host.cpp under the confirmed Rev C motor configuration (PWM backend, the "G" list) or
+test/actuator_glue_host.cpp under the confirmed P1 motor configuration (PWM backend, the "G" list) or
 test/ble_tests.c (BLE framing, reassembly, record null rules, link security, command authorization, queue bounds and
 session handling, the "B" list). Every mutant
 must make at least one check fail ("KILLED"); a "SURVIVED" mutant means the tests cannot see that defect. A mutant that
 does not compile is reported as COMPILE ERROR and counted as surviving (never as a kill).
 
-    python -m tests.embedded_mutation_check [all | pipeline | reliability | perfboard | glue | ble]
+    python -m tests.embedded_mutation_check [all | pipeline | reliability | perfboard | glue | ble | source]
+
+"source" (also part of "all") runs the S list: in-place mutants of files that only Python-level tests can see,
+restored byte-exactly after each run (the bytes read just before the mutation are written back in a finally block and
+their SHA-256 is verified), so uncommitted work in those files is preserved, never reset from git.
 """
-import shutil, sys, subprocess
+import hashlib, os, shutil, sys, subprocess
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tests import embedded_build as EB
@@ -93,9 +97,20 @@ P = [
  ("eda_excitation.h", "    e->active = c; e->generation++; e->selects++;\n    e->settled_at_us = now_us + e->settle_us;", "    e->active = c; e->generation++; e->selects++;", "select_without_settle"),
  ("eda_excitation.h", "if (!e->permitted || e->fault != EDX_FAULT_NONE || !edx_available(e, c)) {", "if (e->fault != EDX_FAULT_NONE || !edx_available(e, c)) {", "excitation_ignores_permission"),
  ("eda_excitation.h", "if (e->fault == EDX_FAULT_NONE) { e->fault = f; e->fault_rc = rc; }", "(void)e; (void)f; (void)rc;", "excitation_fault_not_latched"),
- ("eda_frontend.h", "double r_skin = 1.0e6 / (double)g_branch_us - (double)r_lower_ohm;", "double r_skin = 1.0e6 / (double)g_branch_us; (void)r_lower_ohm;", "r_lower_ignored"),
- ("eda_frontend.h", "if (!(r_skin > 0.0) || !isfinite(r_skin)) { *invalid |= EDA_INVALID_SHORTED; return NAN; }", "if (!(r_skin > 1.0)) r_skin = 1.0;", "short_clamped_not_flagged"),
- ("eda_frontend.h", "if (!(g_branch_us > 0.0f)) { *invalid |= EDA_INVALID_NO_CONTACT; return NAN; }", "if (!(g_branch_us > 0.0f)) return 0.0f;", "open_reported_as_zero"),
+ ("eda_excitation.h", "c != EDX_IDLE && gen == e->generation &&", "c != EDX_IDLE && (gen | 1u) != 0u &&", "stale_generation_conversion_accepted"),
+ # P1 series-sense conversion (eda_frontend.h)
+ ("eda_frontend.h", "return r_sense_ohm * (v_ref - v_node) / v_node - r_exc_ohm;", "return r_sense_ohm * v_node / (v_ref - v_node) - r_exc_ohm;", "p1_formula_reversed_superseded_ratio"),
+ ("eda_frontend.h", "return r_sense_ohm * (v_ref - v_node) / v_node - r_exc_ohm;", "return r_exc_ohm * (v_ref - v_node) / v_node - r_sense_ohm;", "p1_resistor_placement_swapped"),
+ ("eda_frontend.h", "return r_sense_ohm * (v_ref - v_node) / v_node - r_exc_ohm;", "return r_sense_ohm * (v_ref - v_node) / v_node;", "p1_r_exc_ignored"),
+ ("eda_frontend.h", "    if (!(v > 0.0)) { s.invalid |= EDA_INVALID_NO_CONTACT; return s; }        /* open electrodes */", "    if (!(v > 0.0)) { s.conductance_us = 0.0f; return s; }", "p1_open_reported_as_zero"),
+ ("eda_frontend.h", "    if (!(r_skin > 0.0)) { s.invalid |= EDA_INVALID_SHORTED; return s; }      /* short / beyond the short level */", "    if (!(r_skin > 1.0)) r_skin = 1.0;", "p1_short_clamped_not_flagged"),
+ ("eda_frontend.h", "    if (!(isfinite(vref) && vref >= (double)c->ref_min_v && vref <= (double)c->ref_max_v)) s.invalid |= EDA_INVALID_NO_SUPPLY;\n", "", "p1_reference_window_removed"),
+ ("eda_frontend.h", " * (double)AFE_ADS_LSB_V - (double)c->node_offset_v;", " * (double)AFE_ADS_LSB_V;", "p1_zero_offset_not_subtracted"),
+ ("eda_frontend.h", "return isfinite(v_open) && fabs(v_open) <= (double)EDA_P1_ZERO_MAX_V;", "return isfinite(v_open);", "p1_any_zero_offset_accepted"),
+ ("eda_frontend.h", "    c->topology = EDA_TOPOLOGY_SERIES_SENSE;\n", "", "p1_config_keeps_fixed_divider"),
+ ("eda_frontend.h", "if (f->n_node < c->min_node_conversions || f->n_node <= 0) s.invalid |= EDA_INVALID_FEW_CONVERSIONS;", "if (f->n_node <= 0) s.invalid |= EDA_INVALID_FEW_CONVERSIONS;", "few_conversions_accepted"),
+ ("eda_frontend.h", "f->node_sum = 0; f->n_node = 0; f->supply_code = 0; f->have_supply = 0;", "f->node_sum = 0; f->n_node = 0;", "stale_reference_reused_across_frames"),
+ ("eda_frontend.h", "        return c->r_exc_ohm == 0.0f && c->node_offset_v == 0.0f;", "        return 1;", "fixed_divider_config_not_validated"),
  ("power_safety.h", "    if (p->permitted && !ok) p->epoch++;", "", "interlock_epoch_not_counted"),
  ("power_safety.h", "else if ((uint32_t)(now_ms - p->batt_above_since_ms) >= p->cfg.batt_release_ms) p->batt_low = 0;", "else p->batt_low = 0;", "battery_release_without_dwell"),
  ("power_safety.h", "if (p->batt_filtered_mv >= p->cfg.batt_release_mv) {", "if (p->batt_filtered_mv >= p->cfg.batt_low_mv) {", "battery_hysteresis_removed"),
@@ -152,10 +167,48 @@ B = [   # BLE protocol / link / records (test/ble_tests.c)
  ("ble_link.h", "    l->cq_n = 0; l->cq_head = 0; l->dup_n = 0; l->dup_next = 0;", "    l->dup_n = 0; l->dup_next = 0;", "pending_command_survives_disconnect"),
  ("ble_link.h", "            l->c.second_client_rejections++;\n            if (l->hal.disconnect) l->hal.disconnect(l->hal.ctx, e->conn);\n            break;", "            l->c.second_client_rejections++;", "second_client_replaces_first"),
  ("ble_link.h", "        if (l->congested || l->credits == 0) return;", "        if (l->congested) return;", "credit_limit_ignored"),
+ ("ble_records.h", "blp_u8(&w, blp_code(BLP_BOARD_NAMES, 4, d->board));", "blp_u8(&w, blp_code(BLP_BOARD_NAMES, 3, d->board));", "p1_board_code_dropped_from_device_info"),
 ]
-GLUE_DEFINES = ("ARDUINO_XIAO_ESP32C3", "AURALIS_HW_REVC=1", "AURALIS_DIAGNOSTIC_BUILD=0", "AURALIS_REVC_WIRING_CONFIRMED=1",
-                "AURALIS_REVC_POWER_SENSE_CONFIRMED=1", "AURALIS_REVC_MOTOR_CONFIRMED=1", "AURALIS_REVC_MOTOR_PWM_HZ=1000",
-                "AURALIS_REVC_MOTOR_DUTY_PERMILLE=650")    # compile-only values, not approved
+# Source-level mutants (the "S" list): files outside the C host tests (board_config.h guards, sketch-only ESP-IDF code,
+# the build tool, the Python reference client). They are applied IN PLACE, the named Python test modules are run in a
+# subprocess, and the original bytes are restored in a finally block and verified by SHA-256 before the next mutant.
+S = [
+ ("firmware/esp32/auralis_model_d/board_config.h", '#error "AURALIS_HW_REVC / AURALIS_REVC_* belong to the retired provisional profile',
+  '#define AURALIS_RETIRED_PROFILE_SEEN 1 // "AURALIS_HW_REVC / AURALIS_REVC_* belong to the retired provisional profile', "retired_profile_accepted",
+  ["tests.test_perfboard_hardware.BoardConfigGuards"]),
+ ("firmware/esp32/auralis_model_d/board_config.h", '#define AURALIS_BOARD_ID          "xiao_esp32c3_p1"', '#define AURALIS_BOARD_ID          "xiao_esp32c3"',
+  "wrong_profile_identity", ["tests.test_perfboard_hardware.P1ProfileIdentity"]),
+ ("firmware/esp32/auralis_model_d/board_config.h", "#if AURALIS_P1_MOTOR_CONFIRMED\n#define AURALIS_PIN_ALERT      AURALIS_P1_PIN_MOTOR",
+  "#if 1\n#define AURALIS_PIN_ALERT      AURALIS_P1_PIN_MOTOR", "motor_pin_without_confirmation",
+  ["tests.test_perfboard_hardware.HardwareProbe"]),
+ ("firmware/esp32/auralis_model_d/board_config.h", "#define AURALIS_ACTUATOR_ENABLED  ((AURALIS_PIN_ALERT >= 0) && AURALIS_P1_MOTOR_CONFIRMED)",
+  "#define AURALIS_ACTUATOR_ENABLED  (AURALIS_P1_WIRING_CONFIRMED)", "actuator_enabled_without_motor_confirmation",
+  ["tests.test_perfboard_hardware.P1ProfileIdentity"]),
+ ("firmware/esp32/auralis_model_d/auralis_model_d.ino", "  edx_pins f = { -1, -1 };",
+  "  edx_pins f = { AURALIS_PIN_EDA_EXC_F, AURALIS_PIN_EDA_RET_F };", "finger_channel_excitable",
+  ["tests.test_perfboard_hardware.P1StaticSafety"]),
+ ("firmware/esp32/auralis_model_d/auralis_model_d.ino", "m.pull_up_en = GPIO_PULLUP_DISABLE; m.pull_down_en = GPIO_PULLDOWN_ENABLE;",
+  "m.pull_up_en = GPIO_PULLUP_ENABLE; m.pull_down_en = GPIO_PULLDOWN_DISABLE;", "motor_gate_left_pulled_up",
+  ["tests.test_perfboard_hardware.P1StaticSafety"]),
+ ("firmware/esp32/auralis_model_d/auralis_model_d.ino", "#if AURALIS_EDA_SWITCHED\n  eda_fe_p1_config(&edaCfg);",
+  "#if 0\n  eda_fe_p1_config(&edaCfg);", "p1_sketch_uses_fixed_divider_conversion",
+  ["tests.test_perfboard_hardware.P1StaticSafety"]),
+ ("firmware/esp32/auralis_model_d/auralis_model_d.ino", "!REL.eda.fault && !zeroHeld);", "!REL.eda.fault);",
+  "zero_hold_keeps_excitation_on", ["tests.test_perfboard_hardware.P1StaticSafety"]),
+ ("firmware/esp32/auralis_model_d/auralis_model_d.ino", "if (++zeroRejects >= ZERO_MAX_REJECTS) {", "if (0 && ++zeroRejects >= ZERO_MAX_REJECTS) {",
+  "zero_retries_unbounded", ["tests.test_perfboard_hardware.P1StaticSafety"]),
+ ("firmware/esp32/tools/firmware_build.py", "    if a.board in RETIRED_BOARDS:\n", "    if False:\n", "retired_board_id_built",
+  ["tests.test_perfboard_hardware.HardwareProbe"]),
+ ("software/ble-reference-client/auralis_ble/protocol.py", 'HW_REVISION = ["breadboard_v0.3", "generic", "rev_c", "perfboard_p1"]',
+  'HW_REVISION = ["breadboard_v0.3", "generic", "rev_c"]', "client_cannot_decode_p1_revision",
+  ["tests.test_ble_communication.BleNameTables", "tests.test_ble_communication.BleGoldenVectors"]),
+ ("software/ble-reference-client/auralis_ble/protocol.py", 'BOARD = ["esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc", "xiao_esp32c3_p1"]',
+  'BOARD = ["esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_p1"]', "client_board_codes_renumbered",
+  ["tests.test_ble_communication.BleNameTables", "tests.test_ble_communication.BleGoldenVectors"]),
+]
+GLUE_DEFINES = ("ARDUINO_XIAO_ESP32C3", "AURALIS_HW_P1=1", "AURALIS_DIAGNOSTIC_BUILD=0", "AURALIS_P1_WIRING_CONFIRMED=1",
+                "AURALIS_P1_POWER_SENSE_CONFIRMED=1", "AURALIS_P1_MOTOR_CONFIRMED=1", "AURALIS_P1_MOTOR_PWM_HZ=1000",
+                "AURALIS_P1_MOTOR_DUTY_PERMILLE=650")    # compile-only values, not approved
 GLUE_SCENARIOS = ("normal", "create_fail", "start_fail", "stop_fail", "stop_not_running_early", "stop_after_expiry",
                   "stale_callback", "cap_trip", "expiry_while_arming", "reboot_recovery", "pwm_init",
                   "pwm_timer_config_fail", "pwm_channel_config_fail", "pwm_duty_fail")
@@ -192,5 +245,25 @@ for i, ((f, old, new, name), test) in enumerate(jobs):
             fails.append(f"{scenario}: exit {r.returncode}")
     print(f"{name}: {'KILLED' if fails else 'SURVIVED'} {fails[:4]}")
     if not fails: survived.append(name)
+REPO = Path(__file__).resolve().parents[4]
+if only in ("all", "source"):
+    for f, old, new, name, tests in S:
+        path = REPO / f
+        orig = path.read_bytes()
+        digest = hashlib.sha256(orig).hexdigest()
+        text = orig.decode("utf-8")
+        assert text.count(old) == 1, (name, text.count(old))
+        try:
+            path.write_bytes(text.replace(old, new).encode("utf-8"))
+            env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+            r = subprocess.run([sys.executable, "-m", "unittest", *tests], cwd=Path(__file__).resolve().parents[1],
+                               capture_output=True, text=True, timeout=1800, env=env)
+        finally:
+            path.write_bytes(orig)
+            assert hashlib.sha256(path.read_bytes()).hexdigest() == digest, f"{f} NOT RESTORED"
+        killed = r.returncode != 0
+        tail = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith(("FAIL:", "ERROR:"))][:3]
+        print(f"{name}: {'KILLED' if killed else 'SURVIVED'} {tail}")
+        if not killed: survived.append(name)
 print("SURVIVED:", survived)
 sys.exit(1 if survived else 0)

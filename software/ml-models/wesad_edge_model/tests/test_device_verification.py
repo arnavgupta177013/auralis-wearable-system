@@ -529,7 +529,7 @@ class FirmwareBuildTool(unittest.TestCase):
             self.B.parse_pin_macros(text.replace("#define AURALIS_PIN_SCL 7\n", ""))
 
     def test_firmware_version_parsed(self):
-        self.assertEqual(self.B.firmware_version((SKETCH / "firmware_identity.h").read_text(encoding="utf-8")), "0.4.0")
+        self.assertEqual(self.B.firmware_version((SKETCH / "firmware_identity.h").read_text(encoding="utf-8")), "0.5.0")
 
 
 # ================================================================== board and pin configuration
@@ -728,7 +728,7 @@ class DiagnosticBuildSafety(unittest.TestCase):
         writes = re.findall(r"digitalWrite\(PIN_ALERT, ([^)]*)\)", self.ino)
         self.assertEqual(sorted(writes), ["HIGH"] + ["LOW"] * 4)                  # one HIGH path only
         self.assertIn("static void actPinHigh() { digitalWrite(PIN_ALERT, HIGH); }", self.ino)
-        # two mutually exclusive backends (#if AURALIS_ACTUATOR_PWM: Rev C motor; #else: GPIO): one definition each,
+        # two mutually exclusive backends (#if AURALIS_ACTUATOR_PWM: P1 motor; #else: GPIO): one definition each,
         # and the only other reference is the HAL table
         self.assertEqual(len(re.findall(r"static void actPinHigh\(\)", self.ino)), 2)
         self.assertEqual(len(re.findall(r"\bactPinHigh\b", self.ino)), 3)
@@ -772,7 +772,7 @@ class DiagnosticBuildSafety(unittest.TestCase):
         self.assertNotIn("digitalWrite", self.diag)
         self.assertNotIn("pinMode", self.diag)
         self.assertNotIn("gpio_set_level", self.diag)
-        # direct GPIO writes in the sketch: the PWM backend's actPinLow (PIN_ALERT, LOW only) and the Rev C EDA
+        # direct GPIO writes in the sketch: the PWM backend's actPinLow (PIN_ALERT, LOW only) and the P1 EDA
         # excitation HAL (a generic pin used only through edx_hal; board_config.h asserts the EXC/RET pins are distinct
         # from the motor pin). Nothing else, and never PIN_ALERT HIGH.
         writes = re.findall(r"gpio_set_level\(\(gpio_num_t\)(\w+),\s*([^;]*?)\);", self.ino)

@@ -16,15 +16,20 @@ Standing rules for all work in this folder.
   - The actual perfboard GPIO assignments remain **unconfirmed**; the XIAO builds use a compile-test pin profile
     with the actuator disabled (`firmware/esp32/auralis_model_d/board_config.h`).
   - ESP32-C3 compatibility is **compile-verified only**; physical validation is pending.
-  - Rev C perfboard profile (`AURALIS_HW_REVC=1`, board `xiao_esp32c3_revc`; pin map of 2026-12-07, PROVISIONAL):
-    switched wrist EDA (EXC/RET GPIO3/4, R_lower 100 kOhm), power interlock (battery-only operation required: USB
-    detect GPIO8, battery GPIO2, inhibit < 3.4 V), PWM motor GPIO20, status LED GPIO21, event button GPIO9. Every
-    function stays off until its `AURALIS_REVC_*_CONFIRMED` flag is set; motor frequency/duty only as approved values.
-    Finger EDA acquisition disabled (timing budget). The reported Rev C conversion equation has the voltage ratio
-    inverted for the documented node placement (firmware uses the divider derivation; placement to be confirmed).
-    Host-tested and compile-verified only; no worn or person-connected USB-powered testing.
-    `documentation/system-architecture/perfboard-rev-c-hardware-integration.md`; tests `tests/test_perfboard_hardware.py`.
-  - BLE communication (protocol v1.0; off by default, `firmware_build.py --ble`): read-only telemetry / device status /
+  - Perfboard P1 profile (`AURALIS_HW_P1=1`, board `xiao_esp32c3_p1`; assembly manual rev P1, 2026-12-11, pin map
+    PROVISIONAL until confirmed on the built board): switched wrist EDA (EXC GPIO3 -> R3 100 kOhm -> skin -> node AIN0 ->
+    R4 330 kOhm -> RET GPIO4; R_skin = 330k*(Vref-Vnode)/Vnode - 100k, ratiometric vs AIN3), power interlock
+    (battery-only operation required), PWM motor GPIO20 via 2N7000, status LED GPIO21, event button GPIO9. Every
+    function stays off until its `AURALIS_P1_*_CONFIRMED` flag is set; motor 1 kHz / 65 % compile-only. Finger EDA
+    disabled and its pins high-impedance. GPIO20 is pulled down after boot while the motor is unconfirmed (UART RX
+    pull-up can partly bias the 2N7000 gate). Lineage: DevKit breadboard v0.3 -> XIAO perfboard P1 -> custom PCB
+    "Rev C" (future, Jan 2027, not implemented). The earlier provisional "Rev C perfboard" profile
+    (`AURALIS_HW_REVC`, `xiao_esp32c3_revc`) assumed a superseded EDA topology and is refused at compile and build
+    time. Host-tested and compile-verified only; no worn or person-connected USB-powered testing.
+    `documentation/system-architecture/perfboard-p1-hardware-integration.md`; manual corrections
+    `documentation/system-architecture/perfboard-p1-assembly-manual-correction-register.md`;
+    tests `tests/test_perfboard_hardware.py`.
+  - BLE communication (protocol v1.1, adds the P1 board/revision code 3; off by default, `firmware_build.py --ble`): read-only telemetry / device status /
     events over an LE Secure Connections Just Works link (encrypted, NOT MITM-protected); state-changing commands
     refused by default, prohibited commands always refused; BLE never touches the actuator, GPIO, watchdog or safety
     state. Host-tested and compile-verified only (radio, pairing, throughput NOT RUN). Not supported in the DevKit

@@ -138,7 +138,7 @@ static inline uint16_t blr_status_body(uint8_t *out, uint16_t cap, const reliabi
     blp_f32(&w, dm->skin_temp_c); blp_u8(&w, isfinite(dm->skin_temp_c) ? 1u : 0u); blp_u8(&w, 0); blp_u16(&w, 0);
     blp_f32(&w, dm->supply_v);
     /* hardware object */
-    blp_u8(&w, blp_code(BLP_BOARD_NAMES, 3, hw->board)); blp_u8(&w, blp_code(BLP_HW_REVISION_NAMES, 3, hw->hw_revision));
+    blp_u8(&w, blp_code(BLP_BOARD_NAMES, 4, hw->board)); blp_u8(&w, blp_code(BLP_HW_REVISION_NAMES, 4, hw->hw_revision));
     blp_u8(&w, hw->pins_confirmed ? 1u : 0u);
     blp_u8(&w, (uint32_t)((hw->perm_eda_excitation ? 1u : 0u) | (hw->perm_finger_eda ? 2u : 0u) | (hw->perm_power_sense ? 4u : 0u) |
                           (hw->perm_status_led ? 8u : 0u) | (hw->perm_motor ? 16u : 0u) | (hw->bench_only ? 32u : 0u)));
@@ -174,7 +174,7 @@ static inline uint16_t blr_info_body(uint8_t *out, uint16_t cap, const blr_devic
     blp_u16(&w, BLP_MAX_MESSAGE); blp_u8(&w, BLP_MAX_FRAGMENTS); blp_u8(&w, 0);
     blp_u32(&w, d->source_digest32); blp_u32(&w, d->model_digest); blp_u32(&w, d->boot_id);
     blp_u8(&w, blp_code(BLP_RESET_REASON_NAMES, 17, d->reset_reason));
-    blp_u8(&w, blp_code(BLP_BOARD_NAMES, 3, d->board)); blp_u8(&w, blp_code(BLP_HW_REVISION_NAMES, 3, d->hw_revision));
+    blp_u8(&w, blp_code(BLP_BOARD_NAMES, 4, d->board)); blp_u8(&w, blp_code(BLP_HW_REVISION_NAMES, 4, d->hw_revision));
     blp_u8(&w, d->window_s); blp_u8(&w, d->step_s); blp_u8(&w, d->status_period_s); blp_u8(&w, d->diag_period_s); blp_u8(&w, 0);
     blp_u16(&w, d->cal_duration_s); blp_u16(&w, 0); blp_u32(&w, 0);
     blp_str(&w, d->fw_name, 24); blp_str(&w, d->fw_version, 16); blp_str(&w, d->model_config, 4);

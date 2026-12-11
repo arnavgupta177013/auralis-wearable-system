@@ -1,5 +1,5 @@
 /*
- * event_button.h - debounced event button of the Rev C perfboard (GPIO9, input, active LOW assumed: the XIAO BOOT
+ * event_button.h - debounced event button of the P1 perfboard (GPIO9, input, active LOW assumed: the XIAO BOOT
  * button and the strapping pull-up make GPIO9 HIGH at rest - confirm on the assembled board). Plain C99.
  *
  * The button only produces timestamped events. Its meaning (marker, dismissal, recalibration) has not been agreed,

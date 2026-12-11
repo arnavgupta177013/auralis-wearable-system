@@ -3,8 +3,8 @@
     python firmware/esp32/tools/firmware_build.py                         # XIAO ESP32-C3, both builds + manifest
     python firmware/esp32/tools/firmware_build.py --mode diagnostic
     python firmware/esp32/tools/firmware_build.py --board esp32_devkit    # legacy breadboard board
-    python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_revc   # provisional Rev C perfboard profile
-    python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_revc --define AURALIS_REVC_WIRING_CONFIRMED=1
+    python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p1     # XIAO ESP32-C3 perfboard P1 profile
+    python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p1 --define AURALIS_P1_WIRING_CONFIRMED=1
                                                      # explicit compile-only override: build/custom/<board>,
                                                      # recorded as "explicit_override" in the manifest
     python firmware/esp32/tools/firmware_build.py --ble                   # BLE communication compiled in (AURALIS_BLE_ENABLED=1)
@@ -16,8 +16,11 @@
 Boards (BOARDS below; each with a fully pinned FQBN, every menu option stated):
   xiao_esp32c3   Seeed Studio XIAO ESP32-C3, perfboard prototype           PRIMARY (default)
   esp32_devkit   generic ESP32 Dev Module, breadboard schematic v0.3       legacy, comparison builds only
-  xiao_esp32c3_revc  XIAO ESP32-C3, Rev C perfboard profile (AURALIS_HW_REVC=1)  PROVISIONAL: same FQBN as the XIAO;
-                 every Rev C output disabled until its confirmation flag is set (board_config.h)
+  xiao_esp32c3_p1  XIAO ESP32-C3 perfboard P1 (AURALIS_HW_P1=1; assembly manual rev P1): same FQBN as the XIAO;
+                 every P1 output disabled until its confirmation flag is set (board_config.h)
+  xiao_esp32c3_revc  RETIRED (provisional profile with the superseded EDA topology): refused with a migration
+                 message; historical builds are reproducible from commit 54f14a0. "Rev C" now names the future
+                 custom PCB, which has no firmware profile yet.
 
 What it does
   * checks the pinned toolchain (arduino-cli 1.6.0, core esp32:esp32 3.1.3) and that the board's expanded build
@@ -86,12 +89,20 @@ BOARDS = {
         "actuator_macro": "AURALIS_DEVKIT_ACTUATOR_CONFIRMED",
     },
 }
-BOARDS["xiao_esp32c3_revc"] = {
+BOARDS["xiao_esp32c3_p1"] = {
     **BOARDS["xiao_esp32c3"],
-    "label": "Seeed Studio XIAO ESP32-C3, Rev C perfboard profile",
-    "role": "provisional (Rev C perfboard pin map of 2026-12-07, not physically confirmed)",
-    "board_defines": ["AURALIS_HW_REVC=1"],
-    "actuator_macro": "AURALIS_REVC_MOTOR_CONFIRMED",
+    "label": "Seeed Studio XIAO ESP32-C3, perfboard P1 profile",
+    "role": "current prototype (P1 perfboard assembly manual rev P1, 11 Dec 2026; assembled board not physically confirmed)",
+    "board_defines": ["AURALIS_HW_P1=1"],
+    "actuator_macro": "AURALIS_P1_MOTOR_CONFIRMED",
+}
+# Board ids that are no longer built. No alias: a retired id is refused, never silently mapped to another profile.
+RETIRED_BOARDS = {
+    "xiao_esp32c3_revc": ("the provisional 'Rev C perfboard' profile is retired: it assumed the superseded EDA topology "
+                          "(EXC-330k-node-skin-100k-RET). Build the P1 perfboard with --board xiao_esp32c3_p1 "
+                          "(AURALIS_P1_* confirmation flags; earlier AURALIS_REVC_* confirmations do not carry over). "
+                          "Historical artifacts: check out commit 54f14a0. 'Rev C' now names the future custom PCB, "
+                          "which has no firmware profile."),
 }
 DEFAULT_BOARD = "xiao_esp32c3"
 DEFINE_RE = re.compile(r"^AURALIS_[A-Z0-9_]+=-?\d+$")
@@ -160,21 +171,21 @@ auralis_probe enabled 0
 #endif
 auralis_probe AURALIS_XIAO AURALIS_XIAO_ACTUATOR_CONFIRMED
 auralis_probe AURALIS_DEVKIT AURALIS_DEVKIT_ACTUATOR_CONFIRMED
-auralis_probe AURALIS_REVC_MOTOR AURALIS_REVC_MOTOR_CONFIRMED
+auralis_probe AURALIS_P1_MOTOR AURALIS_P1_MOTOR_CONFIRMED
 """
 
 # Hardware functions and effective permissions as the firmware is compiled (labels are not macros).
 HARDWARE_PROBE = """#include "board_config.h"
-auralis_hw hw_revc AURALIS_HW_REVC
+auralis_hw hw_p1 AURALIS_HW_P1
 auralis_hw eda_switched AURALIS_EDA_SWITCHED
 auralis_hw wiring_confirmed AURALIS_PINS_CONFIRMED
-auralis_hw eda_excitation AURALIS_REVC_EXCITATION_PERMITTED
-auralis_hw finger_eda AURALIS_REVC_FINGER_PERMITTED
-auralis_hw power_sense AURALIS_REVC_POWER_SENSE
-auralis_hw bench_only AURALIS_REVC_BENCH_ONLY
+auralis_hw eda_excitation AURALIS_P1_EXCITATION_PERMITTED
+auralis_hw finger_eda AURALIS_P1_FINGER_PERMITTED
+auralis_hw power_sense AURALIS_P1_POWER_SENSE
+auralis_hw bench_only AURALIS_P1_BENCH_ONLY
 auralis_hw actuator_pwm AURALIS_ACTUATOR_PWM
-auralis_hw motor_pwm_hz AURALIS_REVC_MOTOR_PWM_HZ
-auralis_hw motor_duty_permille AURALIS_REVC_MOTOR_DUTY_PERMILLE
+auralis_hw motor_pwm_hz AURALIS_P1_MOTOR_PWM_HZ
+auralis_hw motor_duty_permille AURALIS_P1_MOTOR_DUTY_PERMILLE
 auralis_hw pin_eda_exc_w AURALIS_PIN_EDA_EXC_W
 auralis_hw pin_eda_ret_w AURALIS_PIN_EDA_RET_W
 auralis_hw pin_eda_exc_f AURALIS_PIN_EDA_EXC_F
@@ -188,7 +199,7 @@ auralis_hw_s hw_revision AURALIS_HW_REVISION
 """
 HW_INT_RE = re.compile(r"^\s*auralis_hw\s+(\w+)\s+\(*\s*(-?\d+)\s*\)*\s*$", re.M)
 HW_STR_RE = re.compile(r'^\s*auralis_hw_s\s+(\w+)\s+"([^"]*)"\s*$', re.M)
-HW_KEYS = ("hw_revc", "eda_switched", "wiring_confirmed", "eda_excitation", "finger_eda", "power_sense", "bench_only",
+HW_KEYS = ("hw_p1", "eda_switched", "wiring_confirmed", "eda_excitation", "finger_eda", "power_sense", "bench_only",
            "actuator_pwm", "motor_pwm_hz", "motor_duty_permille", "pin_eda_exc_w", "pin_eda_ret_w", "pin_eda_exc_f",
            "pin_eda_ret_f", "pin_vbat", "pin_usb_det", "pin_status_led", "pin_button", "pin_alert")
 
@@ -203,7 +214,9 @@ def parse_hardware_probe(text: str) -> dict:
     pin = lambda k: ints[k] if ints[k] >= 0 else None
     return {
         "hw_revision": strs["hw_revision"], "eda_topology": "switched" if ints["eda_switched"] else "fixed_divider",
-        "rev_c_profile": bool(ints["hw_revc"]),
+        "p1_profile": bool(ints["hw_p1"]),
+        "eda_conversion": ("series_sense (EXC-100k-skin-node-330k-RET; R_skin = 330k*(Vref-V)/V - 100k)"
+                           if ints["eda_switched"] else "fixed_divider (3V3-330k-node-skin-GND)"),
         "permissions": {"pin_map_confirmed": bool(ints["wiring_confirmed"]), "eda_excitation": bool(ints["eda_excitation"]),
                         "finger_eda_wired": bool(ints["finger_eda"]), "power_sense": bool(ints["power_sense"]),
                         "status_led": ints["pin_status_led"] >= 0, "event_button": ints["pin_button"] >= 0,
@@ -213,9 +226,9 @@ def parse_hardware_probe(text: str) -> dict:
         "motor_pwm": ({"frequency_hz": ints["motor_pwm_hz"], "duty_permille": ints["motor_duty_permille"],
                        "status": "approved values entered in board_config.h (not measured)"}
                       if ints["actuator_pwm"] and ints["pin_alert"] >= 0 else None),
-        "finger_eda_acquisition": "disabled (acquisition budget; see the Rev C integration document)",
+        "finger_eda_acquisition": "disabled (acquisition budget; see the P1 perfboard integration document)",
         "basis": "compile-time configuration",
-        "physical_verification": "not performed by this tool (hardware validation guide, Rev C section)",
+        "physical_verification": "not performed by this tool (hardware validation guide, P1 perfboard section)",
     }
 
 
@@ -506,7 +519,7 @@ def compile_mode(cli, config, board, mode, digest32, pins, probe, clean=False, e
 # ---------------------------------------------------------------- main
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--board", choices=tuple(BOARDS), default=DEFAULT_BOARD)
+    ap.add_argument("--board", choices=tuple(BOARDS) + tuple(RETIRED_BOARDS), default=DEFAULT_BOARD)
     ap.add_argument("--mode", choices=MODES + ("both",), default="both")
     ap.add_argument("--cli")
     ap.add_argument("--config")
@@ -521,6 +534,8 @@ def main(argv=None) -> int:
     ap.add_argument("--define", action="append", default=[], metavar="AURALIS_NAME=INT",
                     help="explicit compile-only override (e.g. a confirmation flag); builds into custom/<board>")
     a = ap.parse_args(argv)
+    if a.board in RETIRED_BOARDS:
+        ap.error(f"--board {a.board}: {RETIRED_BOARDS[a.board]}")
     for x in a.define:
         if not DEFINE_RE.match(x):
             ap.error(f"--define must be AURALIS_NAME=integer, got {x!r}")

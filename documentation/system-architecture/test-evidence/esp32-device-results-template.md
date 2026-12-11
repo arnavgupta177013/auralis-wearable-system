@@ -232,9 +232,9 @@ INCOMPLETE).
 | B16 acquisition coexistence (gaps, stalls with / without client) | NOT RUN | |
 | B17 memory (`free_heap`, `min_free_heap`) | NOT RUN | |
 | B18 bond removal | NOT RUN | |
-| B19 Rev C: USB interlock during a session | NOT RUN | |
+| B19 perfboard P1: USB interlock during a session | NOT RUN | |
 | B20 current draw per state | NOT RUN | |
-| B21 Rev C: USB provisioning with interlock active | NOT RUN | |
+| B21 perfboard P1: USB provisioning with interlock active | NOT RUN | |
 | B22 bonded reconnect after reboot, window closed | NOT RUN | |
 | B23 battery-only monitoring, 10 min | NOT RUN | |
 | B24 battery-only pairing attempt refused | NOT RUN | |

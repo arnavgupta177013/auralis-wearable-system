@@ -89,6 +89,10 @@ This regression is local only: a fresh clone cannot reproduce it.
 
 ## 5. Firmware builds (0 warnings each; not flashed)
 
+Historical record (source digest `0e750b6e`, before the P1 reconciliation). The Rev C rows describe the retired
+provisional profile; the `xiao_esp32c3_revc` board id is now refused by `firmware_build.py`. Current P1 figures:
+[perfboard-p1-hardware-integration.md](../perfboard-p1-hardware-integration.md).
+
 | build | flash (B) | static RAM (B) |
 |---|---|---|
 | XIAO normal / diagnostic (BLE off) | 332,496 / 398,474 | 56,760 / 106,408 |

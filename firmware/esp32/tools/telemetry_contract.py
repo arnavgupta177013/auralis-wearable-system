@@ -208,7 +208,7 @@ def check_status_rules(r: dict, schema: dict) -> list:
 
 
 def check_hardware_rules(r: dict, schema: dict) -> list:
-    """Rules of the optional hardware object (Rev C perfboard fields; inert defaults on the fixed-divider boards)."""
+    """Rules of the optional hardware object (P1 perfboard fields; inert defaults on the fixed-divider boards)."""
     err, hw = [], r["hardware"]
     rel, al = r["reliability"], r["alert"]
     pw, eda, perm, act = hw["power"], hw["eda"], hw["permissions"], hw["actuator"]

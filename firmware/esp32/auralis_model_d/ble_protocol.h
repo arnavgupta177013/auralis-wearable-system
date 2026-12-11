@@ -44,7 +44,7 @@
 
 /* ---- versions and sizes ---- */
 #define BLP_PROTO_MAJOR   1
-#define BLP_PROTO_MINOR   0
+#define BLP_PROTO_MINOR   1   /* 1.1: board / hw_revision code 3 (perfboard P1) added; layouts unchanged */
 #define BLP_FRAG_HDR      4
 #define BLP_MSG_HDR       10
 #define BLP_MSG_CRC       2
@@ -181,8 +181,9 @@ static const char *const BLP_SENSOR_STATUS_NAMES[5] = { "ok", "fault", "recoveri
 static const char *const BLP_RESET_REASON_NAMES[17] = {
     "power_on", "external_pin", "software", "panic", "interrupt_wdt", "task_wdt", "other_wdt", "deep_sleep",
     "brownout", "sdio", "usb", "jtag", "efuse", "power_glitch", "cpu_lockup", "unknown", "not_applicable" };
-static const char *const BLP_BOARD_NAMES[3] = { "esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc" };
-static const char *const BLP_HW_REVISION_NAMES[3] = { "breadboard_v0.3", "generic", "rev_c" };
+/* Code 2 is the retired provisional profile (protocol 1.0 records); this firmware never sends it. Codes are never reused. */
+static const char *const BLP_BOARD_NAMES[4] = { "esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc", "xiao_esp32c3_p1" };
+static const char *const BLP_HW_REVISION_NAMES[4] = { "breadboard_v0.3", "generic", "rev_c", "perfboard_p1" };
 static const char *const BLP_TOPOLOGY_NAMES[2] = { "fixed_divider", "switched" };
 static const char *const BLP_EXCITATION_NAMES[4] = { "not_present", "idle", "wrist", "finger" };
 static const char *const BLP_EXC_FAULT_NAMES[4] = { "none", "gpio_error", "readback_mismatch", "not_permitted" };

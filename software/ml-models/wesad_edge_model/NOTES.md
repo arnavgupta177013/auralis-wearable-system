@@ -2037,3 +2037,37 @@ hardware validation guide. Frozen Model D unchanged; no hardware permission chan
   (91.6 % of the app partition); Rev C all-confirmed BLE (compile only) 1,162,504 / 1,215,482 B. BLE-off builds +98-124 B flash, static RAM unchanged. Two clean XIAO BLE builds at digest 0e750b6e:
   `.bin` and `.elf` byte-identical in both modes (same machine, path and HEAD; hashes in the BLE test record).
 - **Not run:** all physical BLE results (radio, pairing, throughput, heap, coexistence, power).
+
+## 2026-12-11 - Perfboard P1 hardware reconciliation (branch fix/perfboard-p1-hardware-reconciliation; host- and compile-verified only)
+
+- Source: perfboard assembly manual rev P1 (11 Dec 2026, schematics included). Corrections and open questions:
+  `documentation/system-architecture/perfboard-p1-assembly-manual-correction-register.md`; integration:
+  `documentation/system-architecture/perfboard-p1-hardware-integration.md`.
+- Lineage: DevKit breadboard v0.3 -> XIAO ESP32-C3 perfboard P1 (`AURALIS_HW_P1`, board `xiao_esp32c3_p1`) -> custom
+  PCB "Rev C" (future, Jan 2027, not implemented). The provisional "Rev C perfboard" profile (`AURALIS_HW_REVC`,
+  `xiao_esp32c3_revc`) is retired: refused by `board_config.h` (`#error`, even for flags defined as 0) and by
+  `firmware_build.py` (migration message). No alias; earlier confirmations do not carry over.
+- EDA conversion corrected: the documented P1 design topology (manual schematic; not physically confirmed) is EXC -> R3 100k -> skin -> node (AIN0) -> R4 330k -> RET, so
+  R_skin = 330k*(Vref-Vnode)/Vnode - 100k (independent derivation, agrees with the manual). The superseded equation
+  gave 91 kOhm for a 470 kOhm fixture. Series-sense path in double; reference window 3.0-3.6 V; open, short,
+  impossible node, non-finite values flagged, nothing clamped. P1 zero step measures the open-electrode node offset
+  (<= 2 mV accepted, else repeated). DevKit fixed-divider arithmetic bit-identical (host test).
+- Safety: P1 safe-state init after `alertOutputInit()` pulls the motor gate (GPIO20) down and releases GPIO21 while
+  unconfirmed (GPIO20 reset pull-up ~45k with R14 100k can bias the 2N7000 gate near Vgs(th)); never drives a pin.
+  Finger EDA pins -1. Settle 30 ms kept; 7.7 uA is a calculation only. Motor 1 kHz / 65 % compile-only.
+- Telemetry: device_status enums add `xiao_esp32c3_p1` / `perfboard_p1` (old values kept). BLE protocol 1.1: code 3
+  added in both tables, layouts unchanged; 1.0 golden vectors kept byte-exact and still decoded. Firmware 0.5.0.
+- Tests: selfcontained 362 discovered, 321 ran, 0 failures, 1 expected failure (41 need dataset / local artifacts).
+  perfboard host groups: excitation 25, conversion 35, schedule 7, power 20, io 15, pipeline 4. Mutation: 144
+  mutants at first, 146 after the closure, all killed (2 first-run defects in the mutants themselves fixed: one did
+  not compile under /WX, one was equivalent under MSVC; a stale-generation contract check was added). bleak 5/5.
+- Pre-commit closure (same day): strict full tier 362/362 (361 + 1 expected failure, 0 skips; 542 restricted
+  artifacts staged with hashes and removed by inventory); bounded P1 zero step (3 rejections -> excitation released
+  until 'z'); BLE 1.0/1.1 compatibility tests; restart behaviour of GPIO20 documented (IDF CPU reset keeps LEDC and
+  the GPIO matrix; register C11). Record: documentation/system-architecture/test-evidence/perfboard-p1-reconciliation-test-record.md.
+- Builds (digest 6be4d71b, 0 warnings): P1 normal 336,926 / 56,880 B, diagnostic 403,192 / 106,536 B; P1 BLE
+  1,145,026 / 1,204,964 B; all-confirmed override BLE diagnostic headroom 93,628 B. DevKit BLE diagnostic still
+  refused (DRAM). Two clean builds of each XIAO configuration byte-identical. Frozen Model D files unchanged (20
+  protected files, SHA-256 compared).
+- Not run: everything physical (wiring, resistor values, node voltages, settling, reset pin levels, gate voltage,
+  USB/battery sensing, motor, LED, button, radio). No flashing; no person-connected testing.
