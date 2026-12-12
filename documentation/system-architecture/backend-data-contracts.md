@@ -67,9 +67,9 @@ section 5.3 and the telemetry schema).
 
 | field | type, range | null | meaning and validation | src | avail |
 |---|---|---|---|---|---|
-| `protocol_major`, `protocol_minor` | int 0-255 | no | declared version; must equal the message header | D | 1.0, 1.1 |
-| `board` | enum `esp32_devkit`, `xiao_esp32c3`, `xiao_esp32c3_revc`, `xiao_esp32c3_p1` | no | board code; P1 (code 3) only in 1.1; code 2 retired (refused) | D | `xiao_esp32c3_p1` from 1.1 |
-| `hw_revision` | enum `breadboard_v0.3`, `generic`, `rev_c`, `perfboard_p1` | no | must form a valid pair with `board` for the declared minor | D | `perfboard_p1` from 1.1 |
+| `protocol_major`, `protocol_minor` | int 0-255 | no | declared version; must equal the message header | D | 1.0, 1.1, 1.2 |
+| `board` | enum `esp32_devkit`, `xiao_esp32c3`, `xiao_esp32c3_revc`, `xiao_esp32c3_p1`, `xiao_esp32c3_p4` | no | board code; P4 (code 4) only from 1.2; codes 2 (Rev C provisional) and 3 (P1) retired: decodable, refused at admission | D | `xiao_esp32c3_p1` from 1.1, `xiao_esp32c3_p4` from 1.2 |
+| `hw_revision` | enum `breadboard_v0.3`, `generic`, `rev_c`, `perfboard_p1`, `perfboard_p4` | no | must form a valid pair with `board` for the declared minor | D | `perfboard_p1` from 1.1, `perfboard_p4` from 1.2 |
 | `pin_profile` | string ≤ 40 | no | build-time pin profile; warning unless a confirmed-wiring profile | D | all |
 | `fw_name` | string ≤ 24 | no | must be `auralis_model_d` | D | all |
 | `fw_version` | string ≤ 16 | no | free text; **never** used to infer capabilities | D | all |
@@ -134,7 +134,7 @@ The object is large (about 120 fields). Its canonical field list with descriptio
 | `hardware` | board, revision, pin profile, permissions, EDA front end, power and interlock, actuator, status LED, event button | device state | 21 hardware safety rules (interlock, excitation permissions, motor/PWM, LED permission): see `tests/test_status_hardware_rules.py` |
 | `diagnostic_measurements` | `skin_temp_c` (uncalibrated NTC β), `skin_temp_status`, `supply_v` | uncalibrated diagnostic | never a model input, never a clinical temperature |
 
-`hardware` is present in every BLE DEVICE_STATUS (1.0 and 1.1) and may be absent in serial (USB) records.
+`hardware` is present in every BLE DEVICE_STATUS (1.0, 1.1 and 1.2) and may be absent in serial (USB) records.
 `hardware.physical_verification` is the constant `not_verified_by_firmware`. `hardware.power.battery_mv` is an
 uncalibrated ADC estimate in mV, null when not sensed or unknown, and never a percentage.
 `hardware.actuator.output_basis` is the constant `commanded_not_measured`: the device reports what it commanded,
@@ -305,7 +305,7 @@ whose offset to true UTC is unknown. Clock synchronisation quality is reported a
 carries time synchronisation; the analytics `limitations` list says so.
 
 **Physical verification still needed** (backend-verification-strategy.md section 3): the BLE delivery latency
-distribution on the P1 link (to confirm or replace the 15 s limit), the device clock rate against a reference
+distribution on the P4 link (to confirm or replace the 15 s limit), the device clock rate against a reference
 (to confirm or replace 1,000 ppm), and the freshness limits of section 6.
 
 ## 6. Freshness (computed at delivery, never stored)

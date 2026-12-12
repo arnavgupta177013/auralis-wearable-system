@@ -79,14 +79,15 @@ Fault bits are reported alongside the state:
 - `repeated_reset_latched`;
 - `signal_loss`;
 - `progress_stall`;
-- `power_interlock` (bit 7, perfboard; introduced with the retired Rev C profile, now P1): USB present or unknown, battery low or unknown. The target state is `startup`;
+- `power_interlock` (bit 7, perfboard; introduced with the retired Rev C profile, carried through P1, now P4): USB present or unknown, battery low or unknown. The target state is `startup`;
   the sketch restarts the pipeline (calibration discarded) and resumes only through a new zero step, warm-up and
   calibration;
-- `eda_excitation_fault` (bit 8, perfboard P1): a GPIO error or read-back mismatch of the switched EDA excitation, latched
+- `eda_excitation_fault` (bit 8, perfboard P4): a GPIO error or read-back mismatch of the switched EDA excitation, latched
   until reset. The target state is `sensor_fault`.
 
-Perfboard details: [perfboard-p1-hardware-integration.md](perfboard-p1-hardware-integration.md) (current P1 profile);
-[perfboard-rev-c-hardware-integration.md](perfboard-rev-c-hardware-integration.md) is the superseded provisional profile.
+Perfboard details: [perfboard-p4-hardware-integration.md](perfboard-p4-hardware-integration.md) (current P4 profile);
+[perfboard-rev-c-hardware-integration.md](perfboard-rev-c-hardware-integration.md) (superseded provisional profile) is
+historical; the retired P1 profile's design documents are in the Git history (commit `3437875`).
 
 **Signal loss** is immediate. It is any acquisition event newer than the end of the latest window (PPG contact loss,
 saturation, discontinuity or an invalid EDA sample), or a stale PPG while RUNNING. Loss forces the window class to
@@ -212,7 +213,7 @@ then:
 **Inhibit reasons.** These are reported as bits. Bits 0–6 and 9 are permission conditions (mask 0x27F):
 
 - `no_actuator`, `diagnostic_build`, `not_ready`, `invalid_window`, `signal_loss`, `not_calibrated`,
-  `latched_fault` and `power_interlock` (bit 9, perfboard P1; also a fault-class condition that ends an active episode).
+  `latched_fault` and `power_interlock` (bit 9, perfboard P4; also a fault-class condition that ends an active episode).
 
 `no_active_alert` and `pulse_gap` are informational.
 
@@ -284,8 +285,14 @@ The device no longer halts when a sensor is missing. A missing sensor is a fault
 - A successful re-initialisation only arms "awaiting data". The fault clears when data actually flows.
 - Six failed attempts in a row set `needs_attention`. Retries continue at the maximum back-off.
 
-**MPU6500.** Read errors are counted. Motion is never used for gating. `motion_quality` is reported as
-`unvalidated` (IMU present) or `unavailable`, because there is no validated motion-quality path.
+**Motion sensor (MPU6500 or MPU6050, `motion_sensor.h`).** Only WHO_AM_I 0x70 (MPU6500) and 0x68 (MPU6050) are
+configured; every configuration register is read back, re-verified every 1 s, and checked again with each sample, so
+a silently reset or sleeping sensor is a fault, not a still wrist. Frozen output (50 identical samples) and 25
+consecutive read errors are faults; recovery is rate-limited (5 s) and bounded (10 attempts, then `lost`). Only
+validated samples reach the pipeline. `imu_read_errors` counts read errors, rejected samples and faults. Motion is
+never used for inference gating; it serves only the calibration motion check. `motion_quality` is reported as
+`unvalidated` (IMU present) or `unavailable`, because there is no validated motion-quality path. Details: correction
+register item P4-02.
 
 ### 8.1 PPG acquisition integrity (`ppg_integrity.h`)
 
@@ -404,12 +411,12 @@ has the evidence type `device_status`, and its payload is the object `ds`.
   - cooldown time only in `cooldown`;
   - latched exactly in `latched_fault`;
   - sequence numbers consecutive.
-- **Optional `hardware` object** (added with the provisional perfboard profile, now reported by the P1 profile; absent in earlier records and in the fixture): board profile,
+- **Optional `hardware` object** (added with the provisional perfboard profile, now reported by the P4 profile; absent in earlier records and in the fixture): board profile,
   confirmation-based permissions, EDA excitation, power interlock, actuator backend, status LED and event button.
   Additional rules: an active interlock means excitation idle, no actuator command, not `monitoring_ready` and the
   `power_interlock` fault and inhibit; `battery_mv` is null exactly when the battery state is unknown or not sensed;
   `bench_only` only in a diagnostic build; an excited channel needs its permission. Host-session records with the
-  object (`reliability_tests status-p1`) pass the contract; see the [P1 integration document](perfboard-p1-hardware-integration.md).
+  object (`reliability_tests status-p4`) pass the contract; see the [P4 integration document](perfboard-p4-hardware-integration.md).
 - **Longest possible record:** every field at its maximum, including the hardware object, gives 3116 characters,
   below the 4080-byte limit (`DV_LINE_MAX` 4096). This is tested. A typical perfboard record is about 2.2 kB.
 - **Fixture:** `fixtures/device_status/reliability_session.jsonl` holds 22 synthetic records produced by the
@@ -473,7 +480,7 @@ sensors, skin, physiology or the physical actuator.
 
 **Also deferred:**
 
-- motion-quality gating (MPU6500 unvalidated; the LSM6DS3TR-C is planned for the PCB);
+- motion-quality gating (MPU6500 / MPU6050 unvalidated on the body; the LSM6DS3TR-C is planned for the PCB);
 - BLE command authentication;
 - persisting calibration across resets (deliberately not done);
 - a MAX30102 driver;

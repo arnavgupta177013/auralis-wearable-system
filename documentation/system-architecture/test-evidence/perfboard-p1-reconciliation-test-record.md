@@ -4,8 +4,10 @@ Scope: firmware, tests and documents reconciled with the perfboard assembly manu
 `fix/perfboard-p1-hardware-reconciliation`, base `54f14a0`. Everything below is **host-tested and compile-verified
 only**. No device was flashed, nothing was measured on hardware, and no person was connected to anything.
 
-Design and findings: [perfboard-p1-hardware-integration.md](../perfboard-p1-hardware-integration.md),
-[perfboard-p1-assembly-manual-correction-register.md](../perfboard-p1-assembly-manual-correction-register.md).
+Design and findings: `perfboard-p1-hardware-integration.md` and `perfboard-p1-assembly-manual-correction-register.md`
+(removed from the working tree after the P4 reconciliation; retrieve with
+`git show 3437875:documentation/system-architecture/<file>`). Only these references were changed; the record is
+otherwise as written.
 
 Environment: Windows 11, CPython 3.11.6 (shared research environment, unchanged), MSVC host compiler (`/W4 /WX`),
 arduino-cli 1.6.0, esp32 core 3.1.3, riscv32-esp-elf-gcc / xtensa-esp-elf-gcc 13.2.0 (esp-13.2.0_20240530).
@@ -69,7 +71,7 @@ by SHA-256; checked by search).
 ## 4. Firmware builds (compile only; not flashed)
 
 Source digest `6be4d71b267d62e0151946442a19f075d378f8218f9eb207cc6aaa838af21896`, firmware 0.5.0, `--clean`, builds
-run one at a time. Full matrix with flash, static RAM and headroom: [perfboard-p1-hardware-integration.md, §8a](../perfboard-p1-hardware-integration.md#8a-builds-compile-only-not-flashed).
+run one at a time. Full matrix with flash, static RAM and headroom: `perfboard-p1-hardware-integration.md`, §8a (commit `3437875`).
 0 warnings in every build. Expected refusals: DevKit diagnostic with BLE (`#error`, static DRAM) and
 `--board xiao_esp32c3_revc` (migration message, exit 2).
 

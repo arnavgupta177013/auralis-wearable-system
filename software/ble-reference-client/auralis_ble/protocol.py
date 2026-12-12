@@ -1,4 +1,4 @@
-"""AURALIS BLE protocol v1.1: framing, CRC, fragmentation, bounded reassembly and body decoding.
+"""AURALIS BLE protocol v1.2: framing, CRC, fragmentation, bounded reassembly and body decoding.
 
 Standard library only. The byte layouts and code tables mirror firmware/esp32/auralis_model_d/ble_protocol.h,
 ble_records.h and ble_link.h; the repository tests compare every table and layout with the C sources and decode
@@ -15,7 +15,7 @@ import struct
 from dataclasses import dataclass, field
 
 # ---------------------------------------------------------------- constants (ble_protocol.h)
-PROTO_MAJOR, PROTO_MINOR = 1, 1   # 1.1: board / hw_revision code 3 (perfboard P1); layouts as 1.0
+PROTO_MAJOR, PROTO_MINOR = 1, 2   # 1.1: code 3 (perfboard P1); 1.2: code 4 (perfboard P4), code 3 retired; layouts as 1.0
 FRAG_HDR, MSG_HDR, MSG_CRC = 4, 10, 2
 MSG_OVERHEAD = MSG_HDR + MSG_CRC
 MAX_MESSAGE = 320
@@ -78,9 +78,11 @@ SENSOR_STATUS = ["ok", "fault", "recovering", "not_present", "needs_attention"]
 RESET_REASON = ["power_on", "external_pin", "software", "panic", "interrupt_wdt", "task_wdt", "other_wdt",
                 "deep_sleep", "brownout", "sdio", "usb", "jtag", "efuse", "power_glitch", "cpu_lockup", "unknown",
                 "not_applicable"]
-# code 2 = retired provisional profile (decoded for 1.0 records, never sent by 1.1 firmware); codes are never reused
-BOARD = ["esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc", "xiao_esp32c3_p1"]
-HW_REVISION = ["breadboard_v0.3", "generic", "rev_c", "perfboard_p1"]
+# code 2 = retired provisional profile (decoded for 1.0 records, never sent by 1.1+ firmware); code 3 = retired perfboard
+# P1 (decoded for 1.1 records, never sent by 1.2 firmware); codes are never reused. Decoding a retired code is not
+# admission: deciding what a decoded identity is allowed to do belongs to the consumer (e.g. the backend gateway).
+BOARD = ["esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc", "xiao_esp32c3_p1", "xiao_esp32c3_p4"]
+HW_REVISION = ["breadboard_v0.3", "generic", "rev_c", "perfboard_p1", "perfboard_p4"]
 TOPOLOGY = ["fixed_divider", "switched"]
 EXCITATION = ["not_present", "idle", "wrist", "finger"]
 EXC_FAULT = ["none", "gpio_error", "readback_mismatch", "not_permitted"]

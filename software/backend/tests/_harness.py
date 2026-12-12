@@ -55,7 +55,7 @@ class Harness:
         raw = info if isinstance(info, bytes) else info.message(**kw)  # type: ignore[arg-type]
         return self._keep(self.link.info_characteristic(raw, self.now_ms))
 
-    def send(self, type_: int, body: bytes, *, flags: int = 0, minor: int = 1, t_ms: int | None = None) -> GateResult:
+    def send(self, type_: int, body: bytes, *, flags: int = 0, minor: int = 2, t_ms: int | None = None) -> GateResult:
         msg = P.build_message(type_, body, self.now_ms if t_ms is None else t_ms, flags, minor)
         return self.send_raw(msg)
 

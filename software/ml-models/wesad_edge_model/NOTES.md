@@ -2071,3 +2071,38 @@ hardware validation guide. Frozen Model D unchanged; no hardware permission chan
   protected files, SHA-256 compared).
 - Not run: everything physical (wiring, resistor values, node voltages, settling, reset pin levels, gate voltage,
   USB/battery sensing, motor, LED, button, radio). No flashing; no person-connected testing.
+
+## 2026-12-13 - Perfboard P4 hardware reconciliation (branch fix/perfboard-p4-hardware-reconciliation; host- and compile-verified only)
+
+- Source: perfboard assembly manual rev P4 (12 Dec 2026, 34 pages; PDF metadata title still says "(rev P1)", P4 is
+  authoritative). Register: `documentation/system-architecture/perfboard-p4-assembly-manual-correction-register.md`
+  (C01-C27 carried forward, P4-01 ... P4-09); integration: `perfboard-p4-hardware-integration.md`; record:
+  `test-evidence/perfboard-p4-reconciliation-test-record.md`.
+- P4 replaces P1 as the only perfboard profile: `AURALIS_HW_P4`, board `xiao_esp32c3_p4`, hw_revision `perfboard_p4`,
+  BLE protocol 1.2 code 4 (layouts unchanged; codes 2 and 3 never reused, still decoded). P1 (`AURALIS_HW_P1`,
+  `AURALIS_P1_*`, `--board xiao_esp32c3_p1`) refused at compile and build time; the backend refuses P1 and Rev C records
+  in every minor (`retired_hardware_profile`). P1 evidence kept as history, not relabelled. Firmware 0.6.0; reference
+  client 1.2.0.
+- USB_DET divider now 200k / 330k (3.113 V at 5 V; worst-case high 3.391 V at 5.25 V). Judged against the ESP32-C3
+  datasheet IO limits (VIH max = VDD + 0.3 V, VIH min 0.75 VDD, 50 nA leakage; the 3.6 V absolute maximum is a
+  power-pin rating, no IO absolute maximum or injection limit is published): 0.209 V margin at VDD 3.3 V, but 0.091 V
+  above VDD + 0.3 V at VDD 3.0 V; HIGH guaranteed only above VBUS 3.77 / 4.14 / 4.52 V at VDD 3.0 / 3.3 / 3.6 V;
+  partial-power current <= 27.6 uA through R10. The input's electrical margin is NOT proven (register P4-01, open for
+  hardware). The divider is weaker than the ~45k internal pulls (Thevenin 124.5k): GPIO8 stays INPUT without a pull (a
+  pull-down would put USB-present at VIL, 0.826 V); enforced by a static test. Swapped R10/R11 reads 1.887 V
+  (undefined). An earlier version of this analysis compared GPIO8 with 3.6 V as if it were an IO rating; corrected.
+- Motion: new `motion_sensor.h` (MPU6500 0x70 or MPU6050 0x68 only; device-specific configuration, every register
+  read back, per-sample ACCEL_CONFIG check, 1 s re-verification, frozen-output and read-error faults, bounded
+  non-blocking recovery). 57 host checks; 22 motion mutants. Motion is still not a model input.
+- Blockers kept: motor operation (C11, GPIO20 reset pull-up vs R14) and charging the cell (P4-03: fixed ~380 mA charge,
+  cell probably 250-350 mAh). Neither is authorised.
+- Tests (after the closure review): selfcontained tier 345 run, PASS; embedded mutation 180/180 killed; backend 554
+  passed, mutation 49/49, coverage statement 97.4 % / branch 93.8 %, contracts regenerated with unchanged counts (44 operations, 39 paths, 31 schemas, 21 realtime messages, 27
+  error codes). Frozen Model D files unchanged (20 protected files, SHA-256 compared). Tier and build numbers: test record.
+- Closure review: the intermittent JSON log-redaction test is fixed. A millisecond timestamp such as 10.915 contained
+  a forbidden value; the test now parses lines and scans everything except a strictly matched timestamp, with a
+  forced-clock regression test and a negative control. Build manifests now label `--define` builds
+  `compile_only_override` (NOT approved, NOT authorised); the images are byte-identical. The P1 design documents were
+  removed (Git history at 3437875); the P1 test record and the code-3 decoding are kept.
+- Not run: everything physical (wiring, USB_DET levels, fitted motion module identity, node voltages, gate voltage,
+  charge current, motor, LED, button, radio). No flashing; no person-connected testing.

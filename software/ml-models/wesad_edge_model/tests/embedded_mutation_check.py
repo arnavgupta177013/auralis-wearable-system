@@ -3,15 +3,16 @@ Mutation check of the embedded C tests (manual tool, not part of a test tier; ~3
 
 Each entry below injects one deliberate defect into a COPY of firmware/esp32/auralis_model_d (in the git-ignored
 build folder) and recompiles test/pipeline_unit_tests.c (pipeline mutants), test/reliability_tests.c (reliability,
-alert-management, progress-watchdog and power-interlock mutants, the "R" list), test/perfboard_tests.c (P1
+alert-management, progress-watchdog and power-interlock mutants, the "R" list), test/perfboard_tests.c (P4
 excitation, conversion, power-safety and board-I/O mutants, the "P" list) or the sketch's actuator glue in
-test/actuator_glue_host.cpp under the confirmed P1 motor configuration (PWM backend, the "G" list) or
+test/actuator_glue_host.cpp under the confirmed P4 motor configuration (PWM backend, the "G" list) or
 test/ble_tests.c (BLE framing, reassembly, record null rules, link security, command authorization, queue bounds and
-session handling, the "B" list). Every mutant
+session handling, the "B" list) or test/motion_tests.c (MPU6500 / MPU6050 identity, configuration read-back, fault
+detection and bounded recovery, the "MO" list). Every mutant
 must make at least one check fail ("KILLED"); a "SURVIVED" mutant means the tests cannot see that defect. A mutant that
 does not compile is reported as COMPILE ERROR and counted as surviving (never as a kill).
 
-    python -m tests.embedded_mutation_check [all | pipeline | reliability | perfboard | glue | ble | source]
+    python -m tests.embedded_mutation_check [all | pipeline | reliability | perfboard | glue | ble | motion | source]
 
 "source" (also part of "all") runs the S list: in-place mutants of files that only Python-level tests can see,
 restored byte-exactly after each run (the bytes read just before the mutation are written back in a finally block and
@@ -98,16 +99,16 @@ P = [
  ("eda_excitation.h", "if (!e->permitted || e->fault != EDX_FAULT_NONE || !edx_available(e, c)) {", "if (e->fault != EDX_FAULT_NONE || !edx_available(e, c)) {", "excitation_ignores_permission"),
  ("eda_excitation.h", "if (e->fault == EDX_FAULT_NONE) { e->fault = f; e->fault_rc = rc; }", "(void)e; (void)f; (void)rc;", "excitation_fault_not_latched"),
  ("eda_excitation.h", "c != EDX_IDLE && gen == e->generation &&", "c != EDX_IDLE && (gen | 1u) != 0u &&", "stale_generation_conversion_accepted"),
- # P1 series-sense conversion (eda_frontend.h)
- ("eda_frontend.h", "return r_sense_ohm * (v_ref - v_node) / v_node - r_exc_ohm;", "return r_sense_ohm * v_node / (v_ref - v_node) - r_exc_ohm;", "p1_formula_reversed_superseded_ratio"),
- ("eda_frontend.h", "return r_sense_ohm * (v_ref - v_node) / v_node - r_exc_ohm;", "return r_exc_ohm * (v_ref - v_node) / v_node - r_sense_ohm;", "p1_resistor_placement_swapped"),
- ("eda_frontend.h", "return r_sense_ohm * (v_ref - v_node) / v_node - r_exc_ohm;", "return r_sense_ohm * (v_ref - v_node) / v_node;", "p1_r_exc_ignored"),
- ("eda_frontend.h", "    if (!(v > 0.0)) { s.invalid |= EDA_INVALID_NO_CONTACT; return s; }        /* open electrodes */", "    if (!(v > 0.0)) { s.conductance_us = 0.0f; return s; }", "p1_open_reported_as_zero"),
- ("eda_frontend.h", "    if (!(r_skin > 0.0)) { s.invalid |= EDA_INVALID_SHORTED; return s; }      /* short / beyond the short level */", "    if (!(r_skin > 1.0)) r_skin = 1.0;", "p1_short_clamped_not_flagged"),
- ("eda_frontend.h", "    if (!(isfinite(vref) && vref >= (double)c->ref_min_v && vref <= (double)c->ref_max_v)) s.invalid |= EDA_INVALID_NO_SUPPLY;\n", "", "p1_reference_window_removed"),
- ("eda_frontend.h", " * (double)AFE_ADS_LSB_V - (double)c->node_offset_v;", " * (double)AFE_ADS_LSB_V;", "p1_zero_offset_not_subtracted"),
- ("eda_frontend.h", "return isfinite(v_open) && fabs(v_open) <= (double)EDA_P1_ZERO_MAX_V;", "return isfinite(v_open);", "p1_any_zero_offset_accepted"),
- ("eda_frontend.h", "    c->topology = EDA_TOPOLOGY_SERIES_SENSE;\n", "", "p1_config_keeps_fixed_divider"),
+ # P4 series-sense conversion (eda_frontend.h)
+ ("eda_frontend.h", "return r_sense_ohm * (v_ref - v_node) / v_node - r_exc_ohm;", "return r_sense_ohm * v_node / (v_ref - v_node) - r_exc_ohm;", "p4_formula_reversed_superseded_ratio"),
+ ("eda_frontend.h", "return r_sense_ohm * (v_ref - v_node) / v_node - r_exc_ohm;", "return r_exc_ohm * (v_ref - v_node) / v_node - r_sense_ohm;", "p4_resistor_placement_swapped"),
+ ("eda_frontend.h", "return r_sense_ohm * (v_ref - v_node) / v_node - r_exc_ohm;", "return r_sense_ohm * (v_ref - v_node) / v_node;", "p4_r_exc_ignored"),
+ ("eda_frontend.h", "    if (!(v > 0.0)) { s.invalid |= EDA_INVALID_NO_CONTACT; return s; }        /* open electrodes */", "    if (!(v > 0.0)) { s.conductance_us = 0.0f; return s; }", "p4_open_reported_as_zero"),
+ ("eda_frontend.h", "    if (!(r_skin > 0.0)) { s.invalid |= EDA_INVALID_SHORTED; return s; }      /* short / beyond the short level */", "    if (!(r_skin > 1.0)) r_skin = 1.0;", "p4_short_clamped_not_flagged"),
+ ("eda_frontend.h", "    if (!(isfinite(vref) && vref >= (double)c->ref_min_v && vref <= (double)c->ref_max_v)) s.invalid |= EDA_INVALID_NO_SUPPLY;\n", "", "p4_reference_window_removed"),
+ ("eda_frontend.h", " * (double)AFE_ADS_LSB_V - (double)c->node_offset_v;", " * (double)AFE_ADS_LSB_V;", "p4_zero_offset_not_subtracted"),
+ ("eda_frontend.h", "return isfinite(v_open) && fabs(v_open) <= (double)EDA_P4_ZERO_MAX_V;", "return isfinite(v_open);", "p4_any_zero_offset_accepted"),
+ ("eda_frontend.h", "    c->topology = EDA_TOPOLOGY_SERIES_SENSE;\n", "", "p4_config_keeps_fixed_divider"),
  ("eda_frontend.h", "if (f->n_node < c->min_node_conversions || f->n_node <= 0) s.invalid |= EDA_INVALID_FEW_CONVERSIONS;", "if (f->n_node <= 0) s.invalid |= EDA_INVALID_FEW_CONVERSIONS;", "few_conversions_accepted"),
  ("eda_frontend.h", "f->node_sum = 0; f->n_node = 0; f->supply_code = 0; f->have_supply = 0;", "f->node_sum = 0; f->n_node = 0;", "stale_reference_reused_across_frames"),
  ("eda_frontend.h", "        return c->r_exc_ohm == 0.0f && c->node_offset_v == 0.0f;", "        return 1;", "fixed_divider_config_not_validated"),
@@ -167,7 +168,34 @@ B = [   # BLE protocol / link / records (test/ble_tests.c)
  ("ble_link.h", "    l->cq_n = 0; l->cq_head = 0; l->dup_n = 0; l->dup_next = 0;", "    l->dup_n = 0; l->dup_next = 0;", "pending_command_survives_disconnect"),
  ("ble_link.h", "            l->c.second_client_rejections++;\n            if (l->hal.disconnect) l->hal.disconnect(l->hal.ctx, e->conn);\n            break;", "            l->c.second_client_rejections++;", "second_client_replaces_first"),
  ("ble_link.h", "        if (l->congested || l->credits == 0) return;", "        if (l->congested) return;", "credit_limit_ignored"),
- ("ble_records.h", "blp_u8(&w, blp_code(BLP_BOARD_NAMES, 4, d->board));", "blp_u8(&w, blp_code(BLP_BOARD_NAMES, 3, d->board));", "p1_board_code_dropped_from_device_info"),
+ ("ble_records.h", "blp_u8(&w, blp_code(BLP_BOARD_NAMES, BLP_BOARD_CODES, d->board));", "blp_u8(&w, blp_code(BLP_BOARD_NAMES, 4, d->board));", "p4_board_code_dropped_from_device_info"),
+ ("ble_protocol.h", '"xiao_esp32c3_p1", "xiao_esp32c3_p4" };', '"xiao_esp32c3_p4", "xiao_esp32c3_p1" };', "p4_reuses_retired_board_code_3"),
+ ("ble_protocol.h", '"perfboard_p1",\n                                                                    "perfboard_p4" };', '"perfboard_p4",\n                                                                    "perfboard_p1" };', "p4_reuses_retired_revision_code_3"),
+ ("ble_protocol.h", "#define BLP_PROTO_MINOR   2", "#define BLP_PROTO_MINOR   1", "protocol_minor_not_bumped_for_code_4"),
+]
+MO = [  # motion sensor (motion_sensor.h, test/motion_tests.c)
+ ("motion_sensor.h", "    if (who == 0x00 || who == 0xFF) return MS_MODEL_NONE;\n    return MS_MODEL_UNSUPPORTED;", "    if (who == 0x00 || who == 0xFF) return MS_MODEL_NONE;\n    return MS_MODEL_MPU6500;", "unsupported_identity_used_as_mpu6500"),
+ ("motion_sensor.h", "    if (who == 0x00 || who == 0xFF) return MS_MODEL_NONE;\n", "", "bus_value_0xff_used_as_device"),
+ ("motion_sensor.h", "&& (s->model != MS_MODEL_MPU6500 || s->hal.write(s->hal.ctx, MS_REG_ACCEL_CONFIG2, MS_ACCEL2_VALUE) == 1);", "&& s->hal.write(s->hal.ctx, MS_REG_ACCEL_CONFIG2, MS_ACCEL2_VALUE) == 1;", "accel_config2_written_on_mpu6050"),
+ ("motion_sensor.h", "    if ((v & MS_ACCEL_MASK) != MS_ACCEL_VALUE) return MS_FAULT_CONFIG;", "    if (0) return MS_FAULT_CONFIG;", "range_not_read_back"),
+ ("motion_sensor.h", "    if ((v & MS_PWR_MASK) != MS_PWR_RUN) return MS_FAULT_CONFIG;", "    if (0) return MS_FAULT_CONFIG;", "sleep_not_read_back"),
+ ("motion_sensor.h", "        if ((v & MS_ACCEL2_MASK) != MS_ACCEL2_VALUE) return MS_FAULT_CONFIG;", "        if (0) return MS_FAULT_CONFIG;", "accel_filter_not_read_back"),
+ ("motion_sensor.h", "    if (ms_classify(v) != s->model) return ms_supported(ms_classify(v)) ? MS_FAULT_MODEL_CHANGED : MS_FAULT_IDENTITY;", "", "identity_not_reverified"),
+ ("motion_sensor.h", "    if ((cfg & MS_ACCEL_MASK) != MS_ACCEL_VALUE) { s->rejected_samples++; ms__fault(s, MS_FAULT_CONFIG, now_ms); return 0; }", "", "per_sample_range_check_removed"),
+ ("motion_sensor.h", "        if (++s->same_count >= MS_FROZEN_SAMPLES - 1u) {", "        if (0 && ++s->same_count) {", "frozen_output_not_detected"),
+ ("motion_sensor.h", "        if ((uint32_t)(now_ms - s->t_mark_ms) < MS_RESET_WAIT_MS) return;", "", "reset_wait_skipped"),
+ ("motion_sensor.h", "        if ((uint32_t)(now_ms - s->t_mark_ms) < MS_WAKE_WAIT_MS) return;", "", "wake_wait_skipped"),
+ ("motion_sensor.h", "        if ((uint32_t)(now_ms - s->t_mark_ms) < MS_RETRY_MS) return;", "", "recovery_not_rate_limited"),
+ ("motion_sensor.h", "        if (s->failed_attempts >= MS_MAX_FAILED_ATTEMPTS) { s->state = MS_ST_LOST; return; }", "", "recovery_unbounded"),
+ ("motion_sensor.h", "            if (ms_supported(m)) { s->fault = MS_FAULT_MODEL_CHANGED; s->faults++; s->state = MS_ST_LOST; }\n            return;", "            if (!ms_supported(m)) return;\n            s->model = m;", "replacement_device_accepted"),
+ ("motion_sensor.h", "    if (!s->configured_at_boot) s->state = MS_ST_ABSENT;", "    if (0) s->state = MS_ST_ABSENT;", "failed_boot_configuration_retried"),
+ ("motion_sensor.h", "    if (s->state != MS_ST_READY) return 0;", "    if (s->state == MS_ST_ABSENT) return 0;", "sample_delivered_while_not_ready"),
+ ("motion_sensor.h", "        if (++s->consecutive_read_errors >= MS_MAX_READ_ERRORS) ms__fault(s, MS_FAULT_BUS, now_ms);\n        return 0;\n    }\n    uint8_t cfg", "        ++s->consecutive_read_errors;\n        return 0;\n    }\n    uint8_t cfg", "persistent_read_errors_never_fault"),
+ ("motion_sensor.h", "    s->consecutive_read_errors = 0;\n    if ((cfg", "    if ((cfg", "isolated_read_errors_accumulate_to_fault"),
+ ("motion_sensor.h", "#define MS_LSB_PER_G           8192.0f", "#define MS_LSB_PER_G           16384.0f", "wrong_accelerometer_scale"),
+ ("motion_sensor.h", "#define MS_ACCEL_VALUE         0x08", "#define MS_ACCEL_VALUE         0x00", "configured_at_2g"),
+ ("motion_sensor.h", "        if ((uint32_t)(now_ms - s->t_verify_ms) >= MS_VERIFY_MS) {", "        if (0) {", "periodic_verification_removed"),
+ ("motion_sensor.h", "        if (s->configured_at_boot) s->recoveries++;\n        s->configured_at_boot = 1;", "        s->configured_at_boot = 1;", "recovery_not_counted"),
 ]
 # Source-level mutants (the "S" list): files outside the C host tests (board_config.h guards, sketch-only ESP-IDF code,
 # the build tool, the Python reference client). They are applied IN PLACE, the named Python test modules are run in a
@@ -176,50 +204,79 @@ S = [
  ("firmware/esp32/auralis_model_d/board_config.h", '#error "AURALIS_HW_REVC / AURALIS_REVC_* belong to the retired provisional profile',
   '#define AURALIS_RETIRED_PROFILE_SEEN 1 // "AURALIS_HW_REVC / AURALIS_REVC_* belong to the retired provisional profile', "retired_profile_accepted",
   ["tests.test_perfboard_hardware.BoardConfigGuards"]),
- ("firmware/esp32/auralis_model_d/board_config.h", '#define AURALIS_BOARD_ID          "xiao_esp32c3_p1"', '#define AURALIS_BOARD_ID          "xiao_esp32c3"',
-  "wrong_profile_identity", ["tests.test_perfboard_hardware.P1ProfileIdentity"]),
- ("firmware/esp32/auralis_model_d/board_config.h", "#if AURALIS_P1_MOTOR_CONFIRMED\n#define AURALIS_PIN_ALERT      AURALIS_P1_PIN_MOTOR",
-  "#if 1\n#define AURALIS_PIN_ALERT      AURALIS_P1_PIN_MOTOR", "motor_pin_without_confirmation",
+ ("firmware/esp32/auralis_model_d/board_config.h", '#error "AURALIS_HW_P1 / AURALIS_P1_* belong to the retired perfboard P1 profile',
+  '#define AURALIS_RETIRED_P1_SEEN 1 // "AURALIS_HW_P1 / AURALIS_P1_* belong to the retired perfboard P1 profile', "retired_p1_profile_accepted",
+  ["tests.test_perfboard_hardware.BoardConfigGuards"]),
+ ("firmware/esp32/auralis_model_d/board_config.h", '#define AURALIS_BOARD_ID          "xiao_esp32c3_p4"', '#define AURALIS_BOARD_ID          "xiao_esp32c3_p1"',
+  "p4_reports_the_retired_p1_identity", ["tests.test_perfboard_hardware.P4ProfileIdentity"]),
+ ("firmware/esp32/auralis_model_d/board_config.h", "#if AURALIS_P4_MOTOR_CONFIRMED\n#define AURALIS_PIN_ALERT      AURALIS_P4_PIN_MOTOR",
+  "#if 1\n#define AURALIS_PIN_ALERT      AURALIS_P4_PIN_MOTOR", "motor_pin_without_confirmation",
   ["tests.test_perfboard_hardware.HardwareProbe"]),
- ("firmware/esp32/auralis_model_d/board_config.h", "#define AURALIS_ACTUATOR_ENABLED  ((AURALIS_PIN_ALERT >= 0) && AURALIS_P1_MOTOR_CONFIRMED)",
-  "#define AURALIS_ACTUATOR_ENABLED  (AURALIS_P1_WIRING_CONFIRMED)", "actuator_enabled_without_motor_confirmation",
-  ["tests.test_perfboard_hardware.P1ProfileIdentity"]),
+ ("firmware/esp32/auralis_model_d/board_config.h", "#define AURALIS_ACTUATOR_ENABLED  ((AURALIS_PIN_ALERT >= 0) && AURALIS_P4_MOTOR_CONFIRMED)",
+  "#define AURALIS_ACTUATOR_ENABLED  (AURALIS_P4_WIRING_CONFIRMED)", "actuator_enabled_without_motor_confirmation",
+  ["tests.test_perfboard_hardware.P4ProfileIdentity"]),
  ("firmware/esp32/auralis_model_d/auralis_model_d.ino", "  edx_pins f = { -1, -1 };",
   "  edx_pins f = { AURALIS_PIN_EDA_EXC_F, AURALIS_PIN_EDA_RET_F };", "finger_channel_excitable",
-  ["tests.test_perfboard_hardware.P1StaticSafety"]),
+  ["tests.test_perfboard_hardware.P4StaticSafety"]),
  ("firmware/esp32/auralis_model_d/auralis_model_d.ino", "m.pull_up_en = GPIO_PULLUP_DISABLE; m.pull_down_en = GPIO_PULLDOWN_ENABLE;",
   "m.pull_up_en = GPIO_PULLUP_ENABLE; m.pull_down_en = GPIO_PULLDOWN_DISABLE;", "motor_gate_left_pulled_up",
-  ["tests.test_perfboard_hardware.P1StaticSafety"]),
- ("firmware/esp32/auralis_model_d/auralis_model_d.ino", "#if AURALIS_EDA_SWITCHED\n  eda_fe_p1_config(&edaCfg);",
-  "#if 0\n  eda_fe_p1_config(&edaCfg);", "p1_sketch_uses_fixed_divider_conversion",
-  ["tests.test_perfboard_hardware.P1StaticSafety"]),
+  ["tests.test_perfboard_hardware.P4StaticSafety"]),
+ ("firmware/esp32/auralis_model_d/auralis_model_d.ino", "#if AURALIS_EDA_SWITCHED\n  eda_fe_p4_config(&edaCfg);",
+  "#if 0\n  eda_fe_p4_config(&edaCfg);", "p4_sketch_uses_fixed_divider_conversion",
+  ["tests.test_perfboard_hardware.P4StaticSafety"]),
  ("firmware/esp32/auralis_model_d/auralis_model_d.ino", "!REL.eda.fault && !zeroHeld);", "!REL.eda.fault);",
-  "zero_hold_keeps_excitation_on", ["tests.test_perfboard_hardware.P1StaticSafety"]),
+  "zero_hold_keeps_excitation_on", ["tests.test_perfboard_hardware.P4StaticSafety"]),
  ("firmware/esp32/auralis_model_d/auralis_model_d.ino", "if (++zeroRejects >= ZERO_MAX_REJECTS) {", "if (0 && ++zeroRejects >= ZERO_MAX_REJECTS) {",
-  "zero_retries_unbounded", ["tests.test_perfboard_hardware.P1StaticSafety"]),
+  "zero_retries_unbounded", ["tests.test_perfboard_hardware.P4StaticSafety"]),
  ("firmware/esp32/tools/firmware_build.py", "    if a.board in RETIRED_BOARDS:\n", "    if False:\n", "retired_board_id_built",
   ["tests.test_perfboard_hardware.HardwareProbe"]),
- ("software/ble-reference-client/auralis_ble/protocol.py", 'HW_REVISION = ["breadboard_v0.3", "generic", "rev_c", "perfboard_p1"]',
-  'HW_REVISION = ["breadboard_v0.3", "generic", "rev_c"]', "client_cannot_decode_p1_revision",
+ ("firmware/esp32/tools/firmware_build.py", '    "xiao_esp32c3_p1": ("the perfboard P1 profile is retired',
+  '    "xiao_esp32c3_p1_unused": ("the perfboard P1 profile is retired', "p1_board_id_without_migration_message",
+  ["tests.test_perfboard_hardware.HardwareProbe"]),
+ ("firmware/esp32/tools/firmware_build.py", '                       "source": "compile_only_override" if overrides else "board_config.h",\n',
+  '                       "source": "board_config.h",\n                       "status_override": "approved values entered in board_config.h (not measured)",\n',
+  "override_motor_values_reported_as_entered",
+  ["tests.test_perfboard_hardware.HardwareProbe"]),
+ ("firmware/esp32/tools/firmware_build.py", '        return ("compile-only override values (--define): NOT approved, not measured, NOT authorised for motor "\n',
+  '        return ("approved values entered in board_config.h (--define): not measured, for motor "\n',
+  "override_motor_values_called_approved",
+  ["tests.test_perfboard_hardware.HardwareProbe"]),
+ ("software/ble-reference-client/auralis_ble/protocol.py", 'HW_REVISION = ["breadboard_v0.3", "generic", "rev_c", "perfboard_p1", "perfboard_p4"]',
+  'HW_REVISION = ["breadboard_v0.3", "generic", "rev_c", "perfboard_p4"]', "client_p1_revision_code_reused_for_p4",
   ["tests.test_ble_communication.BleNameTables", "tests.test_ble_communication.BleGoldenVectors"]),
- ("software/ble-reference-client/auralis_ble/protocol.py", 'BOARD = ["esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc", "xiao_esp32c3_p1"]',
-  'BOARD = ["esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_p1"]', "client_board_codes_renumbered",
+ ("software/ble-reference-client/auralis_ble/protocol.py", 'BOARD = ["esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc", "xiao_esp32c3_p1", "xiao_esp32c3_p4"]',
+  'BOARD = ["esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc", "xiao_esp32c3_p1"]', "client_cannot_decode_p4_board",
   ["tests.test_ble_communication.BleNameTables", "tests.test_ble_communication.BleGoldenVectors"]),
+ ("software/ble-reference-client/auralis_ble/protocol.py", 'BOARD = ["esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc", "xiao_esp32c3_p1", "xiao_esp32c3_p4"]',
+  'BOARD = ["esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc", "xiao_esp32c3_p4"]', "client_board_codes_renumbered",
+  ["tests.test_ble_communication.BleNameTables", "tests.test_ble_communication.BleGoldenVectors"]),
+ ("firmware/esp32/auralis_model_d/auralis_model_d.ino", "  pinMode(AURALIS_PIN_USB_DET, INPUT);",
+  "  pinMode(AURALIS_PIN_USB_DET, INPUT_PULLDOWN);", "usb_det_internal_pulldown",
+  ["tests.test_perfboard_hardware.P4UsbDetectDivider"]),
+ ("firmware/esp32/auralis_model_d/auralis_model_d.ino", "    if (ms_sample(&MOT, nowMs, &g)) ip_push_motion(&IP, g);",
+  "    (void)ms_sample(&MOT, nowMs, &g); ip_push_motion(&IP, g);", "unvalidated_motion_reaches_pipeline",
+  ["tests.test_perfboard_hardware.MotionStaticSafety"]),
+ ("firmware/esp32/auralis_model_d/auralis_model_d.ino", "  if (!ms_ready(&MOT)) {",
+  "  if (0) {", "unverified_motion_sensor_used",
+  ["tests.test_perfboard_hardware.MotionStaticSafety"]),
+ ("documentation/system-architecture/telemetry/device-status-v1.schema.json", '"xiao_esp32c3_p1", "xiao_esp32c3_p4"]',
+  '"xiao_esp32c3_p1"]', "status_schema_without_p4_board", ["tests.test_perfboard_hardware.P4DeviceStatus"]),
 ]
-GLUE_DEFINES = ("ARDUINO_XIAO_ESP32C3", "AURALIS_HW_P1=1", "AURALIS_DIAGNOSTIC_BUILD=0", "AURALIS_P1_WIRING_CONFIRMED=1",
-                "AURALIS_P1_POWER_SENSE_CONFIRMED=1", "AURALIS_P1_MOTOR_CONFIRMED=1", "AURALIS_P1_MOTOR_PWM_HZ=1000",
-                "AURALIS_P1_MOTOR_DUTY_PERMILLE=650")    # compile-only values, not approved
+GLUE_DEFINES = ("ARDUINO_XIAO_ESP32C3", "AURALIS_HW_P4=1", "AURALIS_DIAGNOSTIC_BUILD=0", "AURALIS_P4_WIRING_CONFIRMED=1",
+                "AURALIS_P4_POWER_SENSE_CONFIRMED=1", "AURALIS_P4_MOTOR_CONFIRMED=1", "AURALIS_P4_MOTOR_PWM_HZ=1000",
+                "AURALIS_P4_MOTOR_DUTY_PERMILLE=650")    # compile-only values, not approved
 GLUE_SCENARIOS = ("normal", "create_fail", "start_fail", "stop_fail", "stop_not_running_early", "stop_after_expiry",
                   "stale_callback", "cap_trip", "expiry_while_arming", "reboot_recovery", "pwm_init",
                   "pwm_timer_config_fail", "pwm_channel_config_fail", "pwm_duty_fail")
 FW = EB.FIRMWARE
 survived = []
-only = sys.argv[1] if len(sys.argv) > 1 else "all"           # all | pipeline | reliability | perfboard | glue | ble
+only = sys.argv[1] if len(sys.argv) > 1 else "all"           # all | pipeline | reliability | perfboard | glue | ble | motion
 jobs = ([(e, "pipeline_unit_tests.c") for e in M] if only in ("all", "pipeline") else []) + \
        ([(e, "reliability_tests.c") for e in R] if only in ("all", "reliability") else []) + \
        ([(e, "perfboard_tests.c") for e in P] if only in ("all", "perfboard") else []) + \
        ([(e, "glue") for e in G] if only in ("all", "glue") else []) + \
-       ([(e, "ble_tests.c") for e in B] if only in ("all", "ble") else [])
+       ([(e, "ble_tests.c") for e in B] if only in ("all", "ble") else []) + \
+       ([(e, "motion_tests.c") for e in MO] if only in ("all", "motion") else [])
 for i, ((f, old, new, name), test) in enumerate(jobs):
     d = SCR / f"m{i}"
     if d.exists(): shutil.rmtree(d)

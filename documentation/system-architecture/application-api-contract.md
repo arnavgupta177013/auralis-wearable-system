@@ -94,7 +94,7 @@ tells the client whether retrying the same request can succeed.
 | (new) `/devices/{id}/compatibility`, `/connection-attempts`, `/revocation`, `/live` | needed by onboarding, recovery and the live screen |
 | (new) `/discovery`, `/discovery/scans` | onboarding needs scanning and candidate identification before registration |
 | `/sessions`, `/{session_id}` | kept; a session is one device boot |
-| `/sessions/{id}/telemetry` | **split**: there is no separate raw-telemetry stream in P1. Telemetry is the inference window (`/inferences`) plus device status (`/device-status`); raw signals are not transmitted |
+| `/sessions/{id}/telemetry` | **split**: there is no separate raw-telemetry stream in P4. Telemetry is the inference window (`/inferences`) plus device status (`/device-status`); raw signals are not transmitted |
 | `/sessions/{id}/inferences`, `/events`, `/analytics` | kept; plus `/gaps` and `/annotations` |
 | `/api/v1/sync` | refined into `/sync/changes` (cursor feed) and `/sync/status` |
 | `/preferences`, `/notifications` | kept; notification acknowledgement as a sub-resource |
@@ -227,7 +227,7 @@ What each operation does:
 | `export` | create, read and download exports |
 | `admin` | revocation, retention, deletion requests |
 
-In P1 the single local identity holds all scopes. Scopes exist so that a future second client (for example a
+In P4 the single local identity holds all scopes. Scopes exist so that a future second client (for example a
 read-only phone view) can be limited.
 
 ## 5. Compatibility and deprecation policy

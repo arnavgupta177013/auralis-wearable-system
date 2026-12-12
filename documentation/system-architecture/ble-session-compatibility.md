@@ -3,14 +3,14 @@
 | item | value |
 |---|---|
 | implementation | `software/backend/src/auralis_backend/ble/` (`compatibility.py`, `gate.py`, `stream.py`, `mapping.py`, `reconnect.py`) |
-| wire protocol | [ble-communication-protocol.md](ble-communication-protocol.md) v1.1 (no change made or required) |
+| wire protocol | [ble-communication-protocol.md](ble-communication-protocol.md) v1.2 (1.1 plus identity code 4 for the P4 perfboard; layouts unchanged) |
 | decoder | the reference client `software/ble-reference-client/auralis_ble/protocol.py`, used unmodified; the gateway adds no second decoder |
 | evidence class | **HOST only.** Deterministic tests with injected time and the golden vectors. No radio, no pairing, no device. |
 | tests | `software/backend/tests/test_ble_compatibility.py`, `test_ble_gate.py`, `test_ble_stream.py`, `test_event_mapping.py`, `test_wire_writers.py`, `test_compatibility_policy_boundaries.py`, `test_record_identity.py`, `test_time_bounds.py`; mutants M01-M23, M26, M31, M37, M41-M47 in `software/backend/tools/mutation_check.py` |
 
 ## 1. What "compatible" means here
 
-Protocol v1.1 has **no negotiation**. The device states what it is in one DEVICE_INFO message: on the INFO
+Protocol v1 (minors 1.0 to 1.2) has **no negotiation**. The device states what it is in one DEVICE_INFO message: on the INFO
 characteristic, and again as the first message of every BLE session. It is never told what the gateway concluded.
 Compatibility is therefore a **policy assessment of the declared identity by the gateway**. The gateway decides
 whether it understands that declaration well enough to admit the device's records into application processing. It
@@ -102,11 +102,11 @@ The assessment is pure and deterministic, and it takes one complete DEVICE_INFO 
 | `device_info_malformed` | framing, CRC or body decoding fails; wrong message type; body length differs from the exact length that the declared known minor defines |
 | `device_info_timeout` | no DEVICE_INFO within 10 s of the link coming up |
 | `unsupported_major_version` | major version is not 1 |
-| `unsupported_minor_version` | minor newer than 1.1 under the default policy `known_only` |
+| `unsupported_minor_version` | minor newer than 1.2 under the default policy `known_only` |
 | `version_header_mismatch` | the version in the body differs from the message header |
 | `unknown_identity_code` | a board or hardware-revision code that no protocol table defines (the reference decoder refuses it); other undefined codes in the body are `device_info_malformed` |
-| `invalid_identity_combination` | known codes that the firmware cannot produce together (e.g. a board with another board's revision, or the P1 pair under protocol 1.0, where code 3 did not exist) |
-| `retired_hardware_profile` | code 2, `xiao_esp32c3_revc` / `rev_c`: the retired provisional perfboard profile with a superseded EDA topology; its EDA values are not interpretable. (Not the future custom PCB that the project now calls "Rev C": that board has no firmware profile and no identity code yet.) |
+| `invalid_identity_combination` | known codes that the firmware cannot produce together (e.g. a board with another board's revision, or the P4 pair under protocol 1.0 or 1.1, where code 4 did not exist) |
+| `retired_hardware_profile` | in every protocol minor: code 2, `xiao_esp32c3_revc` / `rev_c`, the retired provisional perfboard profile with a superseded EDA topology (its EDA values are not interpretable; not the future custom PCB that the project now calls "Rev C", which has no firmware profile and no identity code yet); and code 3, `xiao_esp32c3_p1` / `perfboard_p1`, the retired P1 perfboard, superseded by P4 (its confirmations do not carry over; rebuild for `xiao_esp32c3_p4`). The hardware line is reported as `retired_rev_c_provisional` / `retired_perfboard_p1` |
 | `undefined_capability_bits` | a capability bit above bit 16 under a known minor |
 | `missing_mandatory_capability` | any of `inference`, `device_status`, `events`, `le_secure_connections` not declared |
 | `unsupported_configuration` | `finger_eda` declared (disabled on every supported profile) |
@@ -127,14 +127,14 @@ The assessment is pure and deterministic, and it takes one complete DEVICE_INFO 
 | code | condition |
 |---|---|
 | `gatt_command_channel_unavailable` | COMMAND characteristic absent: read-only queries unavailable; nothing else changes |
-| `legacy_protocol_minor` | protocol 1.0 firmware (pre-P1) |
+| `legacy_protocol_minor` | protocol 1.0 firmware (predates the perfboard profiles) |
 | `legacy_hardware_target` | generic XIAO ESP32-C3 compile-test profile or the DevKit breadboard |
-| `pin_profile_provisional` | pin profile is not one of the confirmed-wiring profiles (`perfboard_p1_wiring_confirmed`, `perfboard_confirmed`) |
+| `pin_profile_provisional` | pin profile is not one of the confirmed-wiring profiles (`perfboard_p4_wiring_confirmed`, `perfboard_confirmed`) |
 | `diagnostic_build` | diagnostic firmware (actuator held off) |
 | `build_identity_unknown` | source digest 0 (firmware not built by the build tool), policy does not require it |
 | `security_level_not_verifiable` | MITM-protected bonding declared: the gateway cannot verify it and grants nothing on that basis |
 | `capability_not_supported_ignored` | `raw_ppg_stream` declared: known, but no record contract exists; never surfaced |
-| `newer_minor_version_accepted` | minor > 1.1 under the opt-in policy `allow_newer_minor`; only 1.1 fields are interpreted |
+| `newer_minor_version_accepted` | minor > 1.2 under the opt-in policy `allow_newer_minor`; only 1.2 fields are interpreted |
 | `unknown_capability_bits_ignored` | capability bits unknown to the gateway under `allow_newer_minor` |
 | `synthetic_device_data` | synthetic device data admitted under the opt-in policy; stored as origin `device_synthetic` |
 | `boot_id_reuse_detected` | added at SESSION_START: a known `boot_id` whose device reports its first session again, or whose sequences went back. The records get a new boot generation; `boot_transition` becomes `device_rebooted` (section 7.1) |
@@ -142,7 +142,7 @@ The assessment is pure and deterministic, and it takes one complete DEVICE_INFO 
 
 ### 4.3 Capability classes
 
-Every capability that protocol 1.1 defines has exactly one class. A test requires the table to cover
+Every capability that protocol 1.2 defines (the same 17 as 1.0 and 1.1) has exactly one class. A test requires the table to cover
 `P.CAP_NAMES` exactly.
 
 | class | capabilities | gateway behaviour |
@@ -263,21 +263,24 @@ Decoding and admission are separate steps with separate rules, and only admissio
 |---|---|---|
 | what it answers | what a stored or logged message says | whether a connected device's records enter the application |
 | code | the reference client's decoder, unmodified | `assess_device_info` and `DeviceLink` |
-| board code 2 (`xiao_esp32c3_revc` / `rev_c`) | decoded as that retired perfboard profile, so old logs and vectors keep their meaning | refused under protocol 1.0 and 1.1 with `retired_hardware_profile`; nothing of the device is admitted; never classified as P1 (code 3) or as the future custom PCB |
+| board code 2 (`xiao_esp32c3_revc` / `rev_c`) | decoded as that retired perfboard profile, so old logs and vectors keep their meaning | refused under protocol 1.0, 1.1 and 1.2 with `retired_hardware_profile`; nothing of the device is admitted; never classified as P4 (code 4) or as the future custom PCB |
+| board code 3 (`xiao_esp32c3_p1` / `perfboard_p1`) | decoded as the retired P1 perfboard, so 1.1 logs and vectors keep their meaning | refused under every minor with `retired_hardware_profile`, even when every other field is valid; never classified as P4 |
+| board code 4 (`xiao_esp32c3_p4` / `perfboard_p4`) | the current perfboard | admitted under protocol 1.2 only; under 1.0 / 1.1 it is `invalid_identity_combination` |
 | future custom PCB | not representable until it has its own code | `unknown_identity_code` until a new minor adds that code |
 
-The firmware and the reference client are unchanged. Tests: `tests/test_compatibility_policy_boundaries.py`
-(code 2 decodes; is refused under both minors; admits nothing; the hardware-line enumeration has no member for a
-future board).
+Tests: `tests/test_compatibility_policy_boundaries.py` (codes 2 and 3 decode; are refused under every minor; admit
+nothing; the hardware-line enumeration has no member for a future board) and `tests/test_ble_compatibility.py`
+(`test_retired_p1_profile_is_rejected_in_every_minor`, `test_a_retired_p1_record_otherwise_perfect_is_still_refused`,
+`test_p4_codes_did_not_exist_before_v1_2`, `test_p4_is_the_only_perfboard_line_of_the_current_minor`).
 
 ## 11. Newer minors under `allow_newer_minor`
 
-The default policy is `known_only`: a minor newer than 1.1 is rejected (`unsupported_minor_version`). The opt-in
+The default policy is `known_only`: a minor newer than 1.2 is rejected (`unsupported_minor_version`). The opt-in
 `allow_newer_minor` relies on the protocol rule that a minor only appends fields. Under it:
 
 | what the newer device sends | what the gateway does | evidence |
 |---|---|---|
-| fields appended to a known record | ignored; only the 1.1 fields are read, so the admitted record equals the 1.1 record | `test_newer_minor_appended_fields_are_ignored_not_interpreted` |
+| fields appended to a known record | ignored; only the 1.2 fields are read, so the admitted record equals the 1.2 record | `test_newer_minor_appended_fields_are_ignored_not_interpreted` |
 | a value outside a known field's enumeration (for example a new inference state) | the record is refused as a protocol error and counted; nothing is guessed | `test_a_value_the_gateway_cannot_interpret_is_refused_not_guessed` |
 | a new record type | skipped as `unknown_record_type`; never admitted | `test_a_newer_record_type_is_skipped_never_admitted` |
 | unknown capability bits | ignored, with the warning `unknown_capability_bits_ignored` | `test_ble_compatibility.py` (newer-minor assessment) |

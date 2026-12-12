@@ -36,12 +36,12 @@ def _coherent_devkit() -> dict[str, Any]:
     return r
 
 
-P1, INTERLOCK, DEVKIT = "status_calibrating", "status_power_interlock", "devkit_latched_fault"
-BASES = {P1: _serial(P1), INTERLOCK: _serial(INTERLOCK), DEVKIT: _coherent_devkit()}
+P4, INTERLOCK, DEVKIT = "status_calibrating", "status_power_interlock", "devkit_latched_fault"
+BASES = {P4: _serial(P4), INTERLOCK: _serial(INTERLOCK), DEVKIT: _coherent_devkit()}
 
 
 def test_bases_carry_hardware_and_are_accepted_by_both():
-    assert {b["hardware"]["board"] for b in BASES.values()} == {"xiao_esp32c3_p1", "esp32_devkit"}
+    assert {b["hardware"]["board"] for b in BASES.values()} == {"xiao_esp32c3_p4", "esp32_devkit"}
     assert BASES[INTERLOCK]["hardware"]["power"]["interlock_active"] is True
     for name, r in BASES.items():
         assert reference_accepts_status(r), name
@@ -57,24 +57,24 @@ def test_codec_extreme_vectors_are_refused_by_both_as_records(name):
 
 
 CASES = [
-    (P1, {"hardware.power.interlock_raw": 1 << 6}, "interlock_raw has unknown bits"),
-    (P1, {"hardware.power.interlock": ["usb_present"]}, "interlock does not equal the bits of interlock_raw"),
-    (P1, {"hardware.power.interlock_active": True}, "interlock_active inconsistent with the power_interlock fault"),
+    (P4, {"hardware.power.interlock_raw": 1 << 6}, "interlock_raw has unknown bits"),
+    (P4, {"hardware.power.interlock": ["usb_present"]}, "interlock does not equal the bits of interlock_raw"),
+    (P4, {"hardware.power.interlock_active": True}, "interlock_active inconsistent with the power_interlock fault"),
     (INTERLOCK, {"hardware.eda.excitation": "wrist"}, "EDA excited while the power interlock is active"),
     (INTERLOCK, {"alert.actuator_commanded": True}, "actuator commanded while the power interlock is active"),
     (INTERLOCK, {"reliability.state": "monitoring_ready"}, "monitoring_ready while the power interlock is active"),
     (INTERLOCK, {"alert.inhibit": []}, "power interlock active without the power_interlock alert inhibit"),
-    (P1, {"hardware.power.battery_mv": None}, "battery_mv must be null exactly when"),
-    (P1, {"hardware.power.sensed": False}, "power.sensed inconsistent with usb / battery_state"),
-    (P1, {"hardware.permissions.bench_only": True}, "bench_only configuration in a build that is not diagnostic"),
-    (P1, {"hardware.permissions.power_sense": False}, "EDA excitation permitted without power sensing"),
+    (P4, {"hardware.power.battery_mv": None}, "battery_mv must be null exactly when"),
+    (P4, {"hardware.power.sensed": False}, "power.sensed inconsistent with usb / battery_state"),
+    (P4, {"hardware.permissions.bench_only": True}, "bench_only configuration in a build that is not diagnostic"),
+    (P4, {"hardware.permissions.power_sense": False}, "EDA excitation permitted without power sensing"),
     (DEVKIT, {"hardware.permissions.finger_eda": True}, "finger EDA permitted without EDA excitation"),
-    (P1, {"hardware.eda.topology": "fixed_divider"}, "EDA topology and excitation state disagree"),
-    (P1, {"hardware.permissions.eda_excitation": False}, "EDA excited without the eda_excitation permission"),
-    (P1, {"hardware.eda.excitation": "finger"}, "finger EDA excited without the finger_eda permission"),
-    (P1, {"hardware.eda.excitation_fault": "gpio_error"}, "excitation fault without idle excitation"),
+    (P4, {"hardware.eda.topology": "fixed_divider"}, "EDA topology and excitation state disagree"),
+    (P4, {"hardware.permissions.eda_excitation": False}, "EDA excited without the eda_excitation permission"),
+    (P4, {"hardware.eda.excitation": "finger"}, "finger EDA excited without the finger_eda permission"),
+    (P4, {"hardware.eda.excitation_fault": "gpio_error"}, "excitation fault without idle excitation"),
     (DEVKIT, {"hardware.eda.finger": "not_permitted"}, "finger channel reported on the fixed-divider board"),
-    (P1, {"hardware.actuator.backend": "none"}, "actuator configured without a backend"),
+    (P4, {"hardware.actuator.backend": "none"}, "actuator configured without a backend"),
     (DEVKIT, {"alert.actuator_commanded": True}, "actuator commanded but not configured"),
     (DEVKIT, {"hardware.permissions.motor": True}, "motor permission without the PWM backend"),
     (DEVKIT, {"hardware.status_led": "ready"}, "status LED pattern reported without the status_led permission"),

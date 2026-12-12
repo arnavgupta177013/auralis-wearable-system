@@ -102,7 +102,7 @@
     },
     "negotiated": {
       "const": false,
-      "description": "Protocol v1.1 has no negotiation: this is a gateway policy assessment of the device's declared identity.",
+      "description": "Protocol v1 has no negotiation: this is a gateway policy assessment of the device's declared identity.",
       "title": "Negotiated",
       "type": "boolean"
     },

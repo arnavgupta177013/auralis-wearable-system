@@ -1,6 +1,6 @@
 {
   "change_cursor": "c0000000000000001235",
-  "device_id": "dev_0000000000examplep1dev",
+  "device_id": "dev_0000000000examplep4dev",
   "record": {
     "provenance": {
       "ble_session_id": 1,
@@ -10,7 +10,7 @@
       "device_built_ms": 495120,
       "diagnostic_build": false,
       "origin": "simulated",
-      "protocol_minor": 1,
+      "protocol_minor": 2,
       "received_at": "2026-12-01T09:12:00Z",
       "record_key": "inf:b0071d01:93",
       "record_type": "inference",

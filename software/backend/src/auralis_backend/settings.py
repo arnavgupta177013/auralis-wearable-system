@@ -59,7 +59,7 @@ class Settings(BaseSettings):
 
     environment: Literal["development", "test"] = Field(
         default="development",
-        description="Deployment profile. Only local development and test profiles exist for the P1 prototype.",
+        description="Deployment profile. Only local development and test profiles exist for the P4 prototype.",
     )
     bind_host: str = Field(
         default="127.0.0.1",

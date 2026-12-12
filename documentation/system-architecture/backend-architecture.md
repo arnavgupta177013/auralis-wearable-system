@@ -24,13 +24,13 @@ home hub) that does four things:
 3. **persistence**: SQLite in WAL mode via SQLAlchemy 2 and Alembic (designed, section 6);
 4. **application API**: REST and WebSocket for the companion frontend (contract published, not served).
 
-No cloud service is needed for P1 operation. The server binds loopback only. Exposure on a network interface is
+No cloud service is needed for P4 operation. The server binds loopback only. Exposure on a network interface is
 refused in code, and no setting enables it, until authentication is implemented and adversarially verified
 (ADR-B05, ADR-B11).
 
 ```mermaid
 flowchart LR
-    subgraph device["Wearable (P1, firmware v1.1)"]
+    subgraph device["Wearable (P4 perfboard, protocol v1.2)"]
         FW["Model D pipeline\n+ BLE peripheral"]
     end
     subgraph backend["auralis_backend (one process)"]
@@ -142,7 +142,7 @@ All settings come from the environment (`AURALIS_BACKEND_<NAME>`). A variable wi
 
 | setting | default | rule |
 |---|---|---|
-| `environment` | `development` | `development` or `test`; no production profile exists for P1 |
+| `environment` | `development` | `development` or `test`; no production profile exists for P4 |
 | `bind_host`, `port` | `127.0.0.1`, `8765` | a loopback IP literal only (`127.0.0.1`, other `127.x`, `::1`); every other address and every host name is refused, and `serve` checks again before it builds the server (ADR-B05, mutants M29, M39). Port 1024-65535 |
 | `tls_certfile`, `tls_keyfile` | none | both or neither; files must exist. They do not permit a non-loopback bind |
 | `trusted_hosts` | `[]` | exact host names accepted besides loopback names |
@@ -323,7 +323,7 @@ the 3 most recent. Restore is an offline operation (stop the service, replace th
 
 ### 6.10 Access isolation and separation of origins
 
-P1 has **one local identity** (the person whose computer runs the gateway). Scopes (`read`, `write`, `export`,
+P4 has **one local identity** (the person whose computer runs the gateway). Scopes (`read`, `write`, `export`,
 `admin`) separate what a token may do, not whose data it sees. Multi-user isolation (per-user row ownership) is a
 product evolution item (section 9) and would come with the server database change below. Simulated data lives in
 the same file but under a separate `origin` that every query names. The simulator profile can also use a separate
@@ -334,7 +334,7 @@ database file (`auralis-sim.db`).
 SQLite has a single writer, a file-level lock and no network access. That fits one gateway and a few local readers,
 and does not fit several gateways writing to one store, multi-user hosting or remote access. The migration path is
 PostgreSQL through the same SQLAlchemy models and Alembic history (SQLite-specific `ON CONFLICT` and `PRAGMA` code
-kept in one dialect module), with a one-time export/import using the export format. This is not needed for P1 and
+kept in one dialect module), with a one-time export/import using the export format. This is not needed for P4 and
 not planned.
 
 ## 7. Resource limits and failure containment
@@ -343,7 +343,7 @@ The values are **provisional** where marked. "Validation workload" is how the ne
 
 | resource | limit | where | validation workload |
 |---|---|---|---|
-| concurrent device links | 1 bonded wearable per gateway (P1); design limit 4 | planned transport | 4 simulated devices at 1 window/5 s for 1 h |
+| concurrent device links | 1 bonded wearable per gateway (P4); design limit 4 | planned transport | 4 simulated devices at 1 window/5 s for 1 h |
 | pending connection attempts | 1 per device, 4 total | planned transport | connect storm with the simulator |
 | BLE reassembly | 1 buffer per link, 320 B, 20 fragments, 2 s timeout | reference client (protocol limits) | golden vectors (done) |
 | pre-admission buffer | 16 records per connection, drop oldest (counted) | `GateLimits` (implemented) | tests (done) |
@@ -385,9 +385,9 @@ single device, client or write can take the process down:
 | simulator | 127.0.0.1 | separate simulator database | frontend development without hardware |
 | home network | **not available**: refused in code | - | a later release may add it only after ADR-B11 is implemented and adversarially verified, with TLS |
 
-## 9. Product evolution boundaries (not P1 capabilities)
+## 9. Product evolution boundaries (not P4 capabilities)
 
-None of these exists or is promised for P1. Each lists what has to be true first.
+None of these exists or is promised for P4. Each lists what has to be true first.
 
 | capability | extension point | prerequisites |
 |---|---|---|
@@ -398,7 +398,7 @@ None of these exists or is promised for P1. Each lists what has to be true first
 | secure remote configuration | read-only `cmd_query` today; any state change needs authenticated pairing | authenticated link (not Just Works), approval for new commands, no actuator or acquisition control remotely |
 | feature flags | `GET /features` (planned) reports availability by implementation state | flags never enable unverified physiological features |
 | multi-device management | `device_id` everywhere; limits in section 7 | per-device sessions already designed; UI work |
-| partner APIs and webhooks | none in P1 | consent purpose per recipient, export pipeline, a server deployment, a DPIA |
+| partner APIs and webhooks | none in P4 | consent purpose per recipient, export pipeline, a server deployment, a DPIA |
 | battery and power optimisation | `DeviceHealth.battery_mv_uncalibrated` only | calibrated battery measurement on hardware; connection-interval benchmark |
 | custom PCB "Rev C" (from January 2027) | a new identity code in a new protocol minor ([ble-session-compatibility.md](ble-session-compatibility.md) section 9) | MAX30102 driver, revised motion sensing, renewed physical and numerical validation; code 2 is never reused |
 
@@ -414,7 +414,7 @@ operation that starts acquisition, drives the actuator, changes thresholds or ca
 | application API and analytics | REST v1 and WebSocket served from the published contracts, **with ADR-B11 authentication and authorisation (conditions 1-20) in the same milestone, before any operation is served**; session analytics; preferences; notifications | persistence merged |
 | security and adversarial verification | adversarial testing of authentication and authorisation, consent enforcement, export and deletion, encryption at rest (threat model section 3.1), fuzzing of every endpoint, threat-model tests; only then may network exposure be reconsidered | API merged |
 | simulator and frontend handoff | deterministic simulator with the 20 scenarios, simulator profile, generated client types, handoff to the frontend | API contract stable |
-| physical verification (separate approval) | bench connection, compatibility and reconnection on the P1 device, latency and power measurements | hardware safety blockers resolved; explicit approval |
+| physical verification (separate approval) | bench connection, compatibility and reconnection on the P4 device, latency and power measurements | hardware safety blockers resolved; explicit approval |
 
 ## 11. Limitations of this foundation
 

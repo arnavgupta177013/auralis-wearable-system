@@ -157,7 +157,7 @@ class CompatibilityReport(ContractModel):
 
     verdict: Literal["compatible", "incompatible"]
     negotiated: Literal[False] = Field(
-        description="Protocol v1.1 has no negotiation: this is a gateway policy "
+        description="Protocol v1 has no negotiation: this is a gateway policy "
         "assessment of the device's declared identity."
     )
     findings: list[CompatibilityFindingModel]

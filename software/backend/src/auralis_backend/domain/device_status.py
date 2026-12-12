@@ -226,8 +226,8 @@ class EventButton(ContractModel):
 
 
 class Hardware(ContractModel):
-    board: Literal["esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc", "xiao_esp32c3_p1"]
-    hw_revision: Literal["breadboard_v0.3", "generic", "rev_c", "perfboard_p1"]
+    board: Literal["esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc", "xiao_esp32c3_p1", "xiao_esp32c3_p4"]
+    hw_revision: Literal["breadboard_v0.3", "generic", "rev_c", "perfboard_p1", "perfboard_p4"]
     pin_profile: str = Field(max_length=40)
     pins_confirmed: bool = Field(description="Set at build time by configuration; not a physical verification.")
     physical_verification: Literal["not_verified_by_firmware"]

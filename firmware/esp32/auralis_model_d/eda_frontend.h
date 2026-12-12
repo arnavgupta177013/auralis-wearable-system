@@ -14,7 +14,7 @@
  *     the reading with the electrodes open (it removes the ADS1115 input-impedance loading). Unchanged arithmetic
  *     (bit-exact host test).
  *
- *   EDA_TOPOLOGY_SERIES_SENSE (XIAO ESP32-C3 perfboard P1; assembly manual rev P1, 11 Dec 2026, wrist channel):
+ *   EDA_TOPOLOGY_SERIES_SENSE (XIAO ESP32-C3 perfboard P4; assembly manual rev P4, 12 Dec 2026, wrist channel):
  *     EXC (GPIO3, driven to 3V3) -- R_exc 100 kOhm (R3) -- E1 ~ skin ~ E2 = NODE (AIN0, 10 nF to GND)
  *                                                                        -- R_sense 330 kOhm (R4) -- RET (GPIO4, 0 V)
  *     The node sits BETWEEN the skin and the sense resistor. One series current I = V_node / R_sense flows through
@@ -22,8 +22,8 @@
  *         R_skin = R_sense * (V_ref - V_node) / V_node - R_exc,      G_uS = 1e6 / R_skin.
  *     (Independent derivation; it agrees with the assembly manual's equation.) This REPLACES the superseded
  *     provisional "Rev C" assumption of this file (EXC -- 330k -- node -- skin -- 100k -- RET), whose equation
- *     R_skin = R_upper * V/(V_ref - V) - R_lower is wrong for the documented P1 design topology.
- *     Assumptions, each to be checked on the bench (hardware validation guide, P1 EDA procedures):
+ *     R_skin = R_upper * V/(V_ref - V) - R_lower is wrong for the documented P4 design topology.
+ *     Assumptions, each to be checked on the bench (hardware validation guide, P4 EDA procedures):
  *       - V_ref (AIN3) equals the EXC high level: GPIO3 drives 3V3 with negligible drop at <= 7.7 uA, and AIN3 is wired
  *         to the same 3V3 net (manual step P03). A difference shows as a gain error, not as an offset.
  *       - RET is at 0 V: GPIO4 low with negligible offset at <= 7.7 uA. The residual is measured by the zero step
@@ -32,7 +32,7 @@
  *         while AIN0 is sampled (datasheet order of several MOhm), which the zero step cannot see (open electrodes give
  *         V_node = 0 with or without the loading). Nominal 330k / 100k are configured until a known-resistor bench
  *         calibration provides measured effective values.
- *       - The node has settled (30 ms provisional settle, eda_excitation.h; analysis in the P1 integration document).
+ *       - The node has settled (30 ms provisional settle, eda_excitation.h; analysis in the P4 integration document).
  *     Range: node 0 V (open) ... V_ref * R_sense / (R_sense + R_exc) = 2.533 V at 3.3 V (short). A node above that
  *     voltage means a negative computed skin resistance (short, offset error or wiring fault) and is flagged SHORTED;
  *     a node at or above V_ref is physically impossible for this network and flagged OUT_OF_RANGE.
@@ -78,18 +78,18 @@ enum { EDA_TOPOLOGY_FIXED_DIVIDER = 0, EDA_TOPOLOGY_SERIES_SENSE = 1 };
 #define EDA_ADS_CODE_MAX   32767
 #define EDA_ADS_CODE_MIN  (-32768)
 
-/* P1 perfboard nominal values (assembly manual rev P1, R3 / R4, 1 % metal film). Replace by the measured effective
+/* P4 perfboard nominal values (assembly manual rev P4, R3 / R4, 1 % metal film). Replace by the measured effective
    values from the known-resistor bench calibration. */
-#define EDA_P1_R_EXC_OHM       100000.0f
-#define EDA_P1_R_SENSE_OHM     330000.0f
+#define EDA_P4_R_EXC_OHM       100000.0f
+#define EDA_P4_R_SENSE_OHM     330000.0f
 /* Accepted AIN3 reference (the 3V3 rail through the XIAO regulator): 3.3 V +- ~9 %. Outside it the rail, AIN3 wiring
    or the ADS1115 is not plausible and the ratiometric assumption V_ref = EXC level is not trusted. */
-#define EDA_P1_REF_MIN_V       3.0f
-#define EDA_P1_REF_MAX_V       3.6f
+#define EDA_P4_REF_MIN_V       3.0f
+#define EDA_P4_REF_MAX_V       3.6f
 /* Largest open-electrode node offset the zero step accepts: 2 mV = 16 LSB at +-4.096 V. ADS1115 offset (a few LSB)
    plus GPIO4 low-level offset at microamps are far smaller; a larger value means the electrodes touched something,
    leakage, or a RET fault, and the zero step is repeated instead of subtracting it. */
-#define EDA_P1_ZERO_MAX_V      0.002f
+#define EDA_P4_ZERO_MAX_V      0.002f
 
 typedef struct {
     int   topology;              /* EDA_TOPOLOGY_*                                                         */
@@ -112,12 +112,12 @@ static inline void eda_fe_default_config(eda_fe_config *c) {
     c->min_node_conversions = 19;
 }
 
-/* P1 perfboard wrist channel (series-sense), nominal resistors, offset not yet measured. */
-static inline void eda_fe_p1_config(eda_fe_config *c) {
+/* P4 perfboard wrist channel (series-sense), nominal resistors, offset not yet measured. */
+static inline void eda_fe_p4_config(eda_fe_config *c) {
     eda_fe_default_config(c);
     c->topology = EDA_TOPOLOGY_SERIES_SENSE;
-    c->r_series_ohm = EDA_P1_R_SENSE_OHM; c->r_exc_ohm = EDA_P1_R_EXC_OHM;
-    c->ref_min_v = EDA_P1_REF_MIN_V; c->ref_max_v = EDA_P1_REF_MAX_V;
+    c->r_series_ohm = EDA_P4_R_SENSE_OHM; c->r_exc_ohm = EDA_P4_R_EXC_OHM;
+    c->ref_min_v = EDA_P4_REF_MIN_V; c->ref_max_v = EDA_P4_REF_MAX_V;
 }
 
 typedef struct {
@@ -156,7 +156,7 @@ static inline double eda_series_skin_ohm(double v_node, double v_ref, double r_s
 
 /* Zero step acceptance for the series-sense topology: the open-electrode node voltage must be finite and small. */
 static inline int eda_series_zero_acceptable(double v_open) {
-    return isfinite(v_open) && fabs(v_open) <= (double)EDA_P1_ZERO_MAX_V;
+    return isfinite(v_open) && fabs(v_open) <= (double)EDA_P4_ZERO_MAX_V;
 }
 
 static inline int eda_fe_config_valid(const eda_fe_config *c) {
@@ -199,7 +199,7 @@ static inline eda_sample eda_frame_finish(const eda_frame *f, const eda_fe_confi
         return s;
     }
 
-    /* EDA_TOPOLOGY_SERIES_SENSE (P1) - computed in double from the integer frame sum */
+    /* EDA_TOPOLOGY_SERIES_SENSE (P4) - computed in double from the integer frame sum */
     double vref = (double)f->supply_code * (double)AFE_ADS_LSB_V;
     double v = (double)f->node_sum / (double)f->n_node * (double)AFE_ADS_LSB_V - (double)c->node_offset_v;
     if (!(isfinite(vref) && vref >= (double)c->ref_min_v && vref <= (double)c->ref_max_v)) s.invalid |= EDA_INVALID_NO_SUPPLY;

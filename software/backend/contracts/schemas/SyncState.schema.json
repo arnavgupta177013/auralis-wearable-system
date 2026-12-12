@@ -5,7 +5,7 @@
   "properties": {
     "device_history_recoverable": {
       "const": false,
-      "description": "Protocol v1.1 devices do not buffer records while disconnected: intervals without a session are permanent gaps.",
+      "description": "Protocol v1 devices do not buffer records while disconnected: intervals without a session are permanent gaps.",
       "title": "Device History Recoverable",
       "type": "boolean"
     },

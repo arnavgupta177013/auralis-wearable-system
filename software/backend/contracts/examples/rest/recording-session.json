@@ -14,15 +14,15 @@
       "withheld": 21
     }
   },
-  "device_id": "dev_0000000000examplep1dev",
-  "firmware_version": "0.5.0",
+  "device_id": "dev_0000000000examplep4dev",
+  "firmware_version": "0.6.0",
   "first_received_at": "2026-12-01T09:00:00Z",
-  "hardware_line": "perfboard_p1",
+  "hardware_line": "perfboard_p4",
   "last_received_at": "2026-12-01T09:12:00Z",
   "local_utc_offset_minutes": null,
   "model_identity": "D/stepc-1/f52d357a",
   "open": true,
   "origin": "simulated",
-  "protocol_version": "1.1",
+  "protocol_version": "1.2",
   "session_id": "ses_0000000000examplesession"
 }

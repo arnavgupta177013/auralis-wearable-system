@@ -3,8 +3,8 @@
     python firmware/esp32/tools/firmware_build.py                         # XIAO ESP32-C3, both builds + manifest
     python firmware/esp32/tools/firmware_build.py --mode diagnostic
     python firmware/esp32/tools/firmware_build.py --board esp32_devkit    # legacy breadboard board
-    python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p1     # XIAO ESP32-C3 perfboard P1 profile
-    python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p1 --define AURALIS_P1_WIRING_CONFIRMED=1
+    python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p4     # XIAO ESP32-C3 perfboard P4 profile
+    python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p4 --define AURALIS_P4_WIRING_CONFIRMED=1
                                                      # explicit compile-only override: build/custom/<board>,
                                                      # recorded as "explicit_override" in the manifest
     python firmware/esp32/tools/firmware_build.py --ble                   # BLE communication compiled in (AURALIS_BLE_ENABLED=1)
@@ -16,8 +16,10 @@
 Boards (BOARDS below; each with a fully pinned FQBN, every menu option stated):
   xiao_esp32c3   Seeed Studio XIAO ESP32-C3, perfboard prototype           PRIMARY (default)
   esp32_devkit   generic ESP32 Dev Module, breadboard schematic v0.3       legacy, comparison builds only
-  xiao_esp32c3_p1  XIAO ESP32-C3 perfboard P1 (AURALIS_HW_P1=1; assembly manual rev P1): same FQBN as the XIAO;
-                 every P1 output disabled until its confirmation flag is set (board_config.h)
+  xiao_esp32c3_p4  XIAO ESP32-C3 perfboard P4 (AURALIS_HW_P4=1; assembly manual rev P4): same FQBN as the XIAO;
+                 every P4 output disabled until its confirmation flag is set (board_config.h)
+  xiao_esp32c3_p1  RETIRED (perfboard P1, replaced by P4): refused with a migration message; historical builds are
+                 reproducible from commit 3437875.
   xiao_esp32c3_revc  RETIRED (provisional profile with the superseded EDA topology): refused with a migration
                  message; historical builds are reproducible from commit 54f14a0. "Rev C" now names the future
                  custom PCB, which has no firmware profile yet.
@@ -89,20 +91,24 @@ BOARDS = {
         "actuator_macro": "AURALIS_DEVKIT_ACTUATOR_CONFIRMED",
     },
 }
-BOARDS["xiao_esp32c3_p1"] = {
+BOARDS["xiao_esp32c3_p4"] = {
     **BOARDS["xiao_esp32c3"],
-    "label": "Seeed Studio XIAO ESP32-C3, perfboard P1 profile",
-    "role": "current prototype (P1 perfboard assembly manual rev P1, 11 Dec 2026; assembled board not physically confirmed)",
-    "board_defines": ["AURALIS_HW_P1=1"],
-    "actuator_macro": "AURALIS_P1_MOTOR_CONFIRMED",
+    "label": "Seeed Studio XIAO ESP32-C3, perfboard P4 profile",
+    "role": "current prototype (perfboard assembly manual rev P4, 12 Dec 2026; assembled board not physically confirmed)",
+    "board_defines": ["AURALIS_HW_P4=1"],
+    "actuator_macro": "AURALIS_P4_MOTOR_CONFIRMED",
 }
 # Board ids that are no longer built. No alias: a retired id is refused, never silently mapped to another profile.
 RETIRED_BOARDS = {
     "xiao_esp32c3_revc": ("the provisional 'Rev C perfboard' profile is retired: it assumed the superseded EDA topology "
-                          "(EXC-330k-node-skin-100k-RET). Build the P1 perfboard with --board xiao_esp32c3_p1 "
-                          "(AURALIS_P1_* confirmation flags; earlier AURALIS_REVC_* confirmations do not carry over). "
+                          "(EXC-330k-node-skin-100k-RET). Build the P4 perfboard with --board xiao_esp32c3_p4 "
+                          "(AURALIS_P4_* confirmation flags; earlier AURALIS_REVC_* confirmations do not carry over). "
                           "Historical artifacts: check out commit 54f14a0. 'Rev C' now names the future custom PCB, "
                           "which has no firmware profile."),
+    "xiao_esp32c3_p1": ("the perfboard P1 profile is retired: perfboard P4 replaced it (assembly manual rev P4: USB_DET "
+                        "divider 200k / 330k, MPU6500 or MPU6050 module). Build with --board xiao_esp32c3_p4 "
+                        "(AURALIS_P4_* confirmation flags; AURALIS_P1_* confirmations do not carry over and are refused "
+                        "by board_config.h). Historical P1 artifacts: check out commit 3437875."),
 }
 DEFAULT_BOARD = "xiao_esp32c3"
 DEFINE_RE = re.compile(r"^AURALIS_[A-Z0-9_]+=-?\d+$")
@@ -171,21 +177,21 @@ auralis_probe enabled 0
 #endif
 auralis_probe AURALIS_XIAO AURALIS_XIAO_ACTUATOR_CONFIRMED
 auralis_probe AURALIS_DEVKIT AURALIS_DEVKIT_ACTUATOR_CONFIRMED
-auralis_probe AURALIS_P1_MOTOR AURALIS_P1_MOTOR_CONFIRMED
+auralis_probe AURALIS_P4_MOTOR AURALIS_P4_MOTOR_CONFIRMED
 """
 
 # Hardware functions and effective permissions as the firmware is compiled (labels are not macros).
 HARDWARE_PROBE = """#include "board_config.h"
-auralis_hw hw_p1 AURALIS_HW_P1
+auralis_hw hw_p4 AURALIS_HW_P4
 auralis_hw eda_switched AURALIS_EDA_SWITCHED
 auralis_hw wiring_confirmed AURALIS_PINS_CONFIRMED
-auralis_hw eda_excitation AURALIS_P1_EXCITATION_PERMITTED
-auralis_hw finger_eda AURALIS_P1_FINGER_PERMITTED
-auralis_hw power_sense AURALIS_P1_POWER_SENSE
-auralis_hw bench_only AURALIS_P1_BENCH_ONLY
+auralis_hw eda_excitation AURALIS_P4_EXCITATION_PERMITTED
+auralis_hw finger_eda AURALIS_P4_FINGER_PERMITTED
+auralis_hw power_sense AURALIS_P4_POWER_SENSE
+auralis_hw bench_only AURALIS_P4_BENCH_ONLY
 auralis_hw actuator_pwm AURALIS_ACTUATOR_PWM
-auralis_hw motor_pwm_hz AURALIS_P1_MOTOR_PWM_HZ
-auralis_hw motor_duty_permille AURALIS_P1_MOTOR_DUTY_PERMILLE
+auralis_hw motor_pwm_hz AURALIS_P4_MOTOR_PWM_HZ
+auralis_hw motor_duty_permille AURALIS_P4_MOTOR_DUTY_PERMILLE
 auralis_hw pin_eda_exc_w AURALIS_PIN_EDA_EXC_W
 auralis_hw pin_eda_ret_w AURALIS_PIN_EDA_RET_W
 auralis_hw pin_eda_exc_f AURALIS_PIN_EDA_EXC_F
@@ -199,13 +205,44 @@ auralis_hw_s hw_revision AURALIS_HW_REVISION
 """
 HW_INT_RE = re.compile(r"^\s*auralis_hw\s+(\w+)\s+\(*\s*(-?\d+)\s*\)*\s*$", re.M)
 HW_STR_RE = re.compile(r'^\s*auralis_hw_s\s+(\w+)\s+"([^"]*)"\s*$', re.M)
-HW_KEYS = ("hw_p1", "eda_switched", "wiring_confirmed", "eda_excitation", "finger_eda", "power_sense", "bench_only",
+HW_KEYS = ("hw_p4", "eda_switched", "wiring_confirmed", "eda_excitation", "finger_eda", "power_sense", "bench_only",
            "actuator_pwm", "motor_pwm_hz", "motor_duty_permille", "pin_eda_exc_w", "pin_eda_ret_w", "pin_eda_exc_f",
            "pin_eda_ret_f", "pin_vbat", "pin_usb_det", "pin_status_led", "pin_button", "pin_alert")
 
 
-def parse_hardware_probe(text: str) -> dict:
-    """Hardware revision, EDA topology, effective pins and permissions from the preprocessed HARDWARE_PROBE."""
+# What a manifest may say about a configuration. This tool only compiles: it never establishes that a configuration
+# was physically verified on a board or authorised for operation, whatever the confirmation flags say.
+CONFIGURATION_CLASSES = {
+    "compile_only_override": ("confirmation values supplied with --define for a compile check only: NOT physically "
+                              "verified, NOT approved and NOT authorised for hardware operation; never flash this "
+                              "build to operate a board"),
+    "repository_configuration": ("board_config.h as found in the sketch: any confirmation flag set there is an entry "
+                                 "made by the hardware owner; its physical verification and authorisation are "
+                                 "recorded only in the hardware validation evidence, never by this tool"),
+}
+NOT_ESTABLISHED = "not established by this tool (hardware validation guide; hardware owner's authorisation)"
+
+
+def motor_pwm_status(compile_only: bool) -> str:
+    if compile_only:
+        return ("compile-only override values (--define): NOT approved, not measured, NOT authorised for motor "
+                "operation")
+    return ("values entered in board_config.h: approval, physical verification and authorisation are not "
+            "established by this tool (not measured)")
+
+
+def pins_note(pins: dict, compile_only: bool) -> str:
+    if compile_only:
+        return "compile-only override: confirmation values come from --define, not from a confirmed board"
+    if pins.get("confirmed"):
+        return ("confirmed=true is a board_config.h entry by the hardware owner; this tool does not verify the "
+                "wiring")
+    return "confirmed=false: compile-test or schematic configuration, not physically approved"
+
+
+def parse_hardware_probe(text: str, overrides=()) -> dict:
+    """Hardware revision, EDA topology, effective pins and permissions from the preprocessed HARDWARE_PROBE.
+    overrides: the build's --define overrides; when present every reported value is a compile-only override."""
     ints = {k: int(v) for k, v in HW_INT_RE.findall(text)}
     strs = dict(HW_STR_RE.findall(text))
     missing = [k for k in HW_KEYS if k not in ints] + ([] if "hw_revision" in strs else ["hw_revision"])
@@ -214,7 +251,7 @@ def parse_hardware_probe(text: str) -> dict:
     pin = lambda k: ints[k] if ints[k] >= 0 else None
     return {
         "hw_revision": strs["hw_revision"], "eda_topology": "switched" if ints["eda_switched"] else "fixed_divider",
-        "p1_profile": bool(ints["hw_p1"]),
+        "p4_profile": bool(ints["hw_p4"]),
         "eda_conversion": ("series_sense (EXC-100k-skin-node-330k-RET; R_skin = 330k*(Vref-V)/V - 100k)"
                            if ints["eda_switched"] else "fixed_divider (3V3-330k-node-skin-GND)"),
         "permissions": {"pin_map_confirmed": bool(ints["wiring_confirmed"]), "eda_excitation": bool(ints["eda_excitation"]),
@@ -224,11 +261,13 @@ def parse_hardware_probe(text: str) -> dict:
         "effective_pins": {k[4:]: pin(k) for k in HW_KEYS if k.startswith("pin_")},
         "actuator_backend": "none" if ints["pin_alert"] < 0 else ("pwm" if ints["actuator_pwm"] else "gpio"),
         "motor_pwm": ({"frequency_hz": ints["motor_pwm_hz"], "duty_permille": ints["motor_duty_permille"],
-                       "status": "approved values entered in board_config.h (not measured)"}
+                       "source": "compile_only_override" if overrides else "board_config.h",
+                       "status": motor_pwm_status(bool(overrides)),
+                       "physical_verification": "not performed", "authorisation": NOT_ESTABLISHED}
                       if ints["actuator_pwm"] and ints["pin_alert"] >= 0 else None),
-        "finger_eda_acquisition": "disabled (acquisition budget; see the P1 perfboard integration document)",
+        "finger_eda_acquisition": "disabled (acquisition budget; see the P4 perfboard integration document)",
         "basis": "compile-time configuration",
-        "physical_verification": "not performed by this tool (hardware validation guide, P1 perfboard section)",
+        "physical_verification": "not performed by this tool (hardware validation guide, P4 perfboard section)",
     }
 
 
@@ -253,7 +292,7 @@ def actuator_config(mode: str, pins: dict, probe: dict) -> dict:
             "basis": "compile-time configuration", "physical_verification": "not performed by this tool"}
 
 
-def actuator_state(mode: str, pins: dict, probe: dict) -> str:
+def actuator_state(mode: str, pins: dict, probe: dict, compile_only: bool = False) -> str:
     c = actuator_config(mode, pins, probe)
     gpio, macro = c["gpio"], probe["macro"]
     if gpio is None:
@@ -263,8 +302,9 @@ def actuator_state(mode: str, pins: dict, probe: dict) -> str:
     if not c["firmware_may_drive"]:
         why = f"{macro}=0" if not probe["confirmed"] else "pin wiring not confirmed"
         return f"disabled: GPIO{gpio} held LOW ({why})"
-    return (f"permitted by compile-time configuration ({macro}=1): GPIO{gpio} may be driven for valid-window alerts; "
-            "physical wiring and electrical safety not verified")
+    origin = "compile-only override, NOT authorised for operation" if compile_only else "board_config.h entry"
+    return (f"permitted by compile-time configuration ({macro}=1, {origin}): GPIO{gpio} may be driven for "
+            "valid-window alerts; physical wiring and electrical safety not verified")
 
 
 def source_files(sketch: Path = SKETCH) -> list:
@@ -456,8 +496,8 @@ def actuator_probe(gxx: Path, board_macro: str, board: str, defines=(), mode: st
     return parse_actuator_probe(_preprocess(gxx, board_macro, ACTUATOR_PROBE, defines, mode), board)
 
 
-def hardware_probe(gxx: Path, board_macro: str, defines=(), mode: str = "normal") -> dict:
-    return parse_hardware_probe(_preprocess(gxx, board_macro, HARDWARE_PROBE, defines, mode))
+def hardware_probe(gxx: Path, board_macro: str, defines=(), mode: str = "normal", overrides=()) -> dict:
+    return parse_hardware_probe(_preprocess(gxx, board_macro, HARDWARE_PROBE, defines, mode), overrides)
 
 
 def nm_model_symbols(gcc: Path, elf: Path) -> dict:
@@ -507,7 +547,7 @@ def compile_mode(cli, config, board, mode, digest32, pins, probe, clean=False, e
     res = {"mode": mode, "defines": build_defines(mode, digest32, defines), "clean": clean, "source_date_epoch": epoch,
            "returncode": r.returncode,
            "warnings": len(warnings), "warning_classes": classify_warnings(warnings), "warning_lines": warnings[:50], **parse_sizes(text),
-           "actuator": actuator_state(mode, pins, probe), "actuator_config": actuator_config(mode, pins, probe)}
+           "actuator": actuator_state(mode, pins, probe, custom), "actuator_config": actuator_config(mode, pins, probe)}
     if r.returncode != 0:
         res["error_tail"] = text[-4000:]
         return res
@@ -589,12 +629,15 @@ def main(argv=None) -> int:
         "firmware": {"name": "auralis_model_d", "version": firmware_version((SKETCH / "firmware_identity.h").read_text(encoding="utf-8"))},
         "board": {"id": a.board, "label": bdef["label"], "role": bdef["role"], "fqbn": fqbn(a.board),
                   "architecture": bdef["architecture"], "serial": bdef["serial"], "arduino_macro": board_macro},
-        "pins": {**pins, "note": "confirmed=false: compile-test or schematic configuration, not physically approved"},
-        "configuration": {"kind": "explicit_override" if custom else "default", "board_defines": board_defines(a.board),
-                          "overrides": list(a.define),
+        "pins": {**pins, "note": pins_note(pins, custom)},
+        "configuration": {"kind": "explicit_override" if custom else "default",
+                          "class": "compile_only_override" if custom else "repository_configuration",
+                          "meaning": CONFIGURATION_CLASSES["compile_only_override" if custom else "repository_configuration"],
+                          "physical_verification": "not performed by this tool", "authorisation": NOT_ESTABLISHED,
+                          "board_defines": board_defines(a.board), "overrides": list(a.define),
                           "note": "explicit overrides are compile-only checks; they confirm no hardware"},
         "communication": ble_configuration(a.ble, (SKETCH / "ble_protocol.h").read_text(encoding="utf-8"), tc.get("core_version")),
-        "hardware": hardware_probe(gxx, board_macro, defines, pmode),
+        "hardware": hardware_probe(gxx, board_macro, defines, pmode, a.define),
         "source_digest": digest, "source_digest32": digest32, "source_files": per_file,
         "model": {"config": "D", "features": ["hr_mean", "eda_slope_rel", "scr_count_rel"], "window_s": 30, "step_s": 5,
                   "fs_bvp_hz": 64, "fs_eda_hz": 4, "arithmetic": "float32", "smoothing": "4 of 5",
@@ -621,7 +664,7 @@ def main(argv=None) -> int:
         b = compile_mode(cli, config, a.board, mode, digest32, pins, mprobe, a.clean, epoch, defines, custom, a.ble)
         if b["returncode"] == 0:
             b["model_symbols"] = nm_model_symbols(gcc, build_dir(a.board, mode, custom, a.ble) / "auralis_model_d.ino.elf")
-        b["hardware"] = hardware_probe(gxx, board_macro, defines, mode)
+        b["hardware"] = hardware_probe(gxx, board_macro, defines, mode, a.define)
         manifest["builds"][mode] = b
         state = "OK" if b["returncode"] == 0 and b["warnings"] == 0 else "FAILED"
         ok &= state == "OK"

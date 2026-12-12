@@ -5,11 +5,11 @@
   "findings": [
     {
       "code": "pin_profile_provisional",
-      "detail": "pin profile 'perfboard_p1_provisional' is not a confirmed wiring",
+      "detail": "pin profile 'perfboard_p4_provisional' is not a confirmed wiring",
       "severity": "warning"
     }
   ],
-  "hardware_line": "perfboard_p1",
+  "hardware_line": "perfboard_p4",
   "negotiated": false,
   "physical_verification": "not_verified",
   "verdict": "compatible"

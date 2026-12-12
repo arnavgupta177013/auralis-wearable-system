@@ -1,9 +1,9 @@
 {
   "change_cursor": "c0000000000000001234",
-  "device_id": "dev_0000000000examplep1dev",
+  "device_id": "dev_0000000000examplep4dev",
   "live": {
     "connection_state": "streaming",
-    "device_id": "dev_0000000000examplep1dev",
+    "device_id": "dev_0000000000examplep4dev",
     "inference": {
       "alert": {
         "actuator_requested": false,
@@ -155,7 +155,7 @@
   "seq": 2,
   "sync": {
     "device_history_recoverable": false,
-    "device_id": "dev_0000000000examplep1dev",
+    "device_id": "dev_0000000000examplep4dev",
     "gateway_persistence": "durable",
     "last_admitted_at": "2026-12-01T09:12:00Z",
     "last_change_cursor": "c0000000000000001234",

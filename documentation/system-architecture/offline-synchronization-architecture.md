@@ -86,12 +86,12 @@ the frontend's acknowledged cursor. Outside that boundary, losses are measured a
 
 ## 6. Batched or compressed transfer
 
-**Not adopted for P1.** One inference window every 5 s is a few hundred bytes. The calculated BLE budget in the
+**Not adopted for P4.** One inference window every 5 s is a few hundred bytes. The calculated BLE budget in the
 protocol document leaves large headroom, and batching would delay the live view and need a new message type (a
 wire change requiring approval). On the gateway → frontend side, `ChangeFeed` already batches up to 500 changes
 per page, and HTTP compression can be added without a contract change.
 
-## 7. Proposed later work: device-side buffering (not approved, not planned for P1)
+## 7. Proposed later work: device-side buffering (not approved, not planned for P4)
 
 Persistent on-device buffering would make history recoverable. It needs, before any implementation:
 
