@@ -1,0 +1,76 @@
+{
+  "$defs": {
+    "ComponentReadiness": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "title": "Detail",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "required": {
+          "description": "Whether overall readiness depends on this component.",
+          "title": "Required",
+          "type": "boolean"
+        },
+        "status": {
+          "$ref": "#/$defs/ComponentStatusName"
+        }
+      },
+      "required": [
+        "name",
+        "status",
+        "required",
+        "detail"
+      ],
+      "title": "ComponentReadiness",
+      "type": "object"
+    },
+    "ComponentStatusName": {
+      "enum": [
+        "ready",
+        "not_ready",
+        "not_implemented",
+        "disabled"
+      ],
+      "title": "ComponentStatusName",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "application_api": {
+      "const": "not_available",
+      "description": "This release serves no device, session or physiological data endpoints.",
+      "title": "Application Api",
+      "type": "string"
+    },
+    "components": {
+      "description": "Every backend component, including planned ones (status not_implemented). A planned component is never reported ready.",
+      "items": {
+        "$ref": "#/$defs/ComponentReadiness"
+      },
+      "title": "Components",
+      "type": "array"
+    },
+    "status": {
+      "enum": [
+        "ready",
+        "not_ready"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "status",
+    "components",
+    "application_api"
+  ],
+  "title": "ReadinessResponse",
+  "type": "object"
+}

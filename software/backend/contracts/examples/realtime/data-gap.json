@@ -1,0 +1,22 @@
+{
+  "change_cursor": "c0000000000000001236",
+  "device_id": "dev_0000000000examplep1dev",
+  "gap": {
+    "boot_generation": 0,
+    "boot_id": "b0071d01",
+    "connection_id": "con_00000000000000000000ex01",
+    "detail": "the device had no session",
+    "detected_at": "2026-12-01T09:12:00Z",
+    "device_duration_ms": 45000,
+    "first_missing_seq": null,
+    "interval": null,
+    "kind": "disconnected_interval",
+    "last_missing_seq": null,
+    "record_type": null,
+    "records_missing": null
+  },
+  "sent_at": "2026-12-01T09:12:00Z",
+  "seq": 5,
+  "type": "data_gap",
+  "v": 1
+}

@@ -1,0 +1,4115 @@
+{
+  "asyncapi": "3.0.0",
+  "channels": {
+    "realtime": {
+      "address": "/api/v1/ws",
+      "bindings": {
+        "ws": {
+          "query": {
+            "properties": {
+              "ticket": {
+                "pattern": "^[A-Za-z0-9_-]{32,64}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ticket"
+            ],
+            "type": "object"
+          }
+        }
+      },
+      "messages": {
+        "Closing": {
+          "$ref": "#/components/messages/Closing"
+        },
+        "Coalesced": {
+          "$ref": "#/components/messages/Coalesced"
+        },
+        "CompatibilityAssessed": {
+          "$ref": "#/components/messages/CompatibilityAssessed"
+        },
+        "ConnectionStateChanged": {
+          "$ref": "#/components/messages/ConnectionStateChanged"
+        },
+        "DeviceEventAdmitted": {
+          "$ref": "#/components/messages/DeviceEventAdmitted"
+        },
+        "DeviceStatusAdmitted": {
+          "$ref": "#/components/messages/DeviceStatusAdmitted"
+        },
+        "FreshnessChanged": {
+          "$ref": "#/components/messages/FreshnessChanged"
+        },
+        "GapDetected": {
+          "$ref": "#/components/messages/GapDetected"
+        },
+        "Heartbeat": {
+          "$ref": "#/components/messages/Heartbeat"
+        },
+        "InferenceWindowAdmitted": {
+          "$ref": "#/components/messages/InferenceWindowAdmitted"
+        },
+        "LinkDiagnosticsAdmitted": {
+          "$ref": "#/components/messages/LinkDiagnosticsAdmitted"
+        },
+        "Ping": {
+          "$ref": "#/components/messages/Ping"
+        },
+        "Pong": {
+          "$ref": "#/components/messages/Pong"
+        },
+        "RealtimeError": {
+          "$ref": "#/components/messages/RealtimeError"
+        },
+        "ResyncRequired": {
+          "$ref": "#/components/messages/ResyncRequired"
+        },
+        "Snapshot": {
+          "$ref": "#/components/messages/Snapshot"
+        },
+        "Subscribe": {
+          "$ref": "#/components/messages/Subscribe"
+        },
+        "Subscribed": {
+          "$ref": "#/components/messages/Subscribed"
+        },
+        "SyncChanged": {
+          "$ref": "#/components/messages/SyncChanged"
+        },
+        "Unsubscribe": {
+          "$ref": "#/components/messages/Unsubscribe"
+        },
+        "Welcome": {
+          "$ref": "#/components/messages/Welcome"
+        }
+      }
+    }
+  },
+  "components": {
+    "messages": {
+      "Closing": {
+        "contentType": "application/json",
+        "name": "closing",
+        "payload": {
+          "$ref": "#/components/schemas/Closing"
+        },
+        "summary": "Closing",
+        "title": "Closing"
+      },
+      "Coalesced": {
+        "contentType": "application/json",
+        "name": "coalesced",
+        "payload": {
+          "$ref": "#/components/schemas/Coalesced"
+        },
+        "summary": "Latest-value messages were coalesced because the client fell behind (count per stream).",
+        "title": "Coalesced"
+      },
+      "CompatibilityAssessed": {
+        "contentType": "application/json",
+        "name": "compatibility_assessed",
+        "payload": {
+          "$ref": "#/components/schemas/CompatibilityAssessed"
+        },
+        "summary": "CompatibilityAssessed",
+        "title": "CompatibilityAssessed"
+      },
+      "ConnectionStateChanged": {
+        "contentType": "application/json",
+        "name": "connection_state_changed",
+        "payload": {
+          "$ref": "#/components/schemas/ConnectionStateChanged"
+        },
+        "summary": "ConnectionStateChanged",
+        "title": "ConnectionStateChanged"
+      },
+      "DeviceEventAdmitted": {
+        "contentType": "application/json",
+        "name": "device_event",
+        "payload": {
+          "$ref": "#/components/schemas/DeviceEventAdmitted"
+        },
+        "summary": "DeviceEventAdmitted",
+        "title": "DeviceEventAdmitted"
+      },
+      "DeviceStatusAdmitted": {
+        "contentType": "application/json",
+        "name": "device_status",
+        "payload": {
+          "$ref": "#/components/schemas/DeviceStatusAdmitted"
+        },
+        "summary": "DeviceStatusAdmitted",
+        "title": "DeviceStatusAdmitted"
+      },
+      "FreshnessChanged": {
+        "contentType": "application/json",
+        "name": "freshness_changed",
+        "payload": {
+          "$ref": "#/components/schemas/FreshnessChanged"
+        },
+        "summary": "A stream became stale or unavailable (no new record within its freshness limit), or current again.",
+        "title": "FreshnessChanged"
+      },
+      "GapDetected": {
+        "contentType": "application/json",
+        "name": "data_gap",
+        "payload": {
+          "$ref": "#/components/schemas/GapDetected"
+        },
+        "summary": "GapDetected",
+        "title": "GapDetected"
+      },
+      "Heartbeat": {
+        "contentType": "application/json",
+        "name": "heartbeat",
+        "payload": {
+          "$ref": "#/components/schemas/Heartbeat"
+        },
+        "summary": "Heartbeat",
+        "title": "Heartbeat"
+      },
+      "InferenceWindowAdmitted": {
+        "contentType": "application/json",
+        "name": "inference_window",
+        "payload": {
+          "$ref": "#/components/schemas/InferenceWindowAdmitted"
+        },
+        "summary": "InferenceWindowAdmitted",
+        "title": "InferenceWindowAdmitted"
+      },
+      "LinkDiagnosticsAdmitted": {
+        "contentType": "application/json",
+        "name": "link_diagnostics",
+        "payload": {
+          "$ref": "#/components/schemas/LinkDiagnosticsAdmitted"
+        },
+        "summary": "LinkDiagnosticsAdmitted",
+        "title": "LinkDiagnosticsAdmitted"
+      },
+      "Ping": {
+        "contentType": "application/json",
+        "name": "ping",
+        "payload": {
+          "$ref": "#/components/schemas/Ping"
+        },
+        "summary": "Ping",
+        "title": "Ping"
+      },
+      "Pong": {
+        "contentType": "application/json",
+        "name": "pong",
+        "payload": {
+          "$ref": "#/components/schemas/Pong"
+        },
+        "summary": "Pong",
+        "title": "Pong"
+      },
+      "RealtimeError": {
+        "contentType": "application/json",
+        "name": "error",
+        "payload": {
+          "$ref": "#/components/schemas/RealtimeError"
+        },
+        "summary": "RealtimeError",
+        "title": "RealtimeError"
+      },
+      "ResyncRequired": {
+        "contentType": "application/json",
+        "name": "resync_required",
+        "payload": {
+          "$ref": "#/components/schemas/ResyncRequired"
+        },
+        "summary": "ResyncRequired",
+        "title": "ResyncRequired"
+      },
+      "Snapshot": {
+        "contentType": "application/json",
+        "name": "snapshot",
+        "payload": {
+          "$ref": "#/components/schemas/Snapshot"
+        },
+        "summary": "Snapshot",
+        "title": "Snapshot"
+      },
+      "Subscribe": {
+        "contentType": "application/json",
+        "name": "subscribe",
+        "payload": {
+          "$ref": "#/components/schemas/Subscribe"
+        },
+        "summary": "Subscribe",
+        "title": "Subscribe"
+      },
+      "Subscribed": {
+        "contentType": "application/json",
+        "name": "subscribed",
+        "payload": {
+          "$ref": "#/components/schemas/Subscribed"
+        },
+        "summary": "Subscribed",
+        "title": "Subscribed"
+      },
+      "SyncChanged": {
+        "contentType": "application/json",
+        "name": "sync_changed",
+        "payload": {
+          "$ref": "#/components/schemas/SyncChanged"
+        },
+        "summary": "SyncChanged",
+        "title": "SyncChanged"
+      },
+      "Unsubscribe": {
+        "contentType": "application/json",
+        "name": "unsubscribe",
+        "payload": {
+          "$ref": "#/components/schemas/Unsubscribe"
+        },
+        "summary": "Unsubscribe",
+        "title": "Unsubscribe"
+      },
+      "Welcome": {
+        "contentType": "application/json",
+        "name": "welcome",
+        "payload": {
+          "$ref": "#/components/schemas/Welcome"
+        },
+        "summary": "Welcome",
+        "title": "Welcome"
+      }
+    },
+    "schemas": {
+      "Actuator": {
+        "additionalProperties": false,
+        "properties": {
+          "backend": {
+            "enum": [
+              "none",
+              "gpio",
+              "pwm"
+            ],
+            "title": "Backend",
+            "type": "string"
+          },
+          "cap_trips": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Cap Trips",
+            "type": "integer"
+          },
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "fault": {
+            "enum": [
+              "none",
+              "timer_create",
+              "timer_start",
+              "timer_stop",
+              "output_init"
+            ],
+            "title": "Fault",
+            "type": "string"
+          },
+          "output_basis": {
+            "const": "commanded_not_measured",
+            "title": "Output Basis",
+            "type": "string"
+          },
+          "stale_callbacks": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Stale Callbacks",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "backend",
+          "configured",
+          "fault",
+          "cap_trips",
+          "stale_callbacks",
+          "output_basis"
+        ],
+        "title": "Actuator",
+        "type": "object"
+      },
+      "ActuatorFaultRaised": {
+        "additionalProperties": false,
+        "properties": {
+          "fault": {
+            "enum": [
+              "none",
+              "timer_create",
+              "timer_start",
+              "timer_stop",
+              "output_init"
+            ],
+            "title": "Fault",
+            "type": "string"
+          },
+          "kind": {
+            "const": "actuator_fault",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "fault"
+        ],
+        "title": "ActuatorFaultRaised",
+        "type": "object"
+      },
+      "AlertManager": {
+        "additionalProperties": false,
+        "properties": {
+          "activations": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Activations",
+            "type": "integer"
+          },
+          "actuator_commanded": {
+            "description": "The device's actuator command (not a measured vibration).",
+            "title": "Actuator Commanded",
+            "type": "boolean"
+          },
+          "actuator_permitted": {
+            "title": "Actuator Permitted",
+            "type": "boolean"
+          },
+          "budget_exhausted": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Budget Exhausted",
+            "type": "integer"
+          },
+          "cooldown_remaining_ms": {
+            "anyOf": [
+              {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Present exactly in cooldown.",
+            "title": "Cooldown Remaining Ms"
+          },
+          "dismissals": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Dismissals",
+            "type": "integer"
+          },
+          "ended": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Ended",
+            "type": "integer"
+          },
+          "fault_inhibitions": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Fault Inhibitions",
+            "type": "integer"
+          },
+          "fresh_valid_windows": {
+            "maximum": 255,
+            "minimum": 0,
+            "title": "Fresh Valid Windows",
+            "type": "integer"
+          },
+          "inhibit": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Inhibit",
+            "type": "array"
+          },
+          "inhibit_raw": {
+            "maximum": 65535,
+            "minimum": 0,
+            "title": "Inhibit Raw",
+            "type": "integer"
+          },
+          "max_on_trips": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Max On Trips",
+            "type": "integer"
+          },
+          "policy_output": {
+            "title": "Policy Output",
+            "type": "boolean"
+          },
+          "rate_limited": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Rate Limited",
+            "type": "integer"
+          },
+          "started": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Started",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "idle",
+              "active",
+              "inhibited",
+              "dismissed",
+              "cooldown"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "inhibit",
+          "inhibit_raw",
+          "actuator_permitted",
+          "policy_output",
+          "actuator_commanded",
+          "cooldown_remaining_ms",
+          "fresh_valid_windows",
+          "started",
+          "ended",
+          "dismissals",
+          "rate_limited",
+          "budget_exhausted",
+          "fault_inhibitions",
+          "activations",
+          "max_on_trips"
+        ],
+        "title": "AlertManager",
+        "type": "object"
+      },
+      "AlertStateChanged": {
+        "additionalProperties": false,
+        "properties": {
+          "from_state": {
+            "enum": [
+              "idle",
+              "active",
+              "inhibited",
+              "dismissed",
+              "cooldown"
+            ],
+            "title": "From State",
+            "type": "string"
+          },
+          "kind": {
+            "const": "alert_state",
+            "title": "Kind",
+            "type": "string"
+          },
+          "to_state": {
+            "enum": [
+              "idle",
+              "active",
+              "inhibited",
+              "dismissed",
+              "cooldown"
+            ],
+            "title": "To State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "from_state",
+          "to_state"
+        ],
+        "title": "AlertStateChanged",
+        "type": "object"
+      },
+      "BootTransition": {
+        "description": "How a newly assessed connection relates to the previous one on the same device link.",
+        "enum": [
+          "first_connection",
+          "same_boot_reconnect",
+          "device_rebooted",
+          "firmware_changed",
+          "hardware_identity_changed"
+        ],
+        "title": "BootTransition",
+        "type": "string"
+      },
+      "ButtonMarker": {
+        "additionalProperties": false,
+        "properties": {
+          "button_seq": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Button Seq",
+            "type": "integer"
+          },
+          "kind": {
+            "const": "button",
+            "title": "Kind",
+            "type": "string"
+          },
+          "press": {
+            "description": "True for a press, false for a release.",
+            "title": "Press",
+            "type": "boolean"
+          },
+          "semantics": {
+            "const": "generic_marker_no_command",
+            "default": "generic_marker_no_command",
+            "title": "Semantics",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "press",
+          "button_seq"
+        ],
+        "title": "ButtonMarker",
+        "type": "object"
+      },
+      "Calibration": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Accepted",
+            "type": "integer"
+          },
+          "interrupted": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Interrupted",
+            "type": "integer"
+          },
+          "invalidations": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Invalidations",
+            "type": "integer"
+          },
+          "last_invalidation": {
+            "enum": [
+              "none",
+              "manual_request",
+              "prolonged_eda_loss",
+              "pipeline_restart",
+              "latch_cleared"
+            ],
+            "title": "Last Invalidation",
+            "type": "string"
+          },
+          "last_outcome": {
+            "enum": [
+              "none",
+              "accepted",
+              "rejected",
+              "interrupted"
+            ],
+            "title": "Last Outcome",
+            "type": "string"
+          },
+          "last_rejection_flags_raw": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Last Rejection Flags Raw",
+            "type": "integer"
+          },
+          "progress_permille": {
+            "anyOf": [
+              {
+                "maximum": 1000,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when no calibration is running.",
+            "title": "Progress Permille"
+          },
+          "recal_requests": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Recal Requests",
+            "type": "integer"
+          },
+          "rejected": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Rejected",
+            "type": "integer"
+          },
+          "valid": {
+            "title": "Valid",
+            "type": "boolean"
+          },
+          "warmup_permille": {
+            "maximum": 1000,
+            "minimum": 0,
+            "title": "Warmup Permille",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "valid",
+          "progress_permille",
+          "warmup_permille",
+          "last_outcome",
+          "last_rejection_flags_raw",
+          "last_invalidation",
+          "accepted",
+          "rejected",
+          "interrupted",
+          "invalidations",
+          "recal_requests"
+        ],
+        "title": "Calibration",
+        "type": "object"
+      },
+      "CalibrationFinished": {
+        "additionalProperties": false,
+        "properties": {
+          "flags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Flags",
+            "type": "array"
+          },
+          "kind": {
+            "const": "calibration",
+            "title": "Kind",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "none",
+              "accepted",
+              "rejected",
+              "interrupted"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "outcome",
+          "flags"
+        ],
+        "title": "CalibrationFinished",
+        "type": "object"
+      },
+      "CalibrationInvalidated": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "calibration_invalidated",
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "none",
+              "manual_request",
+              "prolonged_eda_loss",
+              "pipeline_restart",
+              "latch_cleared"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "reason"
+        ],
+        "title": "CalibrationInvalidated",
+        "type": "object"
+      },
+      "CalibrationState": {
+        "enum": [
+          "none",
+          "in_progress",
+          "valid",
+          "rejected"
+        ],
+        "title": "CalibrationState",
+        "type": "string"
+      },
+      "CalibrationSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "flags": {
+            "description": "Names of the flags_raw bits (rejection reasons and warnings).",
+            "items": {
+              "type": "string"
+            },
+            "title": "Flags",
+            "type": "array"
+          },
+          "flags_raw": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Flags Raw",
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/CalibrationState"
+          }
+        },
+        "required": [
+          "state",
+          "flags",
+          "flags_raw"
+        ],
+        "title": "CalibrationSummary",
+        "type": "object"
+      },
+      "Closing": {
+        "additionalProperties": false,
+        "properties": {
+          "close_code": {
+            "title": "Close Code",
+            "type": "integer"
+          },
+          "reason": {
+            "enum": [
+              "server_shutdown",
+              "slow_consumer",
+              "unauthenticated",
+              "forbidden",
+              "idle",
+              "protocol_error"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "sent_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Sent At",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Per-connection message sequence, from 1, without gaps.",
+            "minimum": 1,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "type": {
+            "const": "closing",
+            "default": "closing",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "sent_at",
+          "close_code",
+          "reason"
+        ],
+        "title": "Closing",
+        "type": "object"
+      },
+      "Coalesced": {
+        "additionalProperties": false,
+        "description": "Latest-value messages were coalesced because the client fell behind (count per stream).",
+        "properties": {
+          "device_id": {
+            "pattern": "^dev_[0-9a-z]{20,40}$",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "dropped": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "inference_window",
+                "device_status",
+                "link_diagnostics"
+              ]
+            },
+            "title": "Dropped",
+            "type": "object"
+          },
+          "sent_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Sent At",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Per-connection message sequence, from 1, without gaps.",
+            "minimum": 1,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "type": {
+            "const": "coalesced",
+            "default": "coalesced",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "sent_at",
+          "device_id",
+          "dropped"
+        ],
+        "title": "Coalesced",
+        "type": "object"
+      },
+      "CompatibilityAssessed": {
+        "additionalProperties": false,
+        "properties": {
+          "device_id": {
+            "pattern": "^dev_[0-9a-z]{20,40}$",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "report": {
+            "$ref": "#/components/schemas/CompatibilityReport"
+          },
+          "sent_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Sent At",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Per-connection message sequence, from 1, without gaps.",
+            "minimum": 1,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "type": {
+            "const": "compatibility_assessed",
+            "default": "compatibility_assessed",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "sent_at",
+          "device_id",
+          "report"
+        ],
+        "title": "CompatibilityAssessed",
+        "type": "object"
+      },
+      "CompatibilityFindingModel": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "pattern": "^[a-z_]+$",
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "rejection",
+              "warning"
+            ],
+            "title": "Severity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "severity",
+          "detail"
+        ],
+        "title": "CompatibilityFindingModel",
+        "type": "object"
+      },
+      "CompatibilityReport": {
+        "additionalProperties": false,
+        "description": "Application-visible result of the compatibility assessment of one connection.",
+        "properties": {
+          "assessed_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Assessed At",
+            "type": "string"
+          },
+          "boot_transition": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BootTransition"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "data_origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataOrigin"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/CompatibilityFindingModel"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "hardware_line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hardware Line"
+          },
+          "negotiated": {
+            "const": false,
+            "description": "Protocol v1.1 has no negotiation: this is a gateway policy assessment of the device's declared identity.",
+            "title": "Negotiated",
+            "type": "boolean"
+          },
+          "physical_verification": {
+            "const": "not_verified",
+            "title": "Physical Verification",
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "compatible",
+              "incompatible"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict",
+          "negotiated",
+          "findings",
+          "hardware_line",
+          "data_origin",
+          "physical_verification",
+          "boot_transition",
+          "assessed_at"
+        ],
+        "title": "CompatibilityReport",
+        "type": "object"
+      },
+      "ConnectionState": {
+        "description": "Gateway view of one device link (ble-session-compatibility.md, \"Session states\").",
+        "enum": [
+          "discovered",
+          "connecting",
+          "compatibility_checking",
+          "compatible",
+          "streaming",
+          "incompatible",
+          "reconnecting",
+          "disconnected",
+          "faulted"
+        ],
+        "title": "ConnectionState",
+        "type": "string"
+      },
+      "ConnectionStateChanged": {
+        "additionalProperties": false,
+        "properties": {
+          "device_id": {
+            "pattern": "^dev_[0-9a-z]{20,40}$",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "from_state": {
+            "$ref": "#/components/schemas/ConnectionState"
+          },
+          "reason": {
+            "maxLength": 200,
+            "title": "Reason",
+            "type": "string"
+          },
+          "sent_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Sent At",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Per-connection message sequence, from 1, without gaps.",
+            "minimum": 1,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "to_state": {
+            "$ref": "#/components/schemas/ConnectionState"
+          },
+          "type": {
+            "const": "connection_state_changed",
+            "default": "connection_state_changed",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "sent_at",
+          "device_id",
+          "from_state",
+          "to_state",
+          "reason"
+        ],
+        "title": "ConnectionStateChanged",
+        "type": "object"
+      },
+      "DataGap": {
+        "additionalProperties": false,
+        "description": "An interval or count of data that the gateway did not observe. Gaps are never filled or interpolated.",
+        "properties": {
+          "boot_generation": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Boot generation of boot_id (RecordProvenance); null when boot_id is null.",
+            "title": "Boot Generation"
+          },
+          "boot_id": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{8}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boot Id"
+          },
+          "connection_id": {
+            "anyOf": [
+              {
+                "pattern": "^con_[0-9a-z]{8,40}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Connection Id"
+          },
+          "detail": {
+            "maxLength": 200,
+            "title": "Detail",
+            "type": "string"
+          },
+          "detected_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Detected At",
+            "type": "string"
+          },
+          "device_duration_ms": {
+            "anyOf": [
+              {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Device-reported duration, when known.",
+            "title": "Device Duration Ms"
+          },
+          "first_missing_seq": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "First Missing Seq"
+          },
+          "interval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TimeEstimate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "UTC bounds of the gap, when derivable."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/GapKind"
+          },
+          "last_missing_seq": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Last Missing Seq"
+          },
+          "record_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecordType"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "records_missing": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Count of missing records when known; null if unknown.",
+            "title": "Records Missing"
+          }
+        },
+        "required": [
+          "kind",
+          "boot_id",
+          "records_missing",
+          "detected_at",
+          "detail"
+        ],
+        "title": "DataGap",
+        "type": "object"
+      },
+      "DataOrigin": {
+        "description": "Where a record comes from. Stored, queried, exported and displayed separately; never mixed.",
+        "enum": [
+          "device_live",
+          "device_synthetic",
+          "simulated"
+        ],
+        "title": "DataOrigin",
+        "type": "string"
+      },
+      "Decision": {
+        "additionalProperties": false,
+        "properties": {
+          "smoothed_alert": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "4-of-5 smoothed decision; null unless valid.",
+            "title": "Smoothed Alert"
+          },
+          "window_alert": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Window decision (logit >= threshold); null unless valid.",
+            "title": "Window Alert"
+          }
+        },
+        "required": [
+          "window_alert",
+          "smoothed_alert"
+        ],
+        "title": "Decision",
+        "type": "object"
+      },
+      "DeviceEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "event_device_ms": {
+            "description": "Device monotonic time of the transition, ms since boot.",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Event Device Ms",
+            "type": "integer"
+          },
+          "event_seq": {
+            "description": "Event counter since boot (identity within a boot).",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Event Seq",
+            "type": "integer"
+          },
+          "payload": {
+            "discriminator": {
+              "mapping": {
+                "actuator_fault": "#/components/schemas/ActuatorFaultRaised",
+                "alert_state": "#/components/schemas/AlertStateChanged",
+                "button": "#/components/schemas/ButtonMarker",
+                "calibration": "#/components/schemas/CalibrationFinished",
+                "calibration_invalidated": "#/components/schemas/CalibrationInvalidated",
+                "faults": "#/components/schemas/FaultsChanged",
+                "power_interlock": "#/components/schemas/PowerInterlockChanged",
+                "reliability_state": "#/components/schemas/ReliabilityStateChanged"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReliabilityStateChanged"
+              },
+              {
+                "$ref": "#/components/schemas/AlertStateChanged"
+              },
+              {
+                "$ref": "#/components/schemas/FaultsChanged"
+              },
+              {
+                "$ref": "#/components/schemas/CalibrationFinished"
+              },
+              {
+                "$ref": "#/components/schemas/CalibrationInvalidated"
+              },
+              {
+                "$ref": "#/components/schemas/PowerInterlockChanged"
+              },
+              {
+                "$ref": "#/components/schemas/ButtonMarker"
+              },
+              {
+                "$ref": "#/components/schemas/ActuatorFaultRaised"
+              }
+            ],
+            "title": "Payload"
+          }
+        },
+        "required": [
+          "event_seq",
+          "event_device_ms",
+          "payload"
+        ],
+        "title": "DeviceEvent",
+        "type": "object"
+      },
+      "DeviceEventAdmitted": {
+        "additionalProperties": false,
+        "properties": {
+          "change_cursor": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_-]{16,128}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Cursor"
+          },
+          "device_id": {
+            "pattern": "^dev_[0-9a-z]{20,40}$",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "record": {
+            "$ref": "#/components/schemas/DeviceEventRecord"
+          },
+          "sent_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Sent At",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Per-connection message sequence, from 1, without gaps.",
+            "minimum": 1,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "type": {
+            "const": "device_event",
+            "default": "device_event",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "sent_at",
+          "device_id",
+          "change_cursor",
+          "record"
+        ],
+        "title": "DeviceEventAdmitted",
+        "type": "object"
+      },
+      "DeviceEventRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "event": {
+            "$ref": "#/components/schemas/DeviceEvent"
+          },
+          "occurred": {
+            "$ref": "#/components/schemas/TimeEstimate",
+            "description": "UTC bounds of the transition; earliest is null when the device's queueing delay is unbounded."
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/RecordProvenance"
+          },
+          "record": {
+            "const": "device_event",
+            "default": "device_event",
+            "title": "Record",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provenance",
+          "event",
+          "occurred"
+        ],
+        "title": "DeviceEventRecord",
+        "type": "object"
+      },
+      "DeviceStatus": {
+        "additionalProperties": false,
+        "description": "Device-reported status (device_status v1; ``hardware`` is optional and absent in earlier records).",
+        "properties": {
+          "alert": {
+            "$ref": "#/components/schemas/AlertManager"
+          },
+          "build": {
+            "enum": [
+              "normal",
+              "diagnostic",
+              "host"
+            ],
+            "title": "Build",
+            "type": "string"
+          },
+          "calibration": {
+            "$ref": "#/components/schemas/Calibration"
+          },
+          "diagnostic_measurements": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiagnosticMeasurements"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "hardware": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Hardware"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "motion_quality": {
+            "description": "Motion never gates alerts.",
+            "enum": [
+              "unvalidated",
+              "unavailable"
+            ],
+            "title": "Motion Quality",
+            "type": "string"
+          },
+          "reliability": {
+            "$ref": "#/components/schemas/Reliability"
+          },
+          "reset": {
+            "$ref": "#/components/schemas/Reset"
+          },
+          "sensors": {
+            "$ref": "#/components/schemas/Sensors"
+          },
+          "watchdog": {
+            "$ref": "#/components/schemas/Watchdog"
+          },
+          "window_index": {
+            "anyOf": [
+              {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Index"
+          }
+        },
+        "required": [
+          "build",
+          "window_index",
+          "reliability",
+          "calibration",
+          "sensors",
+          "motion_quality",
+          "alert",
+          "watchdog",
+          "reset"
+        ],
+        "title": "DeviceStatus",
+        "type": "object"
+      },
+      "DeviceStatusAdmitted": {
+        "additionalProperties": false,
+        "properties": {
+          "change_cursor": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_-]{16,128}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Cursor"
+          },
+          "device_id": {
+            "pattern": "^dev_[0-9a-z]{20,40}$",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "record": {
+            "$ref": "#/components/schemas/DeviceStatusRecord"
+          },
+          "sent_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Sent At",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Per-connection message sequence, from 1, without gaps.",
+            "minimum": 1,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "type": {
+            "const": "device_status",
+            "default": "device_status",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "sent_at",
+          "device_id",
+          "change_cursor",
+          "record"
+        ],
+        "title": "DeviceStatusAdmitted",
+        "type": "object"
+      },
+      "DeviceStatusRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "built": {
+            "$ref": "#/components/schemas/TimeEstimate",
+            "description": "UTC bounds of the instant the device built the status."
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/RecordProvenance"
+          },
+          "record": {
+            "const": "device_status",
+            "default": "device_status",
+            "title": "Record",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DeviceStatus"
+          }
+        },
+        "required": [
+          "provenance",
+          "status",
+          "built"
+        ],
+        "title": "DeviceStatusRecord",
+        "type": "object"
+      },
+      "DiagnosticMeasurements": {
+        "additionalProperties": false,
+        "description": "BLE-only diagnostics (not part of the serial ds record). Never model inputs, never clinical values.",
+        "properties": {
+          "skin_temp_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Uncalibrated NTC estimate (assumed beta), degC; null when unavailable. Not a clinical temperature.",
+            "title": "Skin Temp C"
+          },
+          "skin_temp_status": {
+            "enum": [
+              "unavailable",
+              "uncalibrated_beta"
+            ],
+            "title": "Skin Temp Status",
+            "type": "string"
+          },
+          "supply_v": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Supply voltage estimate, V; null when unavailable.",
+            "title": "Supply V"
+          }
+        },
+        "required": [
+          "skin_temp_c",
+          "skin_temp_status",
+          "supply_v"
+        ],
+        "title": "DiagnosticMeasurements",
+        "type": "object"
+      },
+      "EdaFrontEnd": {
+        "additionalProperties": false,
+        "properties": {
+          "discarded_conversions": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Discarded Conversions",
+            "type": "integer"
+          },
+          "excitation": {
+            "enum": [
+              "not_present",
+              "idle",
+              "wrist",
+              "finger"
+            ],
+            "title": "Excitation",
+            "type": "string"
+          },
+          "excitation_fault": {
+            "enum": [
+              "none",
+              "gpio_error",
+              "readback_mismatch",
+              "not_permitted"
+            ],
+            "title": "Excitation Fault",
+            "type": "string"
+          },
+          "finger": {
+            "enum": [
+              "not_present",
+              "not_permitted",
+              "disabled_acquisition_budget"
+            ],
+            "title": "Finger",
+            "type": "string"
+          },
+          "selects": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Selects",
+            "type": "integer"
+          },
+          "topology": {
+            "enum": [
+              "fixed_divider",
+              "switched"
+            ],
+            "title": "Topology",
+            "type": "string"
+          },
+          "wrist_last_valid": {
+            "title": "Wrist Last Valid",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "topology",
+          "excitation",
+          "excitation_fault",
+          "selects",
+          "discarded_conversions",
+          "wrist_last_valid",
+          "finger"
+        ],
+        "title": "EdaFrontEnd",
+        "type": "object"
+      },
+      "EventButton": {
+        "additionalProperties": false,
+        "properties": {
+          "events": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Generic press/release markers; no command semantics.",
+            "title": "Events"
+          },
+          "stuck": {
+            "title": "Stuck",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "events",
+          "stuck"
+        ],
+        "title": "EventButton",
+        "type": "object"
+      },
+      "FaultsChanged": {
+        "additionalProperties": false,
+        "properties": {
+          "cleared": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Cleared",
+            "type": "array"
+          },
+          "faults": {
+            "description": "Active faults after the change.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Faults",
+            "type": "array"
+          },
+          "kind": {
+            "const": "faults",
+            "title": "Kind",
+            "type": "string"
+          },
+          "raised": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Raised",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "raised",
+          "cleared",
+          "faults"
+        ],
+        "title": "FaultsChanged",
+        "type": "object"
+      },
+      "Features": {
+        "additionalProperties": false,
+        "description": "The three Model D inputs as computed by the device; null when not computable.",
+        "properties": {
+          "eda_slope_rel": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Least-squares slope (per s) of low-passed EDA over the window divided by the calibration sigma; dimensionless.",
+            "title": "Eda Slope Rel"
+          },
+          "hr_mean_bpm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mean heart rate over the window, beats per minute, estimated by the device from fingertip/wrist PPG.",
+            "title": "Hr Mean Bpm"
+          },
+          "scr_count_rel": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Number of phasic EDA peaks with prominence >= the calibration sigma in the window.",
+            "title": "Scr Count Rel"
+          }
+        },
+        "required": [
+          "hr_mean_bpm",
+          "eda_slope_rel",
+          "scr_count_rel"
+        ],
+        "title": "Features",
+        "type": "object"
+      },
+      "Freshness": {
+        "description": "Application-level freshness of the latest value of a stream (computed at delivery, never stored).",
+        "enum": [
+          "current",
+          "stale",
+          "unavailable"
+        ],
+        "title": "Freshness",
+        "type": "string"
+      },
+      "FreshnessChanged": {
+        "additionalProperties": false,
+        "description": "A stream became stale or unavailable (no new record within its freshness limit), or current again.",
+        "properties": {
+          "device_id": {
+            "pattern": "^dev_[0-9a-z]{20,40}$",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "freshness": {
+            "enum": [
+              "current",
+              "stale",
+              "unavailable"
+            ],
+            "title": "Freshness",
+            "type": "string"
+          },
+          "last_received_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Received At"
+          },
+          "sent_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Sent At",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Per-connection message sequence, from 1, without gaps.",
+            "minimum": 1,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "stream": {
+            "enum": [
+              "inference",
+              "device_status"
+            ],
+            "title": "Stream",
+            "type": "string"
+          },
+          "type": {
+            "const": "freshness_changed",
+            "default": "freshness_changed",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "sent_at",
+          "device_id",
+          "stream",
+          "freshness",
+          "last_received_at"
+        ],
+        "title": "FreshnessChanged",
+        "type": "object"
+      },
+      "GapDetected": {
+        "additionalProperties": false,
+        "properties": {
+          "change_cursor": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_-]{16,128}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Cursor"
+          },
+          "device_id": {
+            "pattern": "^dev_[0-9a-z]{20,40}$",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "gap": {
+            "$ref": "#/components/schemas/DataGap"
+          },
+          "sent_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Sent At",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Per-connection message sequence, from 1, without gaps.",
+            "minimum": 1,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "type": {
+            "const": "data_gap",
+            "default": "data_gap",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "sent_at",
+          "device_id",
+          "change_cursor",
+          "gap"
+        ],
+        "title": "GapDetected",
+        "type": "object"
+      },
+      "GapKind": {
+        "enum": [
+          "transport_sequence_gap",
+          "device_reported_missed",
+          "inference_sequence_gap",
+          "event_sequence_gap",
+          "disconnected_interval",
+          "pre_admission_dropped",
+          "rejected_records"
+        ],
+        "title": "GapKind",
+        "type": "string"
+      },
+      "Hardware": {
+        "additionalProperties": false,
+        "properties": {
+          "actuator": {
+            "$ref": "#/components/schemas/Actuator"
+          },
+          "board": {
+            "enum": [
+              "esp32_devkit",
+              "xiao_esp32c3",
+              "xiao_esp32c3_revc",
+              "xiao_esp32c3_p1"
+            ],
+            "title": "Board",
+            "type": "string"
+          },
+          "eda": {
+            "$ref": "#/components/schemas/EdaFrontEnd"
+          },
+          "event_button": {
+            "$ref": "#/components/schemas/EventButton"
+          },
+          "hw_revision": {
+            "enum": [
+              "breadboard_v0.3",
+              "generic",
+              "rev_c",
+              "perfboard_p1"
+            ],
+            "title": "Hw Revision",
+            "type": "string"
+          },
+          "permissions": {
+            "$ref": "#/components/schemas/HardwarePermissions"
+          },
+          "physical_verification": {
+            "const": "not_verified_by_firmware",
+            "title": "Physical Verification",
+            "type": "string"
+          },
+          "pin_profile": {
+            "maxLength": 40,
+            "title": "Pin Profile",
+            "type": "string"
+          },
+          "pins_confirmed": {
+            "description": "Set at build time by configuration; not a physical verification.",
+            "title": "Pins Confirmed",
+            "type": "boolean"
+          },
+          "power": {
+            "$ref": "#/components/schemas/Power"
+          },
+          "status_led": {
+            "enum": [
+              "not_configured",
+              "off",
+              "power_inhibit",
+              "fault",
+              "startup",
+              "calibration",
+              "ready",
+              "degraded"
+            ],
+            "title": "Status Led",
+            "type": "string"
+          }
+        },
+        "required": [
+          "board",
+          "hw_revision",
+          "pin_profile",
+          "pins_confirmed",
+          "physical_verification",
+          "permissions",
+          "eda",
+          "power",
+          "actuator",
+          "status_led",
+          "event_button"
+        ],
+        "title": "Hardware",
+        "type": "object"
+      },
+      "HardwarePermissions": {
+        "additionalProperties": false,
+        "properties": {
+          "bench_only": {
+            "description": "Resistor-fixture bench configuration; never connect a person.",
+            "title": "Bench Only",
+            "type": "boolean"
+          },
+          "eda_excitation": {
+            "title": "Eda Excitation",
+            "type": "boolean"
+          },
+          "finger_eda": {
+            "title": "Finger Eda",
+            "type": "boolean"
+          },
+          "motor": {
+            "title": "Motor",
+            "type": "boolean"
+          },
+          "power_sense": {
+            "title": "Power Sense",
+            "type": "boolean"
+          },
+          "status_led": {
+            "title": "Status Led",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "eda_excitation",
+          "finger_eda",
+          "power_sense",
+          "status_led",
+          "motor",
+          "bench_only"
+        ],
+        "title": "HardwarePermissions",
+        "type": "object"
+      },
+      "Heartbeat": {
+        "additionalProperties": false,
+        "properties": {
+          "sent_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Sent At",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Per-connection message sequence, from 1, without gaps.",
+            "minimum": 1,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "type": {
+            "const": "heartbeat",
+            "default": "heartbeat",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "sent_at"
+        ],
+        "title": "Heartbeat",
+        "type": "object"
+      },
+      "Imu": {
+        "additionalProperties": false,
+        "properties": {
+          "read_errors": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Read Errors",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "present_unvalidated",
+              "not_present"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "read_errors"
+        ],
+        "title": "Imu",
+        "type": "object"
+      },
+      "InferenceState": {
+        "enum": [
+          "not_ready",
+          "withheld",
+          "valid"
+        ],
+        "title": "InferenceState",
+        "type": "string"
+      },
+      "InferenceValidity": {
+        "additionalProperties": false,
+        "properties": {
+          "reasons": {
+            "description": "Why the window was not valid; empty exactly when valid.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "reasons_raw": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Reasons Raw",
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/InferenceState"
+          }
+        },
+        "required": [
+          "state",
+          "reasons",
+          "reasons_raw"
+        ],
+        "title": "InferenceValidity",
+        "type": "object"
+      },
+      "InferenceWindow": {
+        "additionalProperties": false,
+        "description": "Device-reported content of one window (telemetry v1 semantics; device fields only).",
+        "properties": {
+          "alert": {
+            "$ref": "#/components/schemas/WindowAlert"
+          },
+          "calibration": {
+            "$ref": "#/components/schemas/CalibrationSummary"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/Decision"
+          },
+          "device_seq": {
+            "description": "tm_seq: inference record counter since boot (identity within a boot).",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Device Seq",
+            "type": "integer"
+          },
+          "features": {
+            "$ref": "#/components/schemas/Features"
+          },
+          "health": {
+            "$ref": "#/components/schemas/WindowHealth"
+          },
+          "inference": {
+            "$ref": "#/components/schemas/InferenceValidity"
+          },
+          "phase": {
+            "$ref": "#/components/schemas/Phase"
+          },
+          "score": {
+            "$ref": "#/components/schemas/Score"
+          },
+          "signal": {
+            "$ref": "#/components/schemas/SignalQuality"
+          },
+          "window_end_device_ms": {
+            "description": "Window end on the device's monotonic clock (ms since boot, wraps after 49.7 days).",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Window End Device Ms",
+            "type": "integer"
+          },
+          "window_index": {
+            "description": "Window counter since power-on.",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Window Index",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "device_seq",
+          "window_index",
+          "window_end_device_ms",
+          "phase",
+          "calibration",
+          "inference",
+          "score",
+          "features",
+          "decision",
+          "alert",
+          "signal",
+          "health"
+        ],
+        "title": "InferenceWindow",
+        "type": "object"
+      },
+      "InferenceWindowAdmitted": {
+        "additionalProperties": false,
+        "properties": {
+          "change_cursor": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_-]{16,128}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null until persistence exists.",
+            "title": "Change Cursor"
+          },
+          "device_id": {
+            "pattern": "^dev_[0-9a-z]{20,40}$",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "record": {
+            "$ref": "#/components/schemas/InferenceWindowRecord"
+          },
+          "sent_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Sent At",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Per-connection message sequence, from 1, without gaps.",
+            "minimum": 1,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "type": {
+            "const": "inference_window",
+            "default": "inference_window",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "sent_at",
+          "device_id",
+          "change_cursor",
+          "record"
+        ],
+        "title": "InferenceWindowAdmitted",
+        "type": "object"
+      },
+      "InferenceWindowRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "provenance": {
+            "$ref": "#/components/schemas/RecordProvenance"
+          },
+          "record": {
+            "const": "inference_window",
+            "default": "inference_window",
+            "title": "Record",
+            "type": "string"
+          },
+          "window": {
+            "$ref": "#/components/schemas/InferenceWindow"
+          },
+          "window_end": {
+            "$ref": "#/components/schemas/TimeEstimate",
+            "description": "UTC bounds of the window end (receipt-bounded)."
+          }
+        },
+        "required": [
+          "provenance",
+          "window",
+          "window_end"
+        ],
+        "title": "InferenceWindowRecord",
+        "type": "object"
+      },
+      "LinkDiagnostics": {
+        "additionalProperties": false,
+        "description": "COMM_DIAG: the device's view of the BLE link and its communication counters.",
+        "properties": {
+          "bonded": {
+            "title": "Bonded",
+            "type": "boolean"
+          },
+          "counters": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counters",
+            "type": "object"
+          },
+          "encrypted": {
+            "title": "Encrypted",
+            "type": "boolean"
+          },
+          "mitm": {
+            "title": "Mitm",
+            "type": "boolean"
+          },
+          "mtu": {
+            "maximum": 517,
+            "minimum": 23,
+            "title": "Mtu",
+            "type": "integer"
+          },
+          "pairing_window_open": {
+            "title": "Pairing Window Open",
+            "type": "boolean"
+          },
+          "state": {
+            "enum": [
+              "off",
+              "init_failed",
+              "advertising",
+              "connected",
+              "secured",
+              "active",
+              "advertising_backoff"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "subscribed": {
+            "title": "Subscribed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "state",
+          "mtu",
+          "subscribed",
+          "encrypted",
+          "bonded",
+          "mitm",
+          "pairing_window_open",
+          "counters"
+        ],
+        "title": "LinkDiagnostics",
+        "type": "object"
+      },
+      "LinkDiagnosticsAdmitted": {
+        "additionalProperties": false,
+        "properties": {
+          "device_id": {
+            "pattern": "^dev_[0-9a-z]{20,40}$",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "record": {
+            "$ref": "#/components/schemas/LinkDiagnosticsRecord"
+          },
+          "sent_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Sent At",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Per-connection message sequence, from 1, without gaps.",
+            "minimum": 1,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "type": {
+            "const": "link_diagnostics",
+            "default": "link_diagnostics",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "sent_at",
+          "device_id",
+          "record"
+        ],
+        "title": "LinkDiagnosticsAdmitted",
+        "type": "object"
+      },
+      "LinkDiagnosticsRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "diagnostics": {
+            "$ref": "#/components/schemas/LinkDiagnostics"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/RecordProvenance"
+          },
+          "record": {
+            "const": "link_diagnostics",
+            "default": "link_diagnostics",
+            "title": "Record",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provenance",
+          "diagnostics"
+        ],
+        "title": "LinkDiagnosticsRecord",
+        "type": "object"
+      },
+      "LiveSnapshot": {
+        "additionalProperties": false,
+        "description": "Planned GET /devices/{device_id}/live and the WebSocket snapshot: latest state with its freshness.",
+        "properties": {
+          "connection_state": {
+            "$ref": "#/components/schemas/ConnectionState"
+          },
+          "device_id": {
+            "pattern": "^dev_[0-9a-z]{20,40}$",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "inference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InferenceWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inference_freshness": {
+            "$ref": "#/components/schemas/Freshness"
+          },
+          "inference_received_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inference Received At"
+          },
+          "open_gap": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataGap"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The gap in progress, if records are currently not arriving."
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "pattern": "^ses_[0-9a-z]{20,40}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeviceStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status_freshness": {
+            "$ref": "#/components/schemas/Freshness"
+          }
+        },
+        "required": [
+          "device_id",
+          "session_id",
+          "connection_state",
+          "inference",
+          "inference_received_at",
+          "inference_freshness",
+          "status",
+          "status_freshness",
+          "open_gap"
+        ],
+        "title": "LiveSnapshot",
+        "type": "object"
+      },
+      "Phase": {
+        "enum": [
+          "wait_signal",
+          "warmup",
+          "calibrating",
+          "running"
+        ],
+        "title": "Phase",
+        "type": "string"
+      },
+      "Ping": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "ping",
+            "default": "ping",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "title": "Ping",
+        "type": "object"
+      },
+      "Pong": {
+        "additionalProperties": false,
+        "properties": {
+          "sent_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Sent At",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Per-connection message sequence, from 1, without gaps.",
+            "minimum": 1,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "type": {
+            "const": "pong",
+            "default": "pong",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "sent_at"
+        ],
+        "title": "Pong",
+        "type": "object"
+      },
+      "Power": {
+        "additionalProperties": false,
+        "properties": {
+          "battery_mv": {
+            "anyOf": [
+              {
+                "maximum": 65534,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Uncalibrated divider estimate (mV); not a battery percentage. Null when unknown.",
+            "title": "Battery Mv"
+          },
+          "battery_state": {
+            "enum": [
+              "not_sensed",
+              "unknown",
+              "ok",
+              "low",
+              "recovering"
+            ],
+            "title": "Battery State",
+            "type": "string"
+          },
+          "interlock": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Interlock",
+            "type": "array"
+          },
+          "interlock_active": {
+            "description": "Monitoring held: battery-only operation not confirmed.",
+            "title": "Interlock Active",
+            "type": "boolean"
+          },
+          "interlock_epoch": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Interlock Epoch",
+            "type": "integer"
+          },
+          "interlock_raw": {
+            "maximum": 65535,
+            "minimum": 0,
+            "title": "Interlock Raw",
+            "type": "integer"
+          },
+          "sensed": {
+            "title": "Sensed",
+            "type": "boolean"
+          },
+          "usb": {
+            "enum": [
+              "not_sensed",
+              "unknown",
+              "absent",
+              "present"
+            ],
+            "title": "Usb",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sensed",
+          "usb",
+          "battery_mv",
+          "battery_state",
+          "interlock_active",
+          "interlock",
+          "interlock_raw",
+          "interlock_epoch"
+        ],
+        "title": "Power",
+        "type": "object"
+      },
+      "PowerInterlockChanged": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "kind": {
+            "const": "power_interlock",
+            "title": "Kind",
+            "type": "string"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "active",
+          "reasons"
+        ],
+        "title": "PowerInterlockChanged",
+        "type": "object"
+      },
+      "RealtimeError": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "An ErrorCode value.",
+            "pattern": "^[a-z_]+$",
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "sent_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Sent At",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Per-connection message sequence, from 1, without gaps.",
+            "minimum": 1,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "type": {
+            "const": "error",
+            "default": "error",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "sent_at",
+          "code",
+          "message",
+          "request_id"
+        ],
+        "title": "RealtimeError",
+        "type": "object"
+      },
+      "RecordProvenance": {
+        "additionalProperties": false,
+        "description": "Where and how one admitted record was received. Gateway-derived except the device fields named so.",
+        "properties": {
+          "ble_session_id": {
+            "anyOf": [
+              {
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Device session counter since boot.",
+            "title": "Ble Session Id"
+          },
+          "boot_generation": {
+            "description": "0, or how many times this gateway has seen the boot_id reused by a later boot (or device time go back under it). Part of the record identity; assigned by the gateway.",
+            "minimum": 0,
+            "title": "Boot Generation",
+            "type": "integer"
+          },
+          "boot_id": {
+            "description": "Device boot identifier (DEVICE_INFO) the record belongs to.",
+            "pattern": "^[0-9a-f]{8}$",
+            "title": "Boot Id",
+            "type": "string"
+          },
+          "connection_id": {
+            "pattern": "^con_[0-9a-z]{8,40}$",
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "device_built_ms": {
+            "description": "Device time at which the message was built (message header).",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Device Built Ms",
+            "type": "integer"
+          },
+          "diagnostic_build": {
+            "title": "Diagnostic Build",
+            "type": "boolean"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/DataOrigin"
+          },
+          "protocol_minor": {
+            "maximum": 255,
+            "minimum": 0,
+            "title": "Protocol Minor",
+            "type": "integer"
+          },
+          "received_at": {
+            "description": "Gateway receipt instant (UTC).",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Received At",
+            "type": "string"
+          },
+          "record_key": {
+            "description": "Identity of the record within the device. Equal keys with equal content are one record delivered more than once; equal keys with different content are a conflict, kept and flagged, never merged.",
+            "title": "Record Key",
+            "type": "string"
+          },
+          "record_type": {
+            "$ref": "#/components/schemas/RecordType"
+          },
+          "snapshot": {
+            "description": "Re-sent current state at session start, not a new observation.",
+            "title": "Snapshot",
+            "type": "boolean"
+          },
+          "transport_seq": {
+            "description": "Per-session message sequence (transport).",
+            "maximum": 65535,
+            "minimum": 0,
+            "title": "Transport Seq",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "origin",
+          "record_type",
+          "record_key",
+          "boot_id",
+          "boot_generation",
+          "connection_id",
+          "ble_session_id",
+          "transport_seq",
+          "protocol_minor",
+          "device_built_ms",
+          "received_at",
+          "snapshot",
+          "diagnostic_build"
+        ],
+        "title": "RecordProvenance",
+        "type": "object"
+      },
+      "RecordType": {
+        "enum": [
+          "session_start",
+          "device_info",
+          "inference",
+          "device_status",
+          "event",
+          "comm_diag",
+          "cmd_response"
+        ],
+        "title": "RecordType",
+        "type": "string"
+      },
+      "Reliability": {
+        "additionalProperties": false,
+        "properties": {
+          "faults": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Faults",
+            "type": "array"
+          },
+          "faults_raw": {
+            "maximum": 65535,
+            "minimum": 0,
+            "title": "Faults Raw",
+            "type": "integer"
+          },
+          "illegal_transitions": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Illegal Transitions",
+            "type": "integer"
+          },
+          "inference_eligible": {
+            "description": "True exactly in monitoring_ready.",
+            "title": "Inference Eligible",
+            "type": "boolean"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ReliabilityState"
+          },
+          "state_ms": {
+            "description": "Time in the current state, ms.",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "State Ms",
+            "type": "integer"
+          },
+          "transitions": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Transitions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "state",
+          "state_ms",
+          "inference_eligible",
+          "faults",
+          "faults_raw",
+          "transitions",
+          "illegal_transitions"
+        ],
+        "title": "Reliability",
+        "type": "object"
+      },
+      "ReliabilityState": {
+        "enum": [
+          "startup",
+          "calibration_required",
+          "calibrating",
+          "calibration_rejected",
+          "warmup",
+          "monitoring_ready",
+          "degraded_signal",
+          "sensor_fault",
+          "recovery",
+          "latched_fault"
+        ],
+        "title": "ReliabilityState",
+        "type": "string"
+      },
+      "ReliabilityStateChanged": {
+        "additionalProperties": false,
+        "properties": {
+          "from_state": {
+            "enum": [
+              "startup",
+              "calibration_required",
+              "calibrating",
+              "calibration_rejected",
+              "warmup",
+              "monitoring_ready",
+              "degraded_signal",
+              "sensor_fault",
+              "recovery",
+              "latched_fault"
+            ],
+            "title": "From State",
+            "type": "string"
+          },
+          "kind": {
+            "const": "reliability_state",
+            "title": "Kind",
+            "type": "string"
+          },
+          "to_state": {
+            "enum": [
+              "startup",
+              "calibration_required",
+              "calibrating",
+              "calibration_rejected",
+              "warmup",
+              "monitoring_ready",
+              "degraded_signal",
+              "sensor_fault",
+              "recovery",
+              "latched_fault"
+            ],
+            "title": "To State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "from_state",
+          "to_state"
+        ],
+        "title": "ReliabilityStateChanged",
+        "type": "object"
+      },
+      "Reset": {
+        "additionalProperties": false,
+        "properties": {
+          "class": {
+            "enum": [
+              "power_on",
+              "abnormal",
+              "other"
+            ],
+            "title": "Class",
+            "type": "string"
+          },
+          "consecutive_abnormal": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Consecutive Abnormal",
+            "type": "integer"
+          },
+          "latched": {
+            "title": "Latched",
+            "type": "boolean"
+          },
+          "reason": {
+            "enum": [
+              "power_on",
+              "external_pin",
+              "software",
+              "panic",
+              "interrupt_wdt",
+              "task_wdt",
+              "other_wdt",
+              "deep_sleep",
+              "brownout",
+              "sdio",
+              "usb",
+              "jtag",
+              "efuse",
+              "power_glitch",
+              "cpu_lockup",
+              "unknown",
+              "not_applicable"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "class",
+          "consecutive_abnormal",
+          "latched"
+        ],
+        "title": "Reset",
+        "type": "object"
+      },
+      "ResyncRequired": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "enum": [
+              "cursor_expired",
+              "cursor_invalid",
+              "gateway_restarted_without_persistence"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "sent_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Sent At",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Per-connection message sequence, from 1, without gaps.",
+            "minimum": 1,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "type": {
+            "const": "resync_required",
+            "default": "resync_required",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "sent_at",
+          "reason"
+        ],
+        "title": "ResyncRequired",
+        "type": "object"
+      },
+      "Score": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "uncalibrated_logit",
+            "description": "Not a probability and not a clinical score.",
+            "title": "Kind",
+            "type": "string"
+          },
+          "logit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Uncalibrated logit z; null unless the window is valid.",
+            "title": "Logit"
+          },
+          "threshold": {
+            "description": "Frozen operating point OP1 on the logit scale (float32 as sent).",
+            "title": "Threshold",
+            "type": "number"
+          }
+        },
+        "required": [
+          "logit",
+          "threshold",
+          "kind"
+        ],
+        "title": "Score",
+        "type": "object"
+      },
+      "Sensor": {
+        "additionalProperties": false,
+        "properties": {
+          "attempts": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "comm_errors": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Comm Errors",
+            "type": "integer"
+          },
+          "faults": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Faults",
+            "type": "integer"
+          },
+          "recoveries": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Recoveries",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "fault",
+              "recovering",
+              "not_present",
+              "needs_attention"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "attempts",
+          "recoveries",
+          "faults",
+          "comm_errors"
+        ],
+        "title": "Sensor",
+        "type": "object"
+      },
+      "Sensors": {
+        "additionalProperties": false,
+        "properties": {
+          "eda": {
+            "$ref": "#/components/schemas/Sensor"
+          },
+          "imu": {
+            "$ref": "#/components/schemas/Imu"
+          },
+          "ppg": {
+            "$ref": "#/components/schemas/Sensor"
+          }
+        },
+        "required": [
+          "ppg",
+          "eda",
+          "imu"
+        ],
+        "title": "Sensors",
+        "type": "object"
+      },
+      "SignalQuality": {
+        "additionalProperties": false,
+        "properties": {
+          "eda_mean_us": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mean raw EDA conductance in the window, microsiemens.",
+            "title": "Eda Mean Us"
+          },
+          "eda_range_us": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Range of raw EDA conductance, microsiemens.",
+            "title": "Eda Range Us"
+          },
+          "motion_sd_g": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SD of |acceleration| in g; diagnostic only, never gates; null without an IMU.",
+            "title": "Motion Sd G"
+          },
+          "ppg_beats": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Detected beats in the window; null when unknown.",
+            "title": "Ppg Beats"
+          },
+          "ppg_quality": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Training PPG quality statistic of the window (device).",
+            "title": "Ppg Quality"
+          },
+          "ppg_rate_hz": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Measured PPG sample rate; null when unknown.",
+            "title": "Ppg Rate Hz"
+          }
+        },
+        "required": [
+          "ppg_quality",
+          "ppg_beats",
+          "ppg_rate_hz",
+          "eda_mean_us",
+          "eda_range_us",
+          "motion_sd_g"
+        ],
+        "title": "SignalQuality",
+        "type": "object"
+      },
+      "Snapshot": {
+        "additionalProperties": false,
+        "properties": {
+          "change_cursor": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_-]{16,128}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Cursor"
+          },
+          "device_id": {
+            "pattern": "^dev_[0-9a-z]{20,40}$",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "live": {
+            "$ref": "#/components/schemas/LiveSnapshot"
+          },
+          "sent_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Sent At",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Per-connection message sequence, from 1, without gaps.",
+            "minimum": 1,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "sync": {
+            "$ref": "#/components/schemas/SyncState"
+          },
+          "type": {
+            "const": "snapshot",
+            "default": "snapshot",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "sent_at",
+          "device_id",
+          "live",
+          "sync",
+          "change_cursor"
+        ],
+        "title": "Snapshot",
+        "type": "object"
+      },
+      "Subscribe": {
+        "additionalProperties": false,
+        "properties": {
+          "device_ids": {
+            "items": {
+              "pattern": "^dev_[0-9a-z]{20,40}$",
+              "type": "string"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Device Ids",
+            "type": "array"
+          },
+          "request_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,36}$",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "resume_cursor": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_-]{16,128}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Resume Cursor"
+          },
+          "topics": {
+            "items": {
+              "enum": [
+                "live",
+                "device_health",
+                "connection",
+                "events",
+                "gaps",
+                "sync"
+              ],
+              "type": "string"
+            },
+            "maxItems": 6,
+            "minItems": 1,
+            "title": "Topics",
+            "type": "array"
+          },
+          "type": {
+            "const": "subscribe",
+            "default": "subscribe",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "topics",
+          "device_ids"
+        ],
+        "title": "Subscribe",
+        "type": "object"
+      },
+      "Subscribed": {
+        "additionalProperties": false,
+        "properties": {
+          "device_ids": {
+            "items": {
+              "pattern": "^dev_[0-9a-z]{20,40}$",
+              "type": "string"
+            },
+            "title": "Device Ids",
+            "type": "array"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "resumed": {
+            "description": "True if changes after resume_cursor are being replayed.",
+            "title": "Resumed",
+            "type": "boolean"
+          },
+          "sent_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Sent At",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Per-connection message sequence, from 1, without gaps.",
+            "minimum": 1,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "topics": {
+            "items": {
+              "enum": [
+                "live",
+                "device_health",
+                "connection",
+                "events",
+                "gaps",
+                "sync"
+              ],
+              "type": "string"
+            },
+            "title": "Topics",
+            "type": "array"
+          },
+          "type": {
+            "const": "subscribed",
+            "default": "subscribed",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "sent_at",
+          "request_id",
+          "topics",
+          "device_ids",
+          "resumed"
+        ],
+        "title": "Subscribed",
+        "type": "object"
+      },
+      "SyncChanged": {
+        "additionalProperties": false,
+        "properties": {
+          "device_id": {
+            "pattern": "^dev_[0-9a-z]{20,40}$",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "sent_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Sent At",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Per-connection message sequence, from 1, without gaps.",
+            "minimum": 1,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "sync": {
+            "$ref": "#/components/schemas/SyncState"
+          },
+          "type": {
+            "const": "sync_changed",
+            "default": "sync_changed",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "sent_at",
+          "device_id",
+          "sync"
+        ],
+        "title": "SyncChanged",
+        "type": "object"
+      },
+      "SyncState": {
+        "additionalProperties": false,
+        "description": "What the frontend needs to show the synchronisation status of a device.",
+        "properties": {
+          "device_history_recoverable": {
+            "const": false,
+            "description": "Protocol v1.1 devices do not buffer records while disconnected: intervals without a session are permanent gaps.",
+            "title": "Device History Recoverable",
+            "type": "boolean"
+          },
+          "device_id": {
+            "pattern": "^dev_[0-9a-z]{20,40}$",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "gateway_persistence": {
+            "enum": [
+              "durable",
+              "degraded",
+              "unavailable"
+            ],
+            "title": "Gateway Persistence",
+            "type": "string"
+          },
+          "last_admitted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Admitted At"
+          },
+          "last_change_cursor": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_-]{16,128}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Change Cursor"
+          },
+          "transport": {
+            "enum": [
+              "streaming",
+              "connecting",
+              "disconnected",
+              "incompatible",
+              "faulted",
+              "not_registered"
+            ],
+            "title": "Transport",
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_id",
+          "transport",
+          "gateway_persistence",
+          "last_admitted_at",
+          "last_change_cursor",
+          "device_history_recoverable"
+        ],
+        "title": "SyncState",
+        "type": "object"
+      },
+      "TimeEstimate": {
+        "additionalProperties": false,
+        "description": "UTC interval that contains the instant at which a device event happened.\n\nThe device clock is not synchronised. The gateway bounds a device time by its own receipt time: the event\nhappened at most ``latest`` (receipt minus the device-reported age) and, where the device bounds the delivery\ndelay of the record, not before ``earliest``. ``method`` names how the bounds were derived:\n``receipt_upper_bound_only`` (no lower bound) or ``receipt_bounded_provisional_delivery_limit`` (the lower bound\nrests on a provisional delivery limit that has not been physically measured). The bounds are in whole\nmilliseconds of the gateway clock, whose own offset to true UTC is unknown.",
+        "properties": {
+          "earliest": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lower bound; null when no lower bound can be derived.",
+            "title": "Earliest"
+          },
+          "latest": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Latest",
+            "type": "string"
+          },
+          "method": {
+            "pattern": "^[a-z_]+$",
+            "title": "Method",
+            "type": "string"
+          }
+        },
+        "required": [
+          "earliest",
+          "latest",
+          "method"
+        ],
+        "title": "TimeEstimate",
+        "type": "object"
+      },
+      "Unsubscribe": {
+        "additionalProperties": false,
+        "properties": {
+          "request_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,36}$",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "unsubscribe",
+            "default": "unsubscribe",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id"
+        ],
+        "title": "Unsubscribe",
+        "type": "object"
+      },
+      "Watchdog": {
+        "additionalProperties": false,
+        "properties": {
+          "feeds": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Feeds",
+            "type": "integer"
+          },
+          "max_gap_eda_ms": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Max Gap Eda Ms",
+            "type": "integer"
+          },
+          "max_gap_ppg_ms": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Max Gap Ppg Ms",
+            "type": "integer"
+          },
+          "stale_limit_ms": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Stale Limit Ms",
+            "type": "integer"
+          },
+          "stall_events": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Stall Events",
+            "type": "integer"
+          },
+          "subscribed": {
+            "title": "Subscribed",
+            "type": "boolean"
+          },
+          "timeout_s": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout S"
+          },
+          "withheld": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Withheld",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "subscribed",
+          "timeout_s",
+          "stale_limit_ms",
+          "feeds",
+          "withheld",
+          "stall_events",
+          "max_gap_ppg_ms",
+          "max_gap_eda_ms"
+        ],
+        "title": "Watchdog",
+        "type": "object"
+      },
+      "Welcome": {
+        "additionalProperties": false,
+        "properties": {
+          "connection_id": {
+            "pattern": "^wsc_[0-9a-z]{20,40}$",
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "heartbeat_s": {
+            "default": 15,
+            "title": "Heartbeat S",
+            "type": "integer"
+          },
+          "max_devices": {
+            "default": 8,
+            "title": "Max Devices",
+            "type": "integer"
+          },
+          "queue_limit": {
+            "default": 256,
+            "title": "Queue Limit",
+            "type": "integer"
+          },
+          "sent_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Sent At",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Per-connection message sequence, from 1, without gaps.",
+            "minimum": 1,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "type": {
+            "const": "welcome",
+            "default": "welcome",
+            "title": "Type",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seq",
+          "sent_at",
+          "connection_id"
+        ],
+        "title": "Welcome",
+        "type": "object"
+      },
+      "WindowAlert": {
+        "additionalProperties": false,
+        "properties": {
+          "actuator_requested": {
+            "description": "The frozen policy's request before the reliability layer; not the device's actuator command (device_status.alert).",
+            "title": "Actuator Requested",
+            "type": "boolean"
+          },
+          "state": {
+            "$ref": "#/components/schemas/WindowAlertState"
+          }
+        },
+        "required": [
+          "state",
+          "actuator_requested"
+        ],
+        "title": "WindowAlert",
+        "type": "object"
+      },
+      "WindowAlertState": {
+        "enum": [
+          "none",
+          "active",
+          "suspended_signal_loss"
+        ],
+        "title": "WindowAlertState",
+        "type": "string"
+      },
+      "WindowHealth": {
+        "additionalProperties": false,
+        "properties": {
+          "alerts_raised": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Alerts Raised",
+            "type": "integer"
+          },
+          "bvp_filter_resets": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Bvp Filter Resets",
+            "type": "integer"
+          },
+          "cal_attempts": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Cal Attempts",
+            "type": "integer"
+          },
+          "cal_interruptions": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Cal Interruptions",
+            "type": "integer"
+          },
+          "cal_rejections": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Cal Rejections",
+            "type": "integer"
+          },
+          "eda_filter_resets": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Eda Filter Resets",
+            "type": "integer"
+          },
+          "eda_invalid_samples": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Eda Invalid Samples",
+            "type": "integer"
+          },
+          "ppg_invalid_samples": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Ppg Invalid Samples",
+            "type": "integer"
+          },
+          "windows_not_ready": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Windows Not Ready",
+            "type": "integer"
+          },
+          "windows_total": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Windows Total",
+            "type": "integer"
+          },
+          "windows_valid": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Windows Valid",
+            "type": "integer"
+          },
+          "windows_withheld": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "title": "Windows Withheld",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "windows_total",
+          "windows_valid",
+          "windows_withheld",
+          "windows_not_ready",
+          "alerts_raised",
+          "ppg_invalid_samples",
+          "eda_invalid_samples",
+          "bvp_filter_resets",
+          "eda_filter_resets",
+          "cal_attempts",
+          "cal_rejections",
+          "cal_interruptions"
+        ],
+        "title": "WindowHealth",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "Planned real-time contract: WebSocket ``/api/v1/ws`` (realtime-event-contract.md).\n\nNot served by this release. The models fix the envelope and every message so the frontend can generate types and\nvalidate payloads now (``contracts/asyncapi/realtime-v1.json``).\n\nRules:\n\n* **open:** ``GET /api/v1/ws?ticket=...`` with a single-use ticket from ``POST /api/v1/realtime/tickets`` and an\n  ``Origin`` in the configured CORS origins; otherwise the upgrade is refused (HTTP 401/403, no socket);\n* **subscribe:** the client names topics and at most ``MAX_DEVICES_PER_SUBSCRIPTION`` devices; the server answers\n  ``subscribed`` and then one ``snapshot`` per device (latest values with freshness), then deltas;\n* **sequence:** every server message carries ``seq`` (per connection, from 1, no gaps). A gap the client sees is\n  a client-side loss; it resubscribes with ``resume_cursor`` (the last ``change_cursor`` it applied) and the\n  server replays persisted changes after it or answers ``resync_required``;\n* **bounded:** each connection has a queue of ``CLIENT_QUEUE_LIMIT`` messages. Latest-value messages (inference,\n  status, link diagnostics) are coalesced per device when the queue is over half full; events, gaps and state\n  transitions are never dropped silently: if they do not fit, the server sends ``closing`` (``slow_consumer``) and\n  closes with 4008, and the client resumes from its cursor;\n* **heartbeat:** the server sends ``heartbeat`` every ``HEARTBEAT_S`` seconds; a client that sends nothing for\n  ``CLIENT_IDLE_TIMEOUT_S`` seconds (``ping`` counts) is closed with 4002;\n* **state, not just data:** a value is shown with its ``freshness`` and ``origin``; ``unavailable`` and ``stale``\n  are explicit states, never an absent field.",
+    "title": "AURALIS real-time API (planned)",
+    "version": "1.0.0-planned",
+    "x-implementation-status": "planned"
+  },
+  "operations": {
+    "receiveServerMessage": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/realtime"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/realtime/messages/Welcome"
+        },
+        {
+          "$ref": "#/channels/realtime/messages/Subscribed"
+        },
+        {
+          "$ref": "#/channels/realtime/messages/Snapshot"
+        },
+        {
+          "$ref": "#/channels/realtime/messages/ConnectionStateChanged"
+        },
+        {
+          "$ref": "#/channels/realtime/messages/CompatibilityAssessed"
+        },
+        {
+          "$ref": "#/channels/realtime/messages/InferenceWindowAdmitted"
+        },
+        {
+          "$ref": "#/channels/realtime/messages/DeviceStatusAdmitted"
+        },
+        {
+          "$ref": "#/channels/realtime/messages/DeviceEventAdmitted"
+        },
+        {
+          "$ref": "#/channels/realtime/messages/LinkDiagnosticsAdmitted"
+        },
+        {
+          "$ref": "#/channels/realtime/messages/GapDetected"
+        },
+        {
+          "$ref": "#/channels/realtime/messages/FreshnessChanged"
+        },
+        {
+          "$ref": "#/channels/realtime/messages/SyncChanged"
+        },
+        {
+          "$ref": "#/channels/realtime/messages/Coalesced"
+        },
+        {
+          "$ref": "#/channels/realtime/messages/Heartbeat"
+        },
+        {
+          "$ref": "#/channels/realtime/messages/Pong"
+        },
+        {
+          "$ref": "#/channels/realtime/messages/ResyncRequired"
+        },
+        {
+          "$ref": "#/channels/realtime/messages/RealtimeError"
+        },
+        {
+          "$ref": "#/channels/realtime/messages/Closing"
+        }
+      ]
+    },
+    "sendClientMessage": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/realtime"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/realtime/messages/Subscribe"
+        },
+        {
+          "$ref": "#/channels/realtime/messages/Unsubscribe"
+        },
+        {
+          "$ref": "#/channels/realtime/messages/Ping"
+        }
+      ]
+    }
+  },
+  "servers": {
+    "local": {
+      "description": "Loopback development gateway. Network exposure requires wss (TLS).",
+      "host": "127.0.0.1:8765",
+      "protocol": "ws"
+    }
+  },
+  "x-close-codes": {
+    "1000": "normal closure (client unsubscribed and closed)",
+    "1001": "server shutting down; reconnect with resume_cursor after a back-off",
+    "4001": "unauthenticated: ticket missing, expired or already used",
+    "4002": "client idle timeout",
+    "4003": "forbidden: device not accessible to this identity",
+    "4008": "slow consumer: queue limit reached; resume from the last applied change_cursor",
+    "4009": "subscription limit reached",
+    "4400": "protocol error: malformed or oversized client message"
+  },
+  "x-limits": {
+    "client_idle_timeout_s": 60,
+    "client_queue_limit": 256,
+    "coalescible_messages": [
+      "device_status",
+      "inference_window",
+      "link_diagnostics"
+    ],
+    "heartbeat_s": 15,
+    "max_client_message_bytes": 4096,
+    "max_connections_per_identity": 4,
+    "max_devices_per_subscription": 8
+  }
+}

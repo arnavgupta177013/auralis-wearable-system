@@ -1,0 +1,23 @@
+{
+  "examples/realtime/closing-slow-consumer.json": "asyncapi/realtime-v1.json#/components/schemas/Closing",
+  "examples/realtime/connection-state-changed.json": "asyncapi/realtime-v1.json#/components/schemas/ConnectionStateChanged",
+  "examples/realtime/data-gap.json": "asyncapi/realtime-v1.json#/components/schemas/GapDetected",
+  "examples/realtime/freshness-changed.json": "asyncapi/realtime-v1.json#/components/schemas/FreshnessChanged",
+  "examples/realtime/heartbeat.json": "asyncapi/realtime-v1.json#/components/schemas/Heartbeat",
+  "examples/realtime/inference-window.json": "asyncapi/realtime-v1.json#/components/schemas/InferenceWindowAdmitted",
+  "examples/realtime/snapshot.json": "asyncapi/realtime-v1.json#/components/schemas/Snapshot",
+  "examples/realtime/subscribe.json": "asyncapi/realtime-v1.json#/components/schemas/Subscribe",
+  "examples/realtime/welcome.json": "asyncapi/realtime-v1.json#/components/schemas/Welcome",
+  "examples/records/data-gap.json": "schemas/DataGap.schema.json",
+  "examples/records/device-status.json": "schemas/DeviceStatusRecord.schema.json",
+  "examples/records/inference-valid.json": "schemas/InferenceWindowRecord.schema.json",
+  "examples/records/inference-withheld.json": "schemas/InferenceWindowRecord.schema.json",
+  "examples/rest/compatibility-compatible.json": "schemas/CompatibilityReport.schema.json",
+  "examples/rest/compatibility-incompatible.json": "schemas/CompatibilityReport.schema.json",
+  "examples/rest/device-health.json": "schemas/DeviceHealth.schema.json",
+  "examples/rest/error-not-found.json": "schemas/ErrorResponse.schema.json",
+  "examples/rest/live-snapshot.json": "schemas/LiveSnapshot.schema.json",
+  "examples/rest/page-info.json": "openapi/planned-v1.json#/components/schemas/PageInfo",
+  "examples/rest/recording-session.json": "schemas/RecordingSession.schema.json",
+  "examples/rest/session-analytics.json": "schemas/SessionAnalytics.schema.json"
+}

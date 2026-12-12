@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "service": {
+      "const": "auralis-backend",
+      "title": "Service",
+      "type": "string"
+    },
+    "status": {
+      "const": "alive",
+      "description": "The process is running and serving HTTP. Says nothing about devices, storage or data.",
+      "title": "Status",
+      "type": "string"
+    },
+    "uptime_s": {
+      "minimum": 0,
+      "title": "Uptime S",
+      "type": "number"
+    },
+    "version": {
+      "title": "Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "status",
+    "service",
+    "version",
+    "uptime_s"
+  ],
+  "title": "LivenessResponse",
+  "type": "object"
+}

@@ -1,0 +1,304 @@
+{
+  "$defs": {
+    "AlertEpisode": {
+      "additionalProperties": false,
+      "description": "A run of consecutive valid windows whose smoothed (4-of-5) Model D alert was positive.",
+      "properties": {
+        "first_device_seq": {
+          "minimum": 0,
+          "title": "First Device Seq",
+          "type": "integer"
+        },
+        "interpretation": {
+          "const": "pattern_resembling_laboratory_stressor_response",
+          "default": "pattern_resembling_laboratory_stressor_response",
+          "title": "Interpretation",
+          "type": "string"
+        },
+        "interrupted_by": {
+          "enum": [
+            "none",
+            "withheld_window",
+            "data_gap",
+            "session_end"
+          ],
+          "title": "Interrupted By",
+          "type": "string"
+        },
+        "interval": {
+          "$ref": "#/$defs/TimeEstimate"
+        },
+        "kind": {
+          "const": "smoothed_model_alert",
+          "default": "smoothed_model_alert",
+          "title": "Kind",
+          "type": "string"
+        },
+        "last_device_seq": {
+          "minimum": 0,
+          "title": "Last Device Seq",
+          "type": "integer"
+        },
+        "session_id": {
+          "pattern": "^ses_[0-9a-z]{20,40}$",
+          "title": "Session Id",
+          "type": "string"
+        },
+        "windows": {
+          "minimum": 1,
+          "title": "Windows",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "session_id",
+        "first_device_seq",
+        "last_device_seq",
+        "windows",
+        "interval",
+        "interrupted_by"
+      ],
+      "title": "AlertEpisode",
+      "type": "object"
+    },
+    "Coverage": {
+      "additionalProperties": false,
+      "description": "How much of an interval the gateway can account for. Nothing is interpolated.",
+      "properties": {
+        "expected_windows": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Windows the device would have produced over the observed device time (step 5 s); null when the device time span is unknown.",
+          "title": "Expected Windows"
+        },
+        "missing_windows_reported": {
+          "description": "Sum of device-reported and sequence-gap counts.",
+          "minimum": 0,
+          "title": "Missing Windows Reported",
+          "type": "integer"
+        },
+        "unobserved_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Device-reported time without a session; null if unknown.",
+          "title": "Unobserved Ms"
+        },
+        "valid_fraction_of_observed": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "valid / observed; null when nothing was observed. Not a share of wall-clock time.",
+          "title": "Valid Fraction Of Observed"
+        },
+        "windows": {
+          "$ref": "#/$defs/WindowCounts"
+        }
+      },
+      "required": [
+        "windows",
+        "expected_windows",
+        "missing_windows_reported",
+        "unobserved_ms",
+        "valid_fraction_of_observed"
+      ],
+      "title": "Coverage",
+      "type": "object"
+    },
+    "TimeEstimate": {
+      "additionalProperties": false,
+      "description": "UTC interval that contains the instant at which a device event happened.\n\nThe device clock is not synchronised. The gateway bounds a device time by its own receipt time: the event\nhappened at most ``latest`` (receipt minus the device-reported age) and, where the device bounds the delivery\ndelay of the record, not before ``earliest``. ``method`` names how the bounds were derived:\n``receipt_upper_bound_only`` (no lower bound) or ``receipt_bounded_provisional_delivery_limit`` (the lower bound\nrests on a provisional delivery limit that has not been physically measured). The bounds are in whole\nmilliseconds of the gateway clock, whose own offset to true UTC is unknown.",
+      "properties": {
+        "earliest": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Lower bound; null when no lower bound can be derived.",
+          "title": "Earliest"
+        },
+        "latest": {
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+          "title": "Latest",
+          "type": "string"
+        },
+        "method": {
+          "pattern": "^[a-z_]+$",
+          "title": "Method",
+          "type": "string"
+        }
+      },
+      "required": [
+        "earliest",
+        "latest",
+        "method"
+      ],
+      "title": "TimeEstimate",
+      "type": "object"
+    },
+    "WindowCounts": {
+      "additionalProperties": false,
+      "description": "Windows the gateway received in an interval, by inference state. ``observed`` = valid + withheld + not_ready.",
+      "properties": {
+        "not_ready": {
+          "minimum": 0,
+          "title": "Not Ready",
+          "type": "integer"
+        },
+        "observed": {
+          "minimum": 0,
+          "title": "Observed",
+          "type": "integer"
+        },
+        "valid": {
+          "minimum": 0,
+          "title": "Valid",
+          "type": "integer"
+        },
+        "withheld": {
+          "minimum": 0,
+          "title": "Withheld",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "observed",
+        "valid",
+        "withheld",
+        "not_ready"
+      ],
+      "title": "WindowCounts",
+      "type": "object"
+    },
+    "WithheldReasonCount": {
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "description": "A telemetry v1 reason name (reasons of the INFERENCE record).",
+          "title": "Reason",
+          "type": "string"
+        },
+        "windows": {
+          "minimum": 1,
+          "title": "Windows",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "reason",
+        "windows"
+      ],
+      "title": "WithheldReasonCount",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Coverage-aware summary of one recording session. Every share names its denominator.",
+  "properties": {
+    "alert_episodes": {
+      "items": {
+        "$ref": "#/$defs/AlertEpisode"
+      },
+      "title": "Alert Episodes",
+      "type": "array"
+    },
+    "calibration_outcomes": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "description": "Calibration events in the session by outcome.",
+      "title": "Calibration Outcomes",
+      "type": "object"
+    },
+    "coverage": {
+      "$ref": "#/$defs/Coverage"
+    },
+    "gaps": {
+      "minimum": 0,
+      "title": "Gaps",
+      "type": "integer"
+    },
+    "limitations": {
+      "description": "Plain-language limitations shown with the summary (model scope, coverage, verification).",
+      "items": {
+        "type": "string"
+      },
+      "title": "Limitations",
+      "type": "array"
+    },
+    "positive_fraction_of_valid": {
+      "anyOf": [
+        {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "positive_smoothed_windows / valid windows; null when no window was valid.",
+      "title": "Positive Fraction Of Valid"
+    },
+    "positive_smoothed_windows": {
+      "description": "Valid windows with smoothed_alert true.",
+      "minimum": 0,
+      "title": "Positive Smoothed Windows",
+      "type": "integer"
+    },
+    "session_id": {
+      "pattern": "^ses_[0-9a-z]{20,40}$",
+      "title": "Session Id",
+      "type": "string"
+    },
+    "withheld_reasons": {
+      "description": "Why windows were withheld, most frequent first.",
+      "items": {
+        "$ref": "#/$defs/WithheldReasonCount"
+      },
+      "title": "Withheld Reasons",
+      "type": "array"
+    }
+  },
+  "required": [
+    "session_id",
+    "coverage",
+    "positive_smoothed_windows",
+    "positive_fraction_of_valid",
+    "alert_episodes",
+    "withheld_reasons",
+    "calibration_outcomes",
+    "gaps",
+    "limitations"
+  ],
+  "title": "SessionAnalytics",
+  "type": "object"
+}

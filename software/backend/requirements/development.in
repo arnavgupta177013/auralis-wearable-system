@@ -1,0 +1,15 @@
+# Direct development dependencies (must equal [project.optional-dependencies].dev in ../pyproject.toml).
+# Lock: requirements/development.txt (see ../README.md, "Environment").
+-r runtime.in
+bandit>=1.7.10
+coverage[toml]>=7.6
+httpx2>=2.18  # test client transport for starlette.testclient (replaces httpx there)
+hypothesis>=6.112
+jsonschema>=4.23
+mypy>=1.13
+pip-audit>=2.7
+pip-tools>=7.4
+pytest>=8.3
+ruff>=0.7
+setuptools>=68
+wheel>=0.44

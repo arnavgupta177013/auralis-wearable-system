@@ -1,0 +1,224 @@
+{
+  "$defs": {
+    "Coverage": {
+      "additionalProperties": false,
+      "description": "How much of an interval the gateway can account for. Nothing is interpolated.",
+      "properties": {
+        "expected_windows": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Windows the device would have produced over the observed device time (step 5 s); null when the device time span is unknown.",
+          "title": "Expected Windows"
+        },
+        "missing_windows_reported": {
+          "description": "Sum of device-reported and sequence-gap counts.",
+          "minimum": 0,
+          "title": "Missing Windows Reported",
+          "type": "integer"
+        },
+        "unobserved_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Device-reported time without a session; null if unknown.",
+          "title": "Unobserved Ms"
+        },
+        "valid_fraction_of_observed": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "valid / observed; null when nothing was observed. Not a share of wall-clock time.",
+          "title": "Valid Fraction Of Observed"
+        },
+        "windows": {
+          "$ref": "#/$defs/WindowCounts"
+        }
+      },
+      "required": [
+        "windows",
+        "expected_windows",
+        "missing_windows_reported",
+        "unobserved_ms",
+        "valid_fraction_of_observed"
+      ],
+      "title": "Coverage",
+      "type": "object"
+    },
+    "DataOrigin": {
+      "description": "Where a record comes from. Stored, queried, exported and displayed separately; never mixed.",
+      "enum": [
+        "device_live",
+        "device_synthetic",
+        "simulated"
+      ],
+      "title": "DataOrigin",
+      "type": "string"
+    },
+    "WindowCounts": {
+      "additionalProperties": false,
+      "description": "Windows the gateway received in an interval, by inference state. ``observed`` = valid + withheld + not_ready.",
+      "properties": {
+        "not_ready": {
+          "minimum": 0,
+          "title": "Not Ready",
+          "type": "integer"
+        },
+        "observed": {
+          "minimum": 0,
+          "title": "Observed",
+          "type": "integer"
+        },
+        "valid": {
+          "minimum": 0,
+          "title": "Valid",
+          "type": "integer"
+        },
+        "withheld": {
+          "minimum": 0,
+          "title": "Withheld",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "observed",
+        "valid",
+        "withheld",
+        "not_ready"
+      ],
+      "title": "WindowCounts",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One boot of one device as observed by the gateway.",
+  "properties": {
+    "boot_generation": {
+      "description": "With boot_id, the boot this session covers (RecordProvenance).",
+      "minimum": 0,
+      "title": "Boot Generation",
+      "type": "integer"
+    },
+    "boot_id": {
+      "pattern": "^[0-9a-f]{8}$",
+      "title": "Boot Id",
+      "type": "string"
+    },
+    "connections": {
+      "minimum": 1,
+      "title": "Connections",
+      "type": "integer"
+    },
+    "coverage": {
+      "$ref": "#/$defs/Coverage"
+    },
+    "device_id": {
+      "pattern": "^dev_[0-9a-z]{20,40}$",
+      "title": "Device Id",
+      "type": "string"
+    },
+    "firmware_version": {
+      "title": "Firmware Version",
+      "type": "string"
+    },
+    "first_received_at": {
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+      "title": "First Received At",
+      "type": "string"
+    },
+    "hardware_line": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Hardware Line"
+    },
+    "last_received_at": {
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+      "title": "Last Received At",
+      "type": "string"
+    },
+    "local_utc_offset_minutes": {
+      "anyOf": [
+        {
+          "maximum": 840,
+          "minimum": -840,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "UTC offset of the gateway host's local time at the first record, from its operating system; null when not available. Kept for interpretation (time of day); never used to convert device times, and a change during the session (daylight saving) is not reflected.",
+      "title": "Local Utc Offset Minutes"
+    },
+    "model_identity": {
+      "description": "model_config/feature_spec/model_digest, e.g. 'D/stepc-1/f52d357a'.",
+      "title": "Model Identity",
+      "type": "string"
+    },
+    "open": {
+      "description": "True while records of this boot can still arrive.",
+      "title": "Open",
+      "type": "boolean"
+    },
+    "origin": {
+      "$ref": "#/$defs/DataOrigin"
+    },
+    "protocol_version": {
+      "pattern": "^1\\.\\d+$",
+      "title": "Protocol Version",
+      "type": "string"
+    },
+    "session_id": {
+      "pattern": "^ses_[0-9a-z]{20,40}$",
+      "title": "Session Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "session_id",
+    "device_id",
+    "boot_id",
+    "boot_generation",
+    "origin",
+    "firmware_version",
+    "protocol_version",
+    "hardware_line",
+    "model_identity",
+    "first_received_at",
+    "last_received_at",
+    "local_utc_offset_minutes",
+    "connections",
+    "open",
+    "coverage"
+  ],
+  "title": "RecordingSession",
+  "type": "object"
+}

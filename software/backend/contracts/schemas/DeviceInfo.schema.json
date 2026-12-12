@@ -1,0 +1,214 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "DEVICE_INFO content, field for field (constant for one boot).",
+  "properties": {
+    "board": {
+      "enum": [
+        "esp32_devkit",
+        "xiao_esp32c3",
+        "xiao_esp32c3_revc",
+        "xiao_esp32c3_p1"
+      ],
+      "title": "Board",
+      "type": "string"
+    },
+    "boot_id": {
+      "pattern": "^[0-9a-f]{8}$",
+      "title": "Boot Id",
+      "type": "string"
+    },
+    "build": {
+      "enum": [
+        "normal",
+        "diagnostic"
+      ],
+      "title": "Build",
+      "type": "string"
+    },
+    "calibration_duration_s": {
+      "maximum": 65535,
+      "minimum": 0,
+      "title": "Calibration Duration S",
+      "type": "integer"
+    },
+    "capabilities": {
+      "items": {
+        "enum": [
+          "inference",
+          "device_status",
+          "hardware_status",
+          "events",
+          "comm_diag",
+          "cmd_query",
+          "cmd_recalibrate",
+          "cmd_dismiss_alert",
+          "skin_temperature_uncalibrated",
+          "motion_diagnostic",
+          "battery_voltage",
+          "event_button",
+          "finger_eda",
+          "raw_ppg_stream",
+          "le_secure_connections",
+          "bonding_window",
+          "synthetic_source"
+        ],
+        "type": "string"
+      },
+      "title": "Capabilities",
+      "type": "array"
+    },
+    "capabilities_raw": {
+      "maximum": 4294967295,
+      "minimum": 0,
+      "title": "Capabilities Raw",
+      "type": "integer"
+    },
+    "diag_period_s": {
+      "maximum": 255,
+      "minimum": 0,
+      "title": "Diag Period S",
+      "type": "integer"
+    },
+    "diagnostic_flag": {
+      "title": "Diagnostic Flag",
+      "type": "boolean"
+    },
+    "feature_spec": {
+      "maxLength": 16,
+      "title": "Feature Spec",
+      "type": "string"
+    },
+    "fw_name": {
+      "maxLength": 24,
+      "title": "Fw Name",
+      "type": "string"
+    },
+    "fw_version": {
+      "description": "Free text; never used to infer capabilities.",
+      "maxLength": 16,
+      "title": "Fw Version",
+      "type": "string"
+    },
+    "hw_revision": {
+      "enum": [
+        "breadboard_v0.3",
+        "generic",
+        "rev_c",
+        "perfboard_p1"
+      ],
+      "title": "Hw Revision",
+      "type": "string"
+    },
+    "max_fragments": {
+      "maximum": 255,
+      "minimum": 0,
+      "title": "Max Fragments",
+      "type": "integer"
+    },
+    "max_message": {
+      "maximum": 65535,
+      "minimum": 0,
+      "title": "Max Message",
+      "type": "integer"
+    },
+    "model_config": {
+      "maxLength": 4,
+      "title": "Model Config",
+      "type": "string"
+    },
+    "model_digest": {
+      "pattern": "^[0-9a-f]{8}$",
+      "title": "Model Digest",
+      "type": "string"
+    },
+    "pin_profile": {
+      "maxLength": 40,
+      "title": "Pin Profile",
+      "type": "string"
+    },
+    "protocol_major": {
+      "maximum": 255,
+      "minimum": 0,
+      "title": "Protocol Major",
+      "type": "integer"
+    },
+    "protocol_minor": {
+      "maximum": 255,
+      "minimum": 0,
+      "title": "Protocol Minor",
+      "type": "integer"
+    },
+    "reset_reason": {
+      "pattern": "^[a-z_]+$",
+      "title": "Reset Reason",
+      "type": "string"
+    },
+    "security_level": {
+      "enum": [
+        "lesc_just_works_bonded",
+        "lesc_mitm_bonded"
+      ],
+      "title": "Security Level",
+      "type": "string"
+    },
+    "source_digest32": {
+      "description": "First 32 bits of the firmware source SHA-256; 00000000 = unknown build (not made by the build tool).",
+      "pattern": "^[0-9a-f]{8}$",
+      "title": "Source Digest32",
+      "type": "string"
+    },
+    "status_period_s": {
+      "maximum": 255,
+      "minimum": 0,
+      "title": "Status Period S",
+      "type": "integer"
+    },
+    "step_s": {
+      "maximum": 255,
+      "minimum": 0,
+      "title": "Step S",
+      "type": "integer"
+    },
+    "synthetic_flag": {
+      "title": "Synthetic Flag",
+      "type": "boolean"
+    },
+    "window_s": {
+      "maximum": 255,
+      "minimum": 0,
+      "title": "Window S",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "protocol_major",
+    "protocol_minor",
+    "build",
+    "security_level",
+    "capabilities",
+    "capabilities_raw",
+    "max_message",
+    "max_fragments",
+    "source_digest32",
+    "model_digest",
+    "boot_id",
+    "reset_reason",
+    "board",
+    "hw_revision",
+    "window_s",
+    "step_s",
+    "status_period_s",
+    "diag_period_s",
+    "calibration_duration_s",
+    "fw_name",
+    "fw_version",
+    "model_config",
+    "feature_spec",
+    "pin_profile",
+    "synthetic_flag",
+    "diagnostic_flag"
+  ],
+  "title": "DeviceInfo",
+  "type": "object"
+}

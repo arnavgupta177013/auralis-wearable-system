@@ -1,0 +1,212 @@
+{
+  "$defs": {
+    "GapKind": {
+      "enum": [
+        "transport_sequence_gap",
+        "device_reported_missed",
+        "inference_sequence_gap",
+        "event_sequence_gap",
+        "disconnected_interval",
+        "pre_admission_dropped",
+        "rejected_records"
+      ],
+      "title": "GapKind",
+      "type": "string"
+    },
+    "RecordType": {
+      "enum": [
+        "session_start",
+        "device_info",
+        "inference",
+        "device_status",
+        "event",
+        "comm_diag",
+        "cmd_response"
+      ],
+      "title": "RecordType",
+      "type": "string"
+    },
+    "TimeEstimate": {
+      "additionalProperties": false,
+      "description": "UTC interval that contains the instant at which a device event happened.\n\nThe device clock is not synchronised. The gateway bounds a device time by its own receipt time: the event\nhappened at most ``latest`` (receipt minus the device-reported age) and, where the device bounds the delivery\ndelay of the record, not before ``earliest``. ``method`` names how the bounds were derived:\n``receipt_upper_bound_only`` (no lower bound) or ``receipt_bounded_provisional_delivery_limit`` (the lower bound\nrests on a provisional delivery limit that has not been physically measured). The bounds are in whole\nmilliseconds of the gateway clock, whose own offset to true UTC is unknown.",
+      "properties": {
+        "earliest": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Lower bound; null when no lower bound can be derived.",
+          "title": "Earliest"
+        },
+        "latest": {
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+          "title": "Latest",
+          "type": "string"
+        },
+        "method": {
+          "pattern": "^[a-z_]+$",
+          "title": "Method",
+          "type": "string"
+        }
+      },
+      "required": [
+        "earliest",
+        "latest",
+        "method"
+      ],
+      "title": "TimeEstimate",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "An interval or count of data that the gateway did not observe. Gaps are never filled or interpolated.",
+  "properties": {
+    "boot_generation": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Boot generation of boot_id (RecordProvenance); null when boot_id is null.",
+      "title": "Boot Generation"
+    },
+    "boot_id": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{8}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Boot Id"
+    },
+    "connection_id": {
+      "anyOf": [
+        {
+          "pattern": "^con_[0-9a-z]{8,40}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Connection Id"
+    },
+    "detail": {
+      "maxLength": 200,
+      "title": "Detail",
+      "type": "string"
+    },
+    "detected_at": {
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+      "title": "Detected At",
+      "type": "string"
+    },
+    "device_duration_ms": {
+      "anyOf": [
+        {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Device-reported duration, when known.",
+      "title": "Device Duration Ms"
+    },
+    "first_missing_seq": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "First Missing Seq"
+    },
+    "interval": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TimeEstimate"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "UTC bounds of the gap, when derivable."
+    },
+    "kind": {
+      "$ref": "#/$defs/GapKind"
+    },
+    "last_missing_seq": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Last Missing Seq"
+    },
+    "record_type": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RecordType"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "records_missing": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Count of missing records when known; null if unknown.",
+      "title": "Records Missing"
+    }
+  },
+  "required": [
+    "kind",
+    "boot_id",
+    "records_missing",
+    "detected_at",
+    "detail"
+  ],
+  "title": "DataGap",
+  "type": "object"
+}

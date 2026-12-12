@@ -1,0 +1,488 @@
+{
+  "$defs": {
+    "CalibrationState": {
+      "enum": [
+        "none",
+        "in_progress",
+        "valid",
+        "rejected"
+      ],
+      "title": "CalibrationState",
+      "type": "string"
+    },
+    "CalibrationSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "flags": {
+          "description": "Names of the flags_raw bits (rejection reasons and warnings).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Flags",
+          "type": "array"
+        },
+        "flags_raw": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Flags Raw",
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/CalibrationState"
+        }
+      },
+      "required": [
+        "state",
+        "flags",
+        "flags_raw"
+      ],
+      "title": "CalibrationSummary",
+      "type": "object"
+    },
+    "Decision": {
+      "additionalProperties": false,
+      "properties": {
+        "smoothed_alert": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "4-of-5 smoothed decision; null unless valid.",
+          "title": "Smoothed Alert"
+        },
+        "window_alert": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Window decision (logit >= threshold); null unless valid.",
+          "title": "Window Alert"
+        }
+      },
+      "required": [
+        "window_alert",
+        "smoothed_alert"
+      ],
+      "title": "Decision",
+      "type": "object"
+    },
+    "Features": {
+      "additionalProperties": false,
+      "description": "The three Model D inputs as computed by the device; null when not computable.",
+      "properties": {
+        "eda_slope_rel": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Least-squares slope (per s) of low-passed EDA over the window divided by the calibration sigma; dimensionless.",
+          "title": "Eda Slope Rel"
+        },
+        "hr_mean_bpm": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Mean heart rate over the window, beats per minute, estimated by the device from fingertip/wrist PPG.",
+          "title": "Hr Mean Bpm"
+        },
+        "scr_count_rel": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Number of phasic EDA peaks with prominence >= the calibration sigma in the window.",
+          "title": "Scr Count Rel"
+        }
+      },
+      "required": [
+        "hr_mean_bpm",
+        "eda_slope_rel",
+        "scr_count_rel"
+      ],
+      "title": "Features",
+      "type": "object"
+    },
+    "InferenceState": {
+      "enum": [
+        "not_ready",
+        "withheld",
+        "valid"
+      ],
+      "title": "InferenceState",
+      "type": "string"
+    },
+    "InferenceValidity": {
+      "additionalProperties": false,
+      "properties": {
+        "reasons": {
+          "description": "Why the window was not valid; empty exactly when valid.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        },
+        "reasons_raw": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Reasons Raw",
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/InferenceState"
+        }
+      },
+      "required": [
+        "state",
+        "reasons",
+        "reasons_raw"
+      ],
+      "title": "InferenceValidity",
+      "type": "object"
+    },
+    "Phase": {
+      "enum": [
+        "wait_signal",
+        "warmup",
+        "calibrating",
+        "running"
+      ],
+      "title": "Phase",
+      "type": "string"
+    },
+    "Score": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "uncalibrated_logit",
+          "description": "Not a probability and not a clinical score.",
+          "title": "Kind",
+          "type": "string"
+        },
+        "logit": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Uncalibrated logit z; null unless the window is valid.",
+          "title": "Logit"
+        },
+        "threshold": {
+          "description": "Frozen operating point OP1 on the logit scale (float32 as sent).",
+          "title": "Threshold",
+          "type": "number"
+        }
+      },
+      "required": [
+        "logit",
+        "threshold",
+        "kind"
+      ],
+      "title": "Score",
+      "type": "object"
+    },
+    "SignalQuality": {
+      "additionalProperties": false,
+      "properties": {
+        "eda_mean_us": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Mean raw EDA conductance in the window, microsiemens.",
+          "title": "Eda Mean Us"
+        },
+        "eda_range_us": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Range of raw EDA conductance, microsiemens.",
+          "title": "Eda Range Us"
+        },
+        "motion_sd_g": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "SD of |acceleration| in g; diagnostic only, never gates; null without an IMU.",
+          "title": "Motion Sd G"
+        },
+        "ppg_beats": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Detected beats in the window; null when unknown.",
+          "title": "Ppg Beats"
+        },
+        "ppg_quality": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Training PPG quality statistic of the window (device).",
+          "title": "Ppg Quality"
+        },
+        "ppg_rate_hz": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Measured PPG sample rate; null when unknown.",
+          "title": "Ppg Rate Hz"
+        }
+      },
+      "required": [
+        "ppg_quality",
+        "ppg_beats",
+        "ppg_rate_hz",
+        "eda_mean_us",
+        "eda_range_us",
+        "motion_sd_g"
+      ],
+      "title": "SignalQuality",
+      "type": "object"
+    },
+    "WindowAlert": {
+      "additionalProperties": false,
+      "properties": {
+        "actuator_requested": {
+          "description": "The frozen policy's request before the reliability layer; not the device's actuator command (device_status.alert).",
+          "title": "Actuator Requested",
+          "type": "boolean"
+        },
+        "state": {
+          "$ref": "#/$defs/WindowAlertState"
+        }
+      },
+      "required": [
+        "state",
+        "actuator_requested"
+      ],
+      "title": "WindowAlert",
+      "type": "object"
+    },
+    "WindowAlertState": {
+      "enum": [
+        "none",
+        "active",
+        "suspended_signal_loss"
+      ],
+      "title": "WindowAlertState",
+      "type": "string"
+    },
+    "WindowHealth": {
+      "additionalProperties": false,
+      "properties": {
+        "alerts_raised": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Alerts Raised",
+          "type": "integer"
+        },
+        "bvp_filter_resets": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Bvp Filter Resets",
+          "type": "integer"
+        },
+        "cal_attempts": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Cal Attempts",
+          "type": "integer"
+        },
+        "cal_interruptions": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Cal Interruptions",
+          "type": "integer"
+        },
+        "cal_rejections": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Cal Rejections",
+          "type": "integer"
+        },
+        "eda_filter_resets": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Eda Filter Resets",
+          "type": "integer"
+        },
+        "eda_invalid_samples": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Eda Invalid Samples",
+          "type": "integer"
+        },
+        "ppg_invalid_samples": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Ppg Invalid Samples",
+          "type": "integer"
+        },
+        "windows_not_ready": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Windows Not Ready",
+          "type": "integer"
+        },
+        "windows_total": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Windows Total",
+          "type": "integer"
+        },
+        "windows_valid": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Windows Valid",
+          "type": "integer"
+        },
+        "windows_withheld": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Windows Withheld",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "windows_total",
+        "windows_valid",
+        "windows_withheld",
+        "windows_not_ready",
+        "alerts_raised",
+        "ppg_invalid_samples",
+        "eda_invalid_samples",
+        "bvp_filter_resets",
+        "eda_filter_resets",
+        "cal_attempts",
+        "cal_rejections",
+        "cal_interruptions"
+      ],
+      "title": "WindowHealth",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Device-reported content of one window (telemetry v1 semantics; device fields only).",
+  "properties": {
+    "alert": {
+      "$ref": "#/$defs/WindowAlert"
+    },
+    "calibration": {
+      "$ref": "#/$defs/CalibrationSummary"
+    },
+    "decision": {
+      "$ref": "#/$defs/Decision"
+    },
+    "device_seq": {
+      "description": "tm_seq: inference record counter since boot (identity within a boot).",
+      "maximum": 4294967295,
+      "minimum": 0,
+      "title": "Device Seq",
+      "type": "integer"
+    },
+    "features": {
+      "$ref": "#/$defs/Features"
+    },
+    "health": {
+      "$ref": "#/$defs/WindowHealth"
+    },
+    "inference": {
+      "$ref": "#/$defs/InferenceValidity"
+    },
+    "phase": {
+      "$ref": "#/$defs/Phase"
+    },
+    "score": {
+      "$ref": "#/$defs/Score"
+    },
+    "signal": {
+      "$ref": "#/$defs/SignalQuality"
+    },
+    "window_end_device_ms": {
+      "description": "Window end on the device's monotonic clock (ms since boot, wraps after 49.7 days).",
+      "maximum": 4294967295,
+      "minimum": 0,
+      "title": "Window End Device Ms",
+      "type": "integer"
+    },
+    "window_index": {
+      "description": "Window counter since power-on.",
+      "maximum": 4294967295,
+      "minimum": 0,
+      "title": "Window Index",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "device_seq",
+    "window_index",
+    "window_end_device_ms",
+    "phase",
+    "calibration",
+    "inference",
+    "score",
+    "features",
+    "decision",
+    "alert",
+    "signal",
+    "health"
+  ],
+  "title": "InferenceWindow",
+  "type": "object"
+}

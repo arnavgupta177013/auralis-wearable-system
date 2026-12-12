@@ -1,6 +1,6 @@
 # AURALIS BLE reference client
 
-Reference decoder and client for the AURALIS BLE protocol v1.0
+Reference decoder and client for the AURALIS BLE protocol v1.1 (records of v1.0 devices decode too)
 ([specification](../../documentation/system-architecture/ble-communication-protocol.md)).
 
 | module | needs | what it does |

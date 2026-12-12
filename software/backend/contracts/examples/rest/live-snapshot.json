@@ -1,0 +1,150 @@
+{
+  "connection_state": "streaming",
+  "device_id": "dev_0000000000examplep1dev",
+  "inference": {
+    "alert": {
+      "actuator_requested": false,
+      "state": "none"
+    },
+    "calibration": {
+      "flags": [],
+      "flags_raw": 0,
+      "state": "valid"
+    },
+    "decision": {
+      "smoothed_alert": false,
+      "window_alert": true
+    },
+    "device_seq": 93,
+    "features": {
+      "eda_slope_rel": 2.76580048,
+      "hr_mean_bpm": 111.962311,
+      "scr_count_rel": 3.0
+    },
+    "health": {
+      "alerts_raised": 0,
+      "bvp_filter_resets": 0,
+      "cal_attempts": 1,
+      "cal_interruptions": 0,
+      "cal_rejections": 0,
+      "eda_filter_resets": 0,
+      "eda_invalid_samples": 0,
+      "ppg_invalid_samples": 0,
+      "windows_not_ready": 66,
+      "windows_total": 94,
+      "windows_valid": 28,
+      "windows_withheld": 0
+    },
+    "inference": {
+      "reasons": [],
+      "reasons_raw": 0,
+      "state": "valid"
+    },
+    "phase": "running",
+    "score": {
+      "kind": "uncalibrated_logit",
+      "logit": 1.36988091,
+      "threshold": 0.0643876046
+    },
+    "signal": {
+      "eda_mean_us": 2.37013245,
+      "eda_range_us": 0.801136613,
+      "motion_sd_g": 0.0,
+      "ppg_beats": 46,
+      "ppg_quality": 0.600000024,
+      "ppg_rate_hz": 99.9987564
+    },
+    "window_end_device_ms": 495000,
+    "window_index": 93
+  },
+  "inference_freshness": "current",
+  "inference_received_at": "2026-12-01T09:12:00Z",
+  "open_gap": null,
+  "session_id": "ses_0000000000examplesession",
+  "status": {
+    "alert": {
+      "activations": 0,
+      "actuator_commanded": false,
+      "actuator_permitted": true,
+      "budget_exhausted": 0,
+      "cooldown_remaining_ms": null,
+      "dismissals": 0,
+      "ended": 0,
+      "fault_inhibitions": 0,
+      "fresh_valid_windows": 1,
+      "inhibit": [
+        "no_active_alert"
+      ],
+      "inhibit_raw": 128,
+      "max_on_trips": 0,
+      "policy_output": false,
+      "rate_limited": 0,
+      "started": 0,
+      "state": "idle"
+    },
+    "build": "host",
+    "calibration": {
+      "accepted": 1,
+      "interrupted": 0,
+      "invalidations": 0,
+      "last_invalidation": "none",
+      "last_outcome": "accepted",
+      "last_rejection_flags_raw": 65570,
+      "progress_permille": null,
+      "recal_requests": 0,
+      "rejected": 1,
+      "valid": true,
+      "warmup_permille": 1000
+    },
+    "diagnostic_measurements": null,
+    "hardware": null,
+    "motion_quality": "unvalidated",
+    "reliability": {
+      "faults": [],
+      "faults_raw": 0,
+      "illegal_transitions": 0,
+      "inference_eligible": true,
+      "state": "monitoring_ready",
+      "state_ms": 0,
+      "transitions": 4
+    },
+    "reset": {
+      "class": "power_on",
+      "consecutive_abnormal": 0,
+      "latched": false,
+      "reason": "not_applicable"
+    },
+    "sensors": {
+      "eda": {
+        "attempts": 0,
+        "comm_errors": 0,
+        "faults": 0,
+        "recoveries": 0,
+        "status": "ok"
+      },
+      "imu": {
+        "read_errors": 0,
+        "status": "present_unvalidated"
+      },
+      "ppg": {
+        "attempts": 0,
+        "comm_errors": 0,
+        "faults": 0,
+        "recoveries": 0,
+        "status": "ok"
+      }
+    },
+    "watchdog": {
+      "feeds": 0,
+      "max_gap_eda_ms": 0,
+      "max_gap_ppg_ms": 0,
+      "stale_limit_ms": 2500,
+      "stall_events": 0,
+      "subscribed": false,
+      "timeout_s": null,
+      "withheld": 0
+    },
+    "window_index": 126
+  },
+  "status_freshness": "current"
+}

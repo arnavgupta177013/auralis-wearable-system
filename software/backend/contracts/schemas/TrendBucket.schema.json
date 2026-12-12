@@ -1,0 +1,85 @@
+{
+  "$defs": {
+    "WindowCounts": {
+      "additionalProperties": false,
+      "description": "Windows the gateway received in an interval, by inference state. ``observed`` = valid + withheld + not_ready.",
+      "properties": {
+        "not_ready": {
+          "minimum": 0,
+          "title": "Not Ready",
+          "type": "integer"
+        },
+        "observed": {
+          "minimum": 0,
+          "title": "Observed",
+          "type": "integer"
+        },
+        "valid": {
+          "minimum": 0,
+          "title": "Valid",
+          "type": "integer"
+        },
+        "withheld": {
+          "minimum": 0,
+          "title": "Withheld",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "observed",
+        "valid",
+        "withheld",
+        "not_ready"
+      ],
+      "title": "WindowCounts",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One time bucket of a trend. Buckets without valid windows have null shares, never zero.",
+  "properties": {
+    "end": {
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+      "title": "End",
+      "type": "string"
+    },
+    "positive_fraction_of_valid": {
+      "anyOf": [
+        {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Positive Fraction Of Valid"
+    },
+    "positive_smoothed_windows": {
+      "minimum": 0,
+      "title": "Positive Smoothed Windows",
+      "type": "integer"
+    },
+    "start": {
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+      "title": "Start",
+      "type": "string"
+    },
+    "windows": {
+      "$ref": "#/$defs/WindowCounts"
+    }
+  },
+  "required": [
+    "start",
+    "end",
+    "windows",
+    "positive_smoothed_windows",
+    "positive_fraction_of_valid"
+  ],
+  "title": "TrendBucket",
+  "type": "object"
+}

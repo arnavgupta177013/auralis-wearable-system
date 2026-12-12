@@ -1,0 +1,28 @@
+# Package metadata of the AURALIS BLE reference client. It lets other components (the backend gateway) depend on the
+# decoder through an installed package instead of runtime sys.path edits. The decoder, session handling, simulated
+# transport and vectors check need only the standard library; the radio transport needs the optional "radio" extra.
+#
+# The simulated transport and the vectors check read the golden vectors from the repository
+# (firmware/esp32/verification/); install this package in editable mode from a repository checkout:
+#   python -m pip install --no-deps --no-build-isolation -e software/ble-reference-client
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "auralis-ble-reference-client"
+dynamic = ["version"]
+description = "Reference decoder and client for the AURALIS BLE protocol v1.1 (decodes v1.0 records too)"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+# pinned to the version checked by tests/test_bleak_adapter.py (requirements.txt carries the same pin)
+radio = ["bleak==0.22.3"]
+
+[tool.setuptools]
+packages = ["auralis_ble"]
+
+[tool.setuptools.dynamic]
+version = {attr = "auralis_ble.__version__"}

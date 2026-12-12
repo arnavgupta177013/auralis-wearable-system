@@ -1,0 +1,314 @@
+{
+  "components": {
+    "schemas": {
+      "ComponentReadiness": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "required": {
+            "description": "Whether overall readiness depends on this component.",
+            "title": "Required",
+            "type": "boolean"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ComponentStatusName"
+          }
+        },
+        "required": [
+          "name",
+          "status",
+          "required",
+          "detail"
+        ],
+        "title": "ComponentReadiness",
+        "type": "object"
+      },
+      "ComponentStatusName": {
+        "enum": [
+          "ready",
+          "not_ready",
+          "not_implemented",
+          "disabled"
+        ],
+        "title": "ComponentStatusName",
+        "type": "string"
+      },
+      "ErrorBody": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ErrorCode"
+          },
+          "correlation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Same value as the X-Request-ID response header.",
+            "title": "Correlation Id"
+          },
+          "details": {
+            "items": {
+              "$ref": "#/components/schemas/ErrorDetail"
+            },
+            "title": "Details",
+            "type": "array"
+          },
+          "message": {
+            "description": "Human-readable summary; not for programmatic matching (use code).",
+            "title": "Message",
+            "type": "string"
+          },
+          "retryable": {
+            "description": "True when repeating the identical request later may succeed.",
+            "title": "Retryable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "correlation_id",
+          "retryable"
+        ],
+        "title": "ErrorBody",
+        "type": "object"
+      },
+      "ErrorCode": {
+        "description": "Machine-readable error codes. Codes are never renamed or reused; new codes are appended.\n\nThe first group is emitted by this release. The second group is reserved for the planned application API and is\nlisted so clients can be written against the complete catalogue (application-api-contract.md, \"Error codes\").",
+        "enum": [
+          "request_validation_failed",
+          "malformed_request",
+          "untrusted_host",
+          "not_found",
+          "method_not_allowed",
+          "payload_too_large",
+          "not_ready",
+          "internal_error",
+          "unauthenticated",
+          "forbidden",
+          "unsupported_media_type",
+          "rate_limited",
+          "conflict",
+          "precondition_failed",
+          "idempotency_key_reused",
+          "cursor_invalid",
+          "cursor_expired",
+          "device_not_found",
+          "device_incompatible",
+          "device_revoked",
+          "session_not_found",
+          "consent_required",
+          "export_not_ready",
+          "export_expired",
+          "deletion_in_progress",
+          "subscription_limit_reached",
+          "service_unavailable"
+        ],
+        "title": "ErrorCode",
+        "type": "string"
+      },
+      "ErrorDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "issue": {
+            "description": "Machine-readable issue type (pydantic error type).",
+            "title": "Issue",
+            "type": "string"
+          },
+          "location": {
+            "description": "Path of the offending input, e.g. ['query', 'limit'].",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "message": {
+            "description": "Human-readable description. Never echoes the submitted value.",
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "location",
+          "issue",
+          "message"
+        ],
+        "title": "ErrorDetail",
+        "type": "object"
+      },
+      "ErrorResponse": {
+        "additionalProperties": false,
+        "description": "Body of every non-2xx response.",
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorBody"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "ErrorResponse",
+        "type": "object"
+      },
+      "LivenessResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "const": "auralis-backend",
+            "title": "Service",
+            "type": "string"
+          },
+          "status": {
+            "const": "alive",
+            "description": "The process is running and serving HTTP. Says nothing about devices, storage or data.",
+            "title": "Status",
+            "type": "string"
+          },
+          "uptime_s": {
+            "minimum": 0.0,
+            "title": "Uptime S",
+            "type": "number"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "service",
+          "version",
+          "uptime_s"
+        ],
+        "title": "LivenessResponse",
+        "type": "object"
+      },
+      "ReadinessResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "application_api": {
+            "const": "not_available",
+            "description": "This release serves no device, session or physiological data endpoints.",
+            "title": "Application Api",
+            "type": "string"
+          },
+          "components": {
+            "description": "Every backend component, including planned ones (status not_implemented). A planned component is never reported ready.",
+            "items": {
+              "$ref": "#/components/schemas/ComponentReadiness"
+            },
+            "title": "Components",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "not_ready"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "components",
+          "application_api"
+        ],
+        "title": "ReadinessResponse",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "The HTTP surface served by this release: liveness and readiness only. The planned application API is described in planned-v1.json and is not served.",
+    "summary": "Local-first gateway for the AURALIS wearable (stress-pattern detection research prototype; not a medical device).",
+    "title": "AURALIS backend gateway",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/health/live": {
+      "get": {
+        "operationId": "live_health_live_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LivenessResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Process liveness",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "ready_health_ready_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadinessResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadinessResponse"
+                }
+              }
+            },
+            "description": "A required component is not ready, or the application is shutting down."
+          }
+        },
+        "summary": "Readiness of the backend components",
+        "tags": [
+          "health"
+        ]
+      }
+    }
+  },
+  "x-implementation-status": "implemented"
+}

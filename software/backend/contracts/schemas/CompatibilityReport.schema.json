@@ -1,0 +1,135 @@
+{
+  "$defs": {
+    "BootTransition": {
+      "description": "How a newly assessed connection relates to the previous one on the same device link.",
+      "enum": [
+        "first_connection",
+        "same_boot_reconnect",
+        "device_rebooted",
+        "firmware_changed",
+        "hardware_identity_changed"
+      ],
+      "title": "BootTransition",
+      "type": "string"
+    },
+    "CompatibilityFindingModel": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "pattern": "^[a-z_]+$",
+          "title": "Code",
+          "type": "string"
+        },
+        "detail": {
+          "title": "Detail",
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "rejection",
+            "warning"
+          ],
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "severity",
+        "detail"
+      ],
+      "title": "CompatibilityFindingModel",
+      "type": "object"
+    },
+    "DataOrigin": {
+      "description": "Where a record comes from. Stored, queried, exported and displayed separately; never mixed.",
+      "enum": [
+        "device_live",
+        "device_synthetic",
+        "simulated"
+      ],
+      "title": "DataOrigin",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Application-visible result of the compatibility assessment of one connection.",
+  "properties": {
+    "assessed_at": {
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+      "title": "Assessed At",
+      "type": "string"
+    },
+    "boot_transition": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BootTransition"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "data_origin": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DataOrigin"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "findings": {
+      "items": {
+        "$ref": "#/$defs/CompatibilityFindingModel"
+      },
+      "title": "Findings",
+      "type": "array"
+    },
+    "hardware_line": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Hardware Line"
+    },
+    "negotiated": {
+      "const": false,
+      "description": "Protocol v1.1 has no negotiation: this is a gateway policy assessment of the device's declared identity.",
+      "title": "Negotiated",
+      "type": "boolean"
+    },
+    "physical_verification": {
+      "const": "not_verified",
+      "title": "Physical Verification",
+      "type": "string"
+    },
+    "verdict": {
+      "enum": [
+        "compatible",
+        "incompatible"
+      ],
+      "title": "Verdict",
+      "type": "string"
+    }
+  },
+  "required": [
+    "verdict",
+    "negotiated",
+    "findings",
+    "hardware_line",
+    "data_origin",
+    "physical_verification",
+    "boot_transition",
+    "assessed_at"
+  ],
+  "title": "CompatibilityReport",
+  "type": "object"
+}

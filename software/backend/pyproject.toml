@@ -1,0 +1,124 @@
+# AURALIS backend gateway: project metadata and tool configuration.
+#
+# Dependency management (details: README.md, "Environment"):
+#   * requirements/runtime.in and requirements/development.in list the direct third-party dependencies; they must
+#     equal [project].dependencies / [project.optional-dependencies].dev below minus the local package
+#     (checked by tests/test_packaging.py).
+#   * requirements/runtime.txt and requirements/development.txt are the hash-locked resolutions (pip-compile
+#     --generate-hashes --allow-unsafe), installed with pip --require-hashes.
+#   * auralis-ble-reference-client is the repository's own BLE decoder (software/ble-reference-client); it is not on
+#     any index and is installed from the checkout in editable mode.
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "auralis-backend"
+dynamic = ["version"]
+description = "AURALIS local-first backend gateway: BLE session compatibility, canonical data contracts and the application API foundation"
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "auralis-ble-reference-client==1.1.0",
+    "fastapi>=0.115",
+    "pydantic>=2.9,<3",
+    "pydantic-settings>=2.6,<3",
+    "uvicorn>=0.32",
+]
+
+[project.optional-dependencies]
+dev = [
+    "bandit>=1.7.10",
+    "coverage[toml]>=7.6",
+    "httpx2>=2.18",
+    "hypothesis>=6.112",
+    "jsonschema>=4.23",
+    "mypy>=1.13",
+    "pip-audit>=2.7",
+    "pip-tools>=7.4",
+    "pytest>=8.3",
+    "ruff>=0.7",
+    "setuptools>=68",
+    "wheel>=0.44",
+]
+
+[project.scripts]
+auralis-backend = "auralis_backend.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+auralis_backend = ["py.typed"]
+
+[tool.setuptools.dynamic]
+version = {attr = "auralis_backend.__version__"}
+
+# ------------------------------------------------------------------------------------------------------------ pytest
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config", "-p", "no:cacheprovider"]
+xfail_strict = true
+filterwarnings = ["error"]
+markers = [
+    "mutation: helpers used by the controlled mutation check (tools/mutation_check.py)",
+]
+
+# ---------------------------------------------------------------------------------------------------------- coverage
+[tool.coverage.run]
+branch = true
+source = ["auralis_backend"]
+# The serve tests run the real process; measure it too (the data files are combined by `coverage combine`).
+patch = ["subprocess"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+
+# -------------------------------------------------------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+src = ["src", "tests", "tools"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "S", "BLE", "A", "C4", "SIM", "RET", "PT", "PL", "RUF", "N", "TRY", "DTZ"]
+ignore = [
+    "PLR0913",  # domain constructors legitimately take many explicit fields
+    "TRY003",   # explicit messages on raised validation errors are intended
+    "N812",     # `protocol as P` is the reference client's own convention for its codec module
+]
+
+[tool.ruff.lint.per-file-ignores]
+# assert is the pytest idiom; magic values are the test data
+"tests/**" = ["S101", "PLR2004", "S105", "S106", "S311"]  # S311: seeded generators make tests deterministic
+"tools/**" = ["S603", "T201"]
+# Contract checklists: one branch per documented rule, in the documented order, each covered by its own test.
+# Splitting them would scatter the rule list the contract documents enumerate.
+"src/auralis_backend/ble/compatibility.py" = ["PLR0911", "PLR0912", "PLR0915"]
+"src/auralis_backend/ble/gate.py" = ["PLR0911", "PLR0912", "PLR0915"]
+"src/auralis_backend/domain/*.py" = ["PLR0911", "PLR0912", "PLR0915"]
+# The command-line entry point imports the server and the contract generator only for the sub-command that uses them.
+"src/auralis_backend/__main__.py" = ["PLC0415"]
+
+# -------------------------------------------------------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unreachable = true
+mypy_path = ["src"]
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+# the reference client is standard-library Python without type annotations or a py.typed marker
+module = ["auralis_ble", "auralis_ble.*"]
+ignore_missing_imports = true
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+# ------------------------------------------------------------------------------------------------------------ bandit
+[tool.bandit]
+exclude_dirs = ["tests", ".venv"]

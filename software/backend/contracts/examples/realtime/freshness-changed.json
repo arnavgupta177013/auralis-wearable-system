@@ -1,0 +1,10 @@
+{
+  "device_id": "dev_0000000000examplep1dev",
+  "freshness": "stale",
+  "last_received_at": "2026-12-01T09:12:00Z",
+  "sent_at": "2026-12-01T09:12:20Z",
+  "seq": 6,
+  "stream": "inference",
+  "type": "freshness_changed",
+  "v": 1
+}

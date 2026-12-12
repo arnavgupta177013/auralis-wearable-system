@@ -1,0 +1,16 @@
+{
+  "assessed_at": "2026-12-01T09:00:00Z",
+  "boot_transition": "first_connection",
+  "data_origin": "simulated",
+  "findings": [
+    {
+      "code": "pin_profile_provisional",
+      "detail": "pin profile 'perfboard_p1_provisional' is not a confirmed wiring",
+      "severity": "warning"
+    }
+  ],
+  "hardware_line": "perfboard_p1",
+  "negotiated": false,
+  "physical_verification": "not_verified",
+  "verdict": "compatible"
+}

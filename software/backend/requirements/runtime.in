@@ -1,0 +1,6 @@
+# Direct third-party runtime dependencies (must equal [project].dependencies in ../pyproject.toml minus the local
+# package auralis-ble-reference-client). Lock: requirements/runtime.txt (see ../README.md, "Environment").
+fastapi>=0.115
+pydantic>=2.9,<3
+pydantic-settings>=2.6,<3
+uvicorn>=0.32

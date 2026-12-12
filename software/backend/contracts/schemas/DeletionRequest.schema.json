@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "completed_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Completed At"
+    },
+    "deletion_id": {
+      "pattern": "^del_[0-9a-z]{20,40}$",
+      "title": "Deletion Id",
+      "type": "string"
+    },
+    "note": {
+      "const": "deleted_from_gateway_storage_and_derived_data; backups age out per retention",
+      "default": "deleted_from_gateway_storage_and_derived_data; backups age out per retention",
+      "title": "Note",
+      "type": "string"
+    },
+    "requested_at": {
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+      "title": "Requested At",
+      "type": "string"
+    },
+    "scope": {
+      "enum": [
+        "device",
+        "session",
+        "all_personal_data"
+      ],
+      "title": "Scope",
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "accepted",
+        "running",
+        "completed",
+        "failed"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "target_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Target Id"
+    }
+  },
+  "required": [
+    "deletion_id",
+    "scope",
+    "target_id",
+    "status",
+    "requested_at",
+    "completed_at"
+  ],
+  "title": "DeletionRequest",
+  "type": "object"
+}

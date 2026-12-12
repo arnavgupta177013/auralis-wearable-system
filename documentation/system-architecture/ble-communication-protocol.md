@@ -392,6 +392,8 @@ serial JSON record field by field (floats as float32) and to pass the v1 contrac
 | reassembly error | partial message dropped, counted per kind; the next message starts fresh |
 | command without response | expires after 3 s (`command_timeouts`) |
 
+The backend gateway adds a stricter session-admission layer on top of this decoder (identity and capability checks, stale-state rejection, fail-closed findings, reconnect policy) and the rules for extending the protocol: [BLE session compatibility](ble-session-compatibility.md). It changes nothing on the wire.
+
 ## 9. Verification status
 
 | evidence | status |
