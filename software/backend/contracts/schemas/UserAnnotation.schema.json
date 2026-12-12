@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Planned application-level annotation entered by the user (application-api-contract.md). Not a label used\nby the device or the model; never a diagnosis.",
+  "properties": {
+    "annotation_id": {
+      "pattern": "^ann_[0-9a-z]{20,40}$",
+      "title": "Annotation Id",
+      "type": "string"
+    },
+    "category": {
+      "enum": [
+        "note",
+        "activity",
+        "context"
+      ],
+      "title": "Category",
+      "type": "string"
+    },
+    "created_at": {
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+      "title": "Created At",
+      "type": "string"
+    },
+    "occurred_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "When the annotated moment happened, as the user states it; null if not stated.",
+      "title": "Occurred At"
+    },
+    "session_id": {
+      "anyOf": [
+        {
+          "pattern": "^ses_[0-9a-z]{20,40}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Session Id"
+    },
+    "text": {
+      "maxLength": 500,
+      "title": "Text",
+      "type": "string"
+    }
+  },
+  "required": [
+    "annotation_id",
+    "created_at",
+    "occurred_at",
+    "category",
+    "text"
+  ],
+  "title": "UserAnnotation",
+  "type": "object"
+}

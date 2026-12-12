@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "created_at": {
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+      "title": "Created At",
+      "type": "string"
+    },
+    "expires_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Expires At"
+    },
+    "export_id": {
+      "pattern": "^exp_[0-9a-z]{20,40}$",
+      "title": "Export Id",
+      "type": "string"
+    },
+    "format": {
+      "enum": [
+        "jsonl",
+        "csv"
+      ],
+      "title": "Format",
+      "type": "string"
+    },
+    "include_synthetic": {
+      "description": "Synthetic and simulated records are exported only on request.",
+      "title": "Include Synthetic",
+      "type": "boolean"
+    },
+    "records": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Records"
+    },
+    "scope_device_id": {
+      "anyOf": [
+        {
+          "pattern": "^dev_[0-9a-z]{20,40}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Scope Device Id"
+    },
+    "scope_from": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Scope From"
+    },
+    "scope_to": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Scope To"
+    },
+    "sha256": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Digest of the export file when ready.",
+      "title": "Sha256"
+    },
+    "status": {
+      "enum": [
+        "queued",
+        "running",
+        "ready",
+        "failed",
+        "expired"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "export_id",
+    "status",
+    "format",
+    "scope_device_id",
+    "scope_from",
+    "scope_to",
+    "include_synthetic",
+    "records",
+    "sha256",
+    "created_at",
+    "expires_at"
+  ],
+  "title": "ExportJob",
+  "type": "object"
+}

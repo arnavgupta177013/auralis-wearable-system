@@ -1,0 +1,19 @@
+# Backend: local environment, tool caches and local data (never committed).
+.venv/
+.hypothesis/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+*.egg-info/
+# Planned gateway storage, exports and logs hold personal physiological data.
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+/var/
+/exports/
+/logs/

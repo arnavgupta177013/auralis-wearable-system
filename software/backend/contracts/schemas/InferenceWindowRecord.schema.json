@@ -1,0 +1,678 @@
+{
+  "$defs": {
+    "CalibrationState": {
+      "enum": [
+        "none",
+        "in_progress",
+        "valid",
+        "rejected"
+      ],
+      "title": "CalibrationState",
+      "type": "string"
+    },
+    "CalibrationSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "flags": {
+          "description": "Names of the flags_raw bits (rejection reasons and warnings).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Flags",
+          "type": "array"
+        },
+        "flags_raw": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Flags Raw",
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/CalibrationState"
+        }
+      },
+      "required": [
+        "state",
+        "flags",
+        "flags_raw"
+      ],
+      "title": "CalibrationSummary",
+      "type": "object"
+    },
+    "DataOrigin": {
+      "description": "Where a record comes from. Stored, queried, exported and displayed separately; never mixed.",
+      "enum": [
+        "device_live",
+        "device_synthetic",
+        "simulated"
+      ],
+      "title": "DataOrigin",
+      "type": "string"
+    },
+    "Decision": {
+      "additionalProperties": false,
+      "properties": {
+        "smoothed_alert": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "4-of-5 smoothed decision; null unless valid.",
+          "title": "Smoothed Alert"
+        },
+        "window_alert": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Window decision (logit >= threshold); null unless valid.",
+          "title": "Window Alert"
+        }
+      },
+      "required": [
+        "window_alert",
+        "smoothed_alert"
+      ],
+      "title": "Decision",
+      "type": "object"
+    },
+    "Features": {
+      "additionalProperties": false,
+      "description": "The three Model D inputs as computed by the device; null when not computable.",
+      "properties": {
+        "eda_slope_rel": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Least-squares slope (per s) of low-passed EDA over the window divided by the calibration sigma; dimensionless.",
+          "title": "Eda Slope Rel"
+        },
+        "hr_mean_bpm": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Mean heart rate over the window, beats per minute, estimated by the device from fingertip/wrist PPG.",
+          "title": "Hr Mean Bpm"
+        },
+        "scr_count_rel": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Number of phasic EDA peaks with prominence >= the calibration sigma in the window.",
+          "title": "Scr Count Rel"
+        }
+      },
+      "required": [
+        "hr_mean_bpm",
+        "eda_slope_rel",
+        "scr_count_rel"
+      ],
+      "title": "Features",
+      "type": "object"
+    },
+    "InferenceState": {
+      "enum": [
+        "not_ready",
+        "withheld",
+        "valid"
+      ],
+      "title": "InferenceState",
+      "type": "string"
+    },
+    "InferenceValidity": {
+      "additionalProperties": false,
+      "properties": {
+        "reasons": {
+          "description": "Why the window was not valid; empty exactly when valid.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        },
+        "reasons_raw": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Reasons Raw",
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/InferenceState"
+        }
+      },
+      "required": [
+        "state",
+        "reasons",
+        "reasons_raw"
+      ],
+      "title": "InferenceValidity",
+      "type": "object"
+    },
+    "InferenceWindow": {
+      "additionalProperties": false,
+      "description": "Device-reported content of one window (telemetry v1 semantics; device fields only).",
+      "properties": {
+        "alert": {
+          "$ref": "#/$defs/WindowAlert"
+        },
+        "calibration": {
+          "$ref": "#/$defs/CalibrationSummary"
+        },
+        "decision": {
+          "$ref": "#/$defs/Decision"
+        },
+        "device_seq": {
+          "description": "tm_seq: inference record counter since boot (identity within a boot).",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Device Seq",
+          "type": "integer"
+        },
+        "features": {
+          "$ref": "#/$defs/Features"
+        },
+        "health": {
+          "$ref": "#/$defs/WindowHealth"
+        },
+        "inference": {
+          "$ref": "#/$defs/InferenceValidity"
+        },
+        "phase": {
+          "$ref": "#/$defs/Phase"
+        },
+        "score": {
+          "$ref": "#/$defs/Score"
+        },
+        "signal": {
+          "$ref": "#/$defs/SignalQuality"
+        },
+        "window_end_device_ms": {
+          "description": "Window end on the device's monotonic clock (ms since boot, wraps after 49.7 days).",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Window End Device Ms",
+          "type": "integer"
+        },
+        "window_index": {
+          "description": "Window counter since power-on.",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Window Index",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "device_seq",
+        "window_index",
+        "window_end_device_ms",
+        "phase",
+        "calibration",
+        "inference",
+        "score",
+        "features",
+        "decision",
+        "alert",
+        "signal",
+        "health"
+      ],
+      "title": "InferenceWindow",
+      "type": "object"
+    },
+    "Phase": {
+      "enum": [
+        "wait_signal",
+        "warmup",
+        "calibrating",
+        "running"
+      ],
+      "title": "Phase",
+      "type": "string"
+    },
+    "RecordProvenance": {
+      "additionalProperties": false,
+      "description": "Where and how one admitted record was received. Gateway-derived except the device fields named so.",
+      "properties": {
+        "ble_session_id": {
+          "anyOf": [
+            {
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Device session counter since boot.",
+          "title": "Ble Session Id"
+        },
+        "boot_generation": {
+          "description": "0, or how many times this gateway has seen the boot_id reused by a later boot (or device time go back under it). Part of the record identity; assigned by the gateway.",
+          "minimum": 0,
+          "title": "Boot Generation",
+          "type": "integer"
+        },
+        "boot_id": {
+          "description": "Device boot identifier (DEVICE_INFO) the record belongs to.",
+          "pattern": "^[0-9a-f]{8}$",
+          "title": "Boot Id",
+          "type": "string"
+        },
+        "connection_id": {
+          "pattern": "^con_[0-9a-z]{8,40}$",
+          "title": "Connection Id",
+          "type": "string"
+        },
+        "device_built_ms": {
+          "description": "Device time at which the message was built (message header).",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Device Built Ms",
+          "type": "integer"
+        },
+        "diagnostic_build": {
+          "title": "Diagnostic Build",
+          "type": "boolean"
+        },
+        "origin": {
+          "$ref": "#/$defs/DataOrigin"
+        },
+        "protocol_minor": {
+          "maximum": 255,
+          "minimum": 0,
+          "title": "Protocol Minor",
+          "type": "integer"
+        },
+        "received_at": {
+          "description": "Gateway receipt instant (UTC).",
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+          "title": "Received At",
+          "type": "string"
+        },
+        "record_key": {
+          "description": "Identity of the record within the device. Equal keys with equal content are one record delivered more than once; equal keys with different content are a conflict, kept and flagged, never merged.",
+          "title": "Record Key",
+          "type": "string"
+        },
+        "record_type": {
+          "$ref": "#/$defs/RecordType"
+        },
+        "snapshot": {
+          "description": "Re-sent current state at session start, not a new observation.",
+          "title": "Snapshot",
+          "type": "boolean"
+        },
+        "transport_seq": {
+          "description": "Per-session message sequence (transport).",
+          "maximum": 65535,
+          "minimum": 0,
+          "title": "Transport Seq",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "origin",
+        "record_type",
+        "record_key",
+        "boot_id",
+        "boot_generation",
+        "connection_id",
+        "ble_session_id",
+        "transport_seq",
+        "protocol_minor",
+        "device_built_ms",
+        "received_at",
+        "snapshot",
+        "diagnostic_build"
+      ],
+      "title": "RecordProvenance",
+      "type": "object"
+    },
+    "RecordType": {
+      "enum": [
+        "session_start",
+        "device_info",
+        "inference",
+        "device_status",
+        "event",
+        "comm_diag",
+        "cmd_response"
+      ],
+      "title": "RecordType",
+      "type": "string"
+    },
+    "Score": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "uncalibrated_logit",
+          "description": "Not a probability and not a clinical score.",
+          "title": "Kind",
+          "type": "string"
+        },
+        "logit": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Uncalibrated logit z; null unless the window is valid.",
+          "title": "Logit"
+        },
+        "threshold": {
+          "description": "Frozen operating point OP1 on the logit scale (float32 as sent).",
+          "title": "Threshold",
+          "type": "number"
+        }
+      },
+      "required": [
+        "logit",
+        "threshold",
+        "kind"
+      ],
+      "title": "Score",
+      "type": "object"
+    },
+    "SignalQuality": {
+      "additionalProperties": false,
+      "properties": {
+        "eda_mean_us": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Mean raw EDA conductance in the window, microsiemens.",
+          "title": "Eda Mean Us"
+        },
+        "eda_range_us": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Range of raw EDA conductance, microsiemens.",
+          "title": "Eda Range Us"
+        },
+        "motion_sd_g": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "SD of |acceleration| in g; diagnostic only, never gates; null without an IMU.",
+          "title": "Motion Sd G"
+        },
+        "ppg_beats": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Detected beats in the window; null when unknown.",
+          "title": "Ppg Beats"
+        },
+        "ppg_quality": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Training PPG quality statistic of the window (device).",
+          "title": "Ppg Quality"
+        },
+        "ppg_rate_hz": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Measured PPG sample rate; null when unknown.",
+          "title": "Ppg Rate Hz"
+        }
+      },
+      "required": [
+        "ppg_quality",
+        "ppg_beats",
+        "ppg_rate_hz",
+        "eda_mean_us",
+        "eda_range_us",
+        "motion_sd_g"
+      ],
+      "title": "SignalQuality",
+      "type": "object"
+    },
+    "TimeEstimate": {
+      "additionalProperties": false,
+      "description": "UTC interval that contains the instant at which a device event happened.\n\nThe device clock is not synchronised. The gateway bounds a device time by its own receipt time: the event\nhappened at most ``latest`` (receipt minus the device-reported age) and, where the device bounds the delivery\ndelay of the record, not before ``earliest``. ``method`` names how the bounds were derived:\n``receipt_upper_bound_only`` (no lower bound) or ``receipt_bounded_provisional_delivery_limit`` (the lower bound\nrests on a provisional delivery limit that has not been physically measured). The bounds are in whole\nmilliseconds of the gateway clock, whose own offset to true UTC is unknown.",
+      "properties": {
+        "earliest": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Lower bound; null when no lower bound can be derived.",
+          "title": "Earliest"
+        },
+        "latest": {
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+          "title": "Latest",
+          "type": "string"
+        },
+        "method": {
+          "pattern": "^[a-z_]+$",
+          "title": "Method",
+          "type": "string"
+        }
+      },
+      "required": [
+        "earliest",
+        "latest",
+        "method"
+      ],
+      "title": "TimeEstimate",
+      "type": "object"
+    },
+    "WindowAlert": {
+      "additionalProperties": false,
+      "properties": {
+        "actuator_requested": {
+          "description": "The frozen policy's request before the reliability layer; not the device's actuator command (device_status.alert).",
+          "title": "Actuator Requested",
+          "type": "boolean"
+        },
+        "state": {
+          "$ref": "#/$defs/WindowAlertState"
+        }
+      },
+      "required": [
+        "state",
+        "actuator_requested"
+      ],
+      "title": "WindowAlert",
+      "type": "object"
+    },
+    "WindowAlertState": {
+      "enum": [
+        "none",
+        "active",
+        "suspended_signal_loss"
+      ],
+      "title": "WindowAlertState",
+      "type": "string"
+    },
+    "WindowHealth": {
+      "additionalProperties": false,
+      "properties": {
+        "alerts_raised": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Alerts Raised",
+          "type": "integer"
+        },
+        "bvp_filter_resets": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Bvp Filter Resets",
+          "type": "integer"
+        },
+        "cal_attempts": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Cal Attempts",
+          "type": "integer"
+        },
+        "cal_interruptions": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Cal Interruptions",
+          "type": "integer"
+        },
+        "cal_rejections": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Cal Rejections",
+          "type": "integer"
+        },
+        "eda_filter_resets": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Eda Filter Resets",
+          "type": "integer"
+        },
+        "eda_invalid_samples": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Eda Invalid Samples",
+          "type": "integer"
+        },
+        "ppg_invalid_samples": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Ppg Invalid Samples",
+          "type": "integer"
+        },
+        "windows_not_ready": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Windows Not Ready",
+          "type": "integer"
+        },
+        "windows_total": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Windows Total",
+          "type": "integer"
+        },
+        "windows_valid": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Windows Valid",
+          "type": "integer"
+        },
+        "windows_withheld": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Windows Withheld",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "windows_total",
+        "windows_valid",
+        "windows_withheld",
+        "windows_not_ready",
+        "alerts_raised",
+        "ppg_invalid_samples",
+        "eda_invalid_samples",
+        "bvp_filter_resets",
+        "eda_filter_resets",
+        "cal_attempts",
+        "cal_rejections",
+        "cal_interruptions"
+      ],
+      "title": "WindowHealth",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "provenance": {
+      "$ref": "#/$defs/RecordProvenance"
+    },
+    "record": {
+      "const": "inference_window",
+      "default": "inference_window",
+      "title": "Record",
+      "type": "string"
+    },
+    "window": {
+      "$ref": "#/$defs/InferenceWindow"
+    },
+    "window_end": {
+      "$ref": "#/$defs/TimeEstimate",
+      "description": "UTC bounds of the window end (receipt-bounded)."
+    }
+  },
+  "required": [
+    "provenance",
+    "window",
+    "window_end"
+  ],
+  "title": "InferenceWindowRecord",
+  "type": "object"
+}

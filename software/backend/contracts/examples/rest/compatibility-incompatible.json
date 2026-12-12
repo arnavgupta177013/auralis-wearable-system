@@ -1,0 +1,16 @@
+{
+  "assessed_at": "2026-12-01T09:00:00Z",
+  "boot_transition": null,
+  "data_origin": "device_live",
+  "findings": [
+    {
+      "code": "retired_hardware_profile",
+      "detail": "the retired provisional Rev C profile assumed a superseded EDA topology; its EDA values are not interpretable",
+      "severity": "rejection"
+    }
+  ],
+  "hardware_line": "retired_rev_c_provisional",
+  "negotiated": false,
+  "physical_verification": "not_verified",
+  "verdict": "incompatible"
+}

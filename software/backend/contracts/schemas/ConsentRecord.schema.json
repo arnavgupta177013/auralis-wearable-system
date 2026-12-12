@@ -1,0 +1,56 @@
+{
+  "$defs": {
+    "ConsentPurpose": {
+      "enum": [
+        "local_storage",
+        "analytics",
+        "export"
+      ],
+      "title": "ConsentPurpose",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "changed_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Changed At"
+    },
+    "policy_version": {
+      "description": "Version of the notice the user saw.",
+      "maxLength": 32,
+      "title": "Policy Version",
+      "type": "string"
+    },
+    "purpose": {
+      "$ref": "#/$defs/ConsentPurpose"
+    },
+    "status": {
+      "enum": [
+        "granted",
+        "withdrawn",
+        "not_asked"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "purpose",
+    "status",
+    "policy_version",
+    "changed_at"
+  ],
+  "title": "ConsentRecord",
+  "type": "object"
+}

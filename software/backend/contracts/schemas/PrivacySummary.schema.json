@@ -1,0 +1,158 @@
+{
+  "$defs": {
+    "ConsentPurpose": {
+      "enum": [
+        "local_storage",
+        "analytics",
+        "export"
+      ],
+      "title": "ConsentPurpose",
+      "type": "string"
+    },
+    "ConsentRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "changed_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Changed At"
+        },
+        "policy_version": {
+          "description": "Version of the notice the user saw.",
+          "maxLength": 32,
+          "title": "Policy Version",
+          "type": "string"
+        },
+        "purpose": {
+          "$ref": "#/$defs/ConsentPurpose"
+        },
+        "status": {
+          "enum": [
+            "granted",
+            "withdrawn",
+            "not_asked"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "purpose",
+        "status",
+        "policy_version",
+        "changed_at"
+      ],
+      "title": "ConsentRecord",
+      "type": "object"
+    },
+    "RetentionSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "logs_days": {
+          "description": "Operational log retention.",
+          "maximum": 90,
+          "minimum": 1,
+          "title": "Logs Days",
+          "type": "integer"
+        },
+        "records_days": {
+          "anyOf": [
+            {
+              "maximum": 3650,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Delete device records older than this; null keeps.",
+          "title": "Records Days"
+        }
+      },
+      "required": [
+        "records_days",
+        "logs_days"
+      ],
+      "title": "RetentionSettings",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "What the gateway holds about the local user (data-access view).",
+  "properties": {
+    "consents": {
+      "items": {
+        "$ref": "#/$defs/ConsentRecord"
+      },
+      "title": "Consents",
+      "type": "array"
+    },
+    "devices": {
+      "minimum": 0,
+      "title": "Devices",
+      "type": "integer"
+    },
+    "encryption_at_rest": {
+      "enum": [
+        "none",
+        "os_volume_encryption_reported",
+        "application_encrypted"
+      ],
+      "title": "Encryption At Rest",
+      "type": "string"
+    },
+    "oldest_record_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Oldest Record At"
+    },
+    "records": {
+      "minimum": 0,
+      "title": "Records",
+      "type": "integer"
+    },
+    "retention": {
+      "$ref": "#/$defs/RetentionSettings"
+    },
+    "sessions": {
+      "minimum": 0,
+      "title": "Sessions",
+      "type": "integer"
+    },
+    "storage_bytes": {
+      "minimum": 0,
+      "title": "Storage Bytes",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "devices",
+    "sessions",
+    "records",
+    "oldest_record_at",
+    "storage_bytes",
+    "retention",
+    "encryption_at_rest",
+    "consents"
+  ],
+  "title": "PrivacySummary",
+  "type": "object"
+}

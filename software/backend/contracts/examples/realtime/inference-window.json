@@ -1,0 +1,87 @@
+{
+  "change_cursor": "c0000000000000001235",
+  "device_id": "dev_0000000000examplep1dev",
+  "record": {
+    "provenance": {
+      "ble_session_id": 1,
+      "boot_generation": 0,
+      "boot_id": "b0071d01",
+      "connection_id": "con_00000000000000000000ex01",
+      "device_built_ms": 495120,
+      "diagnostic_build": false,
+      "origin": "simulated",
+      "protocol_minor": 1,
+      "received_at": "2026-12-01T09:12:00Z",
+      "record_key": "inf:b0071d01:93",
+      "record_type": "inference",
+      "snapshot": false,
+      "transport_seq": 41
+    },
+    "record": "inference_window",
+    "window": {
+      "alert": {
+        "actuator_requested": false,
+        "state": "none"
+      },
+      "calibration": {
+        "flags": [],
+        "flags_raw": 0,
+        "state": "valid"
+      },
+      "decision": {
+        "smoothed_alert": false,
+        "window_alert": true
+      },
+      "device_seq": 93,
+      "features": {
+        "eda_slope_rel": 2.76580048,
+        "hr_mean_bpm": 111.962311,
+        "scr_count_rel": 3.0
+      },
+      "health": {
+        "alerts_raised": 0,
+        "bvp_filter_resets": 0,
+        "cal_attempts": 1,
+        "cal_interruptions": 0,
+        "cal_rejections": 0,
+        "eda_filter_resets": 0,
+        "eda_invalid_samples": 0,
+        "ppg_invalid_samples": 0,
+        "windows_not_ready": 66,
+        "windows_total": 94,
+        "windows_valid": 28,
+        "windows_withheld": 0
+      },
+      "inference": {
+        "reasons": [],
+        "reasons_raw": 0,
+        "state": "valid"
+      },
+      "phase": "running",
+      "score": {
+        "kind": "uncalibrated_logit",
+        "logit": 1.36988091,
+        "threshold": 0.0643876046
+      },
+      "signal": {
+        "eda_mean_us": 2.37013245,
+        "eda_range_us": 0.801136613,
+        "motion_sd_g": 0.0,
+        "ppg_beats": 46,
+        "ppg_quality": 0.600000024,
+        "ppg_rate_hz": 99.9987564
+      },
+      "window_end_device_ms": 495000,
+      "window_index": 93
+    },
+    "window_end": {
+      "earliest": "2026-12-01T09:11:44.879000Z",
+      "latest": "2026-12-01T09:11:59.881000Z",
+      "method": "receipt_bounded_provisional_delivery_limit"
+    }
+  },
+  "sent_at": "2026-12-01T09:12:00Z",
+  "seq": 4,
+  "type": "inference_window",
+  "v": 1
+}

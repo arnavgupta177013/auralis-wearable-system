@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "COMM_DIAG: the device's view of the BLE link and its communication counters.",
+  "properties": {
+    "bonded": {
+      "title": "Bonded",
+      "type": "boolean"
+    },
+    "counters": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "title": "Counters",
+      "type": "object"
+    },
+    "encrypted": {
+      "title": "Encrypted",
+      "type": "boolean"
+    },
+    "mitm": {
+      "title": "Mitm",
+      "type": "boolean"
+    },
+    "mtu": {
+      "maximum": 517,
+      "minimum": 23,
+      "title": "Mtu",
+      "type": "integer"
+    },
+    "pairing_window_open": {
+      "title": "Pairing Window Open",
+      "type": "boolean"
+    },
+    "state": {
+      "enum": [
+        "off",
+        "init_failed",
+        "advertising",
+        "connected",
+        "secured",
+        "active",
+        "advertising_backoff"
+      ],
+      "title": "State",
+      "type": "string"
+    },
+    "subscribed": {
+      "title": "Subscribed",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "state",
+    "mtu",
+    "subscribed",
+    "encrypted",
+    "bonded",
+    "mitm",
+    "pairing_window_open",
+    "counters"
+  ],
+  "title": "LinkDiagnostics",
+  "type": "object"
+}

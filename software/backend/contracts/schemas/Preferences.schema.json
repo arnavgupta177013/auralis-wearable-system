@@ -1,0 +1,124 @@
+{
+  "$defs": {
+    "DisplayPreferences": {
+      "additionalProperties": false,
+      "properties": {
+        "temperature_unit": {
+          "description": "Only for the uncalibrated diagnostic skin temperature, which is labelled as such.",
+          "enum": [
+            "celsius",
+            "fahrenheit"
+          ],
+          "title": "Temperature Unit",
+          "type": "string"
+        },
+        "time_format": {
+          "enum": [
+            "24h",
+            "12h"
+          ],
+          "title": "Time Format",
+          "type": "string"
+        },
+        "timezone": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "IANA zone for presentation. Device times are never converted with it.",
+          "title": "Timezone"
+        }
+      },
+      "required": [
+        "temperature_unit",
+        "time_format",
+        "timezone"
+      ],
+      "title": "DisplayPreferences",
+      "type": "object"
+    },
+    "NotificationKind": {
+      "enum": [
+        "connection",
+        "calibration",
+        "signal_quality",
+        "device_health",
+        "model_alert"
+      ],
+      "title": "NotificationKind",
+      "type": "string"
+    },
+    "NotificationPreferences": {
+      "additionalProperties": false,
+      "description": "Application notifications only. The wearable's own alert actuator is governed by its firmware and is never\nconfigured through these preferences.",
+      "properties": {
+        "enabled": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/NotificationKind"
+          },
+          "title": "Enabled",
+          "type": "object"
+        },
+        "quiet_hours": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Local times 'HH:MM' (start, end) during which notifications are held.",
+          "title": "Quiet Hours"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "title": "NotificationPreferences",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "display": {
+      "$ref": "#/$defs/DisplayPreferences"
+    },
+    "notifications": {
+      "$ref": "#/$defs/NotificationPreferences"
+    },
+    "revision": {
+      "description": "Incremented on every change; sent as ETag for conflict detection.",
+      "minimum": 0,
+      "title": "Revision",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "notifications",
+    "display",
+    "revision"
+  ],
+  "title": "Preferences",
+  "type": "object"
+}

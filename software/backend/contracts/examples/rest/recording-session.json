@@ -1,0 +1,28 @@
+{
+  "boot_generation": 0,
+  "boot_id": "b0071d01",
+  "connections": 2,
+  "coverage": {
+    "expected_windows": 150,
+    "missing_windows_reported": 9,
+    "unobserved_ms": 45000,
+    "valid_fraction_of_observed": 0.8,
+    "windows": {
+      "not_ready": 7,
+      "observed": 140,
+      "valid": 112,
+      "withheld": 21
+    }
+  },
+  "device_id": "dev_0000000000examplep1dev",
+  "firmware_version": "0.5.0",
+  "first_received_at": "2026-12-01T09:00:00Z",
+  "hardware_line": "perfboard_p1",
+  "last_received_at": "2026-12-01T09:12:00Z",
+  "local_utc_offset_minutes": null,
+  "model_identity": "D/stepc-1/f52d357a",
+  "open": true,
+  "origin": "simulated",
+  "protocol_version": "1.1",
+  "session_id": "ses_0000000000examplesession"
+}

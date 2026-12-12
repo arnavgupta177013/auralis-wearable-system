@@ -1,0 +1,8 @@
+{
+  "close_code": 4008,
+  "reason": "slow_consumer",
+  "sent_at": "2026-12-01T09:12:30Z",
+  "seq": 8,
+  "type": "closing",
+  "v": 1
+}

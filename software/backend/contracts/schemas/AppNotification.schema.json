@@ -1,0 +1,97 @@
+{
+  "$defs": {
+    "NotificationKind": {
+      "enum": [
+        "connection",
+        "calibration",
+        "signal_quality",
+        "device_health",
+        "model_alert"
+      ],
+      "title": "NotificationKind",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "acknowledged_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Acknowledged At"
+    },
+    "code": {
+      "description": "Stable machine-readable cause, e.g. 'connection.lost'.",
+      "pattern": "^[a-z_.]+$",
+      "title": "Code",
+      "type": "string"
+    },
+    "created_at": {
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+      "title": "Created At",
+      "type": "string"
+    },
+    "device_id": {
+      "anyOf": [
+        {
+          "pattern": "^dev_[0-9a-z]{20,40}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Device Id"
+    },
+    "kind": {
+      "$ref": "#/$defs/NotificationKind"
+    },
+    "notification_id": {
+      "pattern": "^ntf_[0-9a-z]{20,40}$",
+      "title": "Notification Id",
+      "type": "string"
+    },
+    "session_id": {
+      "anyOf": [
+        {
+          "pattern": "^ses_[0-9a-z]{20,40}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Session Id"
+    },
+    "severity": {
+      "description": "Never 'emergency': AURALIS is not a medical device.",
+      "enum": [
+        "info",
+        "attention"
+      ],
+      "title": "Severity",
+      "type": "string"
+    }
+  },
+  "required": [
+    "notification_id",
+    "kind",
+    "code",
+    "device_id",
+    "session_id",
+    "created_at",
+    "acknowledged_at",
+    "severity"
+  ],
+  "title": "AppNotification",
+  "type": "object"
+}

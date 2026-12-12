@@ -1,0 +1,83 @@
+{
+  "provenance": {
+    "ble_session_id": 1,
+    "boot_generation": 0,
+    "boot_id": "b0071d01",
+    "connection_id": "con_00000000000000000000ex01",
+    "device_built_ms": 505080,
+    "diagnostic_build": false,
+    "origin": "simulated",
+    "protocol_minor": 1,
+    "received_at": "2026-12-01T09:12:00Z",
+    "record_key": "inf:b0071d01:95",
+    "record_type": "inference",
+    "snapshot": false,
+    "transport_seq": 52
+  },
+  "record": "inference_window",
+  "window": {
+    "alert": {
+      "actuator_requested": false,
+      "state": "suspended_signal_loss"
+    },
+    "calibration": {
+      "flags": [],
+      "flags_raw": 0,
+      "state": "valid"
+    },
+    "decision": {
+      "smoothed_alert": null,
+      "window_alert": null
+    },
+    "device_seq": 95,
+    "features": {
+      "eda_slope_rel": -0.0563928261,
+      "hr_mean_bpm": 111.99839,
+      "scr_count_rel": 4.0
+    },
+    "health": {
+      "alerts_raised": 1,
+      "bvp_filter_resets": 0,
+      "cal_attempts": 1,
+      "cal_interruptions": 0,
+      "cal_rejections": 0,
+      "eda_filter_resets": 0,
+      "eda_invalid_samples": 0,
+      "ppg_invalid_samples": 0,
+      "windows_not_ready": 66,
+      "windows_total": 96,
+      "windows_valid": 29,
+      "windows_withheld": 1
+    },
+    "inference": {
+      "reasons": [
+        "ppg_contact",
+        "ppg_stale",
+        "ppg_flat_railed"
+      ],
+      "reasons_raw": 200,
+      "state": "withheld"
+    },
+    "phase": "running",
+    "score": {
+      "kind": "uncalibrated_logit",
+      "logit": null,
+      "threshold": 0.0643876046
+    },
+    "signal": {
+      "eda_mean_us": 2.72147131,
+      "eda_range_us": 0.199112892,
+      "motion_sd_g": 0.0,
+      "ppg_beats": 55,
+      "ppg_quality": 1.0,
+      "ppg_rate_hz": 99.9979172
+    },
+    "window_end_device_ms": 505000,
+    "window_index": 95
+  },
+  "window_end": {
+    "earliest": "2026-12-01T09:11:44.919000Z",
+    "latest": "2026-12-01T09:11:59.921000Z",
+    "method": "receipt_bounded_provisional_delivery_limit"
+  }
+}

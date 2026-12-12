@@ -1,0 +1,349 @@
+{
+  "$defs": {
+    "ActuatorFaultRaised": {
+      "additionalProperties": false,
+      "properties": {
+        "fault": {
+          "enum": [
+            "none",
+            "timer_create",
+            "timer_start",
+            "timer_stop",
+            "output_init"
+          ],
+          "title": "Fault",
+          "type": "string"
+        },
+        "kind": {
+          "const": "actuator_fault",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "fault"
+      ],
+      "title": "ActuatorFaultRaised",
+      "type": "object"
+    },
+    "AlertStateChanged": {
+      "additionalProperties": false,
+      "properties": {
+        "from_state": {
+          "enum": [
+            "idle",
+            "active",
+            "inhibited",
+            "dismissed",
+            "cooldown"
+          ],
+          "title": "From State",
+          "type": "string"
+        },
+        "kind": {
+          "const": "alert_state",
+          "title": "Kind",
+          "type": "string"
+        },
+        "to_state": {
+          "enum": [
+            "idle",
+            "active",
+            "inhibited",
+            "dismissed",
+            "cooldown"
+          ],
+          "title": "To State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "from_state",
+        "to_state"
+      ],
+      "title": "AlertStateChanged",
+      "type": "object"
+    },
+    "ButtonMarker": {
+      "additionalProperties": false,
+      "properties": {
+        "button_seq": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Button Seq",
+          "type": "integer"
+        },
+        "kind": {
+          "const": "button",
+          "title": "Kind",
+          "type": "string"
+        },
+        "press": {
+          "description": "True for a press, false for a release.",
+          "title": "Press",
+          "type": "boolean"
+        },
+        "semantics": {
+          "const": "generic_marker_no_command",
+          "default": "generic_marker_no_command",
+          "title": "Semantics",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "press",
+        "button_seq"
+      ],
+      "title": "ButtonMarker",
+      "type": "object"
+    },
+    "CalibrationFinished": {
+      "additionalProperties": false,
+      "properties": {
+        "flags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Flags",
+          "type": "array"
+        },
+        "kind": {
+          "const": "calibration",
+          "title": "Kind",
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "none",
+            "accepted",
+            "rejected",
+            "interrupted"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "outcome",
+        "flags"
+      ],
+      "title": "CalibrationFinished",
+      "type": "object"
+    },
+    "CalibrationInvalidated": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "calibration_invalidated",
+          "title": "Kind",
+          "type": "string"
+        },
+        "reason": {
+          "enum": [
+            "none",
+            "manual_request",
+            "prolonged_eda_loss",
+            "pipeline_restart",
+            "latch_cleared"
+          ],
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "reason"
+      ],
+      "title": "CalibrationInvalidated",
+      "type": "object"
+    },
+    "FaultsChanged": {
+      "additionalProperties": false,
+      "properties": {
+        "cleared": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Cleared",
+          "type": "array"
+        },
+        "faults": {
+          "description": "Active faults after the change.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Faults",
+          "type": "array"
+        },
+        "kind": {
+          "const": "faults",
+          "title": "Kind",
+          "type": "string"
+        },
+        "raised": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Raised",
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "raised",
+        "cleared",
+        "faults"
+      ],
+      "title": "FaultsChanged",
+      "type": "object"
+    },
+    "PowerInterlockChanged": {
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "title": "Active",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "power_interlock",
+          "title": "Kind",
+          "type": "string"
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "active",
+        "reasons"
+      ],
+      "title": "PowerInterlockChanged",
+      "type": "object"
+    },
+    "ReliabilityStateChanged": {
+      "additionalProperties": false,
+      "properties": {
+        "from_state": {
+          "enum": [
+            "startup",
+            "calibration_required",
+            "calibrating",
+            "calibration_rejected",
+            "warmup",
+            "monitoring_ready",
+            "degraded_signal",
+            "sensor_fault",
+            "recovery",
+            "latched_fault"
+          ],
+          "title": "From State",
+          "type": "string"
+        },
+        "kind": {
+          "const": "reliability_state",
+          "title": "Kind",
+          "type": "string"
+        },
+        "to_state": {
+          "enum": [
+            "startup",
+            "calibration_required",
+            "calibrating",
+            "calibration_rejected",
+            "warmup",
+            "monitoring_ready",
+            "degraded_signal",
+            "sensor_fault",
+            "recovery",
+            "latched_fault"
+          ],
+          "title": "To State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "from_state",
+        "to_state"
+      ],
+      "title": "ReliabilityStateChanged",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "event_device_ms": {
+      "description": "Device monotonic time of the transition, ms since boot.",
+      "maximum": 4294967295,
+      "minimum": 0,
+      "title": "Event Device Ms",
+      "type": "integer"
+    },
+    "event_seq": {
+      "description": "Event counter since boot (identity within a boot).",
+      "maximum": 4294967295,
+      "minimum": 0,
+      "title": "Event Seq",
+      "type": "integer"
+    },
+    "payload": {
+      "discriminator": {
+        "mapping": {
+          "actuator_fault": "#/$defs/ActuatorFaultRaised",
+          "alert_state": "#/$defs/AlertStateChanged",
+          "button": "#/$defs/ButtonMarker",
+          "calibration": "#/$defs/CalibrationFinished",
+          "calibration_invalidated": "#/$defs/CalibrationInvalidated",
+          "faults": "#/$defs/FaultsChanged",
+          "power_interlock": "#/$defs/PowerInterlockChanged",
+          "reliability_state": "#/$defs/ReliabilityStateChanged"
+        },
+        "propertyName": "kind"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ReliabilityStateChanged"
+        },
+        {
+          "$ref": "#/$defs/AlertStateChanged"
+        },
+        {
+          "$ref": "#/$defs/FaultsChanged"
+        },
+        {
+          "$ref": "#/$defs/CalibrationFinished"
+        },
+        {
+          "$ref": "#/$defs/CalibrationInvalidated"
+        },
+        {
+          "$ref": "#/$defs/PowerInterlockChanged"
+        },
+        {
+          "$ref": "#/$defs/ButtonMarker"
+        },
+        {
+          "$ref": "#/$defs/ActuatorFaultRaised"
+        }
+      ],
+      "title": "Payload"
+    }
+  },
+  "required": [
+    "event_seq",
+    "event_device_ms",
+    "payload"
+  ],
+  "title": "DeviceEvent",
+  "type": "object"
+}

@@ -1,0 +1,13 @@
+{
+  "device_ids": [
+    "dev_0000000000examplep1dev"
+  ],
+  "request_id": "r1",
+  "resume_cursor": null,
+  "topics": [
+    "live",
+    "connection",
+    "gaps"
+  ],
+  "type": "subscribe"
+}

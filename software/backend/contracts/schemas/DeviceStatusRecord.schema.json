@@ -1,0 +1,1207 @@
+{
+  "$defs": {
+    "Actuator": {
+      "additionalProperties": false,
+      "properties": {
+        "backend": {
+          "enum": [
+            "none",
+            "gpio",
+            "pwm"
+          ],
+          "title": "Backend",
+          "type": "string"
+        },
+        "cap_trips": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Cap Trips",
+          "type": "integer"
+        },
+        "configured": {
+          "title": "Configured",
+          "type": "boolean"
+        },
+        "fault": {
+          "enum": [
+            "none",
+            "timer_create",
+            "timer_start",
+            "timer_stop",
+            "output_init"
+          ],
+          "title": "Fault",
+          "type": "string"
+        },
+        "output_basis": {
+          "const": "commanded_not_measured",
+          "title": "Output Basis",
+          "type": "string"
+        },
+        "stale_callbacks": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Stale Callbacks",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "backend",
+        "configured",
+        "fault",
+        "cap_trips",
+        "stale_callbacks",
+        "output_basis"
+      ],
+      "title": "Actuator",
+      "type": "object"
+    },
+    "AlertManager": {
+      "additionalProperties": false,
+      "properties": {
+        "activations": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Activations",
+          "type": "integer"
+        },
+        "actuator_commanded": {
+          "description": "The device's actuator command (not a measured vibration).",
+          "title": "Actuator Commanded",
+          "type": "boolean"
+        },
+        "actuator_permitted": {
+          "title": "Actuator Permitted",
+          "type": "boolean"
+        },
+        "budget_exhausted": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Budget Exhausted",
+          "type": "integer"
+        },
+        "cooldown_remaining_ms": {
+          "anyOf": [
+            {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present exactly in cooldown.",
+          "title": "Cooldown Remaining Ms"
+        },
+        "dismissals": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Dismissals",
+          "type": "integer"
+        },
+        "ended": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Ended",
+          "type": "integer"
+        },
+        "fault_inhibitions": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Fault Inhibitions",
+          "type": "integer"
+        },
+        "fresh_valid_windows": {
+          "maximum": 255,
+          "minimum": 0,
+          "title": "Fresh Valid Windows",
+          "type": "integer"
+        },
+        "inhibit": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Inhibit",
+          "type": "array"
+        },
+        "inhibit_raw": {
+          "maximum": 65535,
+          "minimum": 0,
+          "title": "Inhibit Raw",
+          "type": "integer"
+        },
+        "max_on_trips": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Max On Trips",
+          "type": "integer"
+        },
+        "policy_output": {
+          "title": "Policy Output",
+          "type": "boolean"
+        },
+        "rate_limited": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Rate Limited",
+          "type": "integer"
+        },
+        "started": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Started",
+          "type": "integer"
+        },
+        "state": {
+          "enum": [
+            "idle",
+            "active",
+            "inhibited",
+            "dismissed",
+            "cooldown"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "inhibit",
+        "inhibit_raw",
+        "actuator_permitted",
+        "policy_output",
+        "actuator_commanded",
+        "cooldown_remaining_ms",
+        "fresh_valid_windows",
+        "started",
+        "ended",
+        "dismissals",
+        "rate_limited",
+        "budget_exhausted",
+        "fault_inhibitions",
+        "activations",
+        "max_on_trips"
+      ],
+      "title": "AlertManager",
+      "type": "object"
+    },
+    "Calibration": {
+      "additionalProperties": false,
+      "properties": {
+        "accepted": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Accepted",
+          "type": "integer"
+        },
+        "interrupted": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Interrupted",
+          "type": "integer"
+        },
+        "invalidations": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Invalidations",
+          "type": "integer"
+        },
+        "last_invalidation": {
+          "enum": [
+            "none",
+            "manual_request",
+            "prolonged_eda_loss",
+            "pipeline_restart",
+            "latch_cleared"
+          ],
+          "title": "Last Invalidation",
+          "type": "string"
+        },
+        "last_outcome": {
+          "enum": [
+            "none",
+            "accepted",
+            "rejected",
+            "interrupted"
+          ],
+          "title": "Last Outcome",
+          "type": "string"
+        },
+        "last_rejection_flags_raw": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Last Rejection Flags Raw",
+          "type": "integer"
+        },
+        "progress_permille": {
+          "anyOf": [
+            {
+              "maximum": 1000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when no calibration is running.",
+          "title": "Progress Permille"
+        },
+        "recal_requests": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Recal Requests",
+          "type": "integer"
+        },
+        "rejected": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Rejected",
+          "type": "integer"
+        },
+        "valid": {
+          "title": "Valid",
+          "type": "boolean"
+        },
+        "warmup_permille": {
+          "maximum": 1000,
+          "minimum": 0,
+          "title": "Warmup Permille",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "valid",
+        "progress_permille",
+        "warmup_permille",
+        "last_outcome",
+        "last_rejection_flags_raw",
+        "last_invalidation",
+        "accepted",
+        "rejected",
+        "interrupted",
+        "invalidations",
+        "recal_requests"
+      ],
+      "title": "Calibration",
+      "type": "object"
+    },
+    "DataOrigin": {
+      "description": "Where a record comes from. Stored, queried, exported and displayed separately; never mixed.",
+      "enum": [
+        "device_live",
+        "device_synthetic",
+        "simulated"
+      ],
+      "title": "DataOrigin",
+      "type": "string"
+    },
+    "DeviceStatus": {
+      "additionalProperties": false,
+      "description": "Device-reported status (device_status v1; ``hardware`` is optional and absent in earlier records).",
+      "properties": {
+        "alert": {
+          "$ref": "#/$defs/AlertManager"
+        },
+        "build": {
+          "enum": [
+            "normal",
+            "diagnostic",
+            "host"
+          ],
+          "title": "Build",
+          "type": "string"
+        },
+        "calibration": {
+          "$ref": "#/$defs/Calibration"
+        },
+        "diagnostic_measurements": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DiagnosticMeasurements"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "hardware": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Hardware"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "motion_quality": {
+          "description": "Motion never gates alerts.",
+          "enum": [
+            "unvalidated",
+            "unavailable"
+          ],
+          "title": "Motion Quality",
+          "type": "string"
+        },
+        "reliability": {
+          "$ref": "#/$defs/Reliability"
+        },
+        "reset": {
+          "$ref": "#/$defs/Reset"
+        },
+        "sensors": {
+          "$ref": "#/$defs/Sensors"
+        },
+        "watchdog": {
+          "$ref": "#/$defs/Watchdog"
+        },
+        "window_index": {
+          "anyOf": [
+            {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Window Index"
+        }
+      },
+      "required": [
+        "build",
+        "window_index",
+        "reliability",
+        "calibration",
+        "sensors",
+        "motion_quality",
+        "alert",
+        "watchdog",
+        "reset"
+      ],
+      "title": "DeviceStatus",
+      "type": "object"
+    },
+    "DiagnosticMeasurements": {
+      "additionalProperties": false,
+      "description": "BLE-only diagnostics (not part of the serial ds record). Never model inputs, never clinical values.",
+      "properties": {
+        "skin_temp_c": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Uncalibrated NTC estimate (assumed beta), degC; null when unavailable. Not a clinical temperature.",
+          "title": "Skin Temp C"
+        },
+        "skin_temp_status": {
+          "enum": [
+            "unavailable",
+            "uncalibrated_beta"
+          ],
+          "title": "Skin Temp Status",
+          "type": "string"
+        },
+        "supply_v": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Supply voltage estimate, V; null when unavailable.",
+          "title": "Supply V"
+        }
+      },
+      "required": [
+        "skin_temp_c",
+        "skin_temp_status",
+        "supply_v"
+      ],
+      "title": "DiagnosticMeasurements",
+      "type": "object"
+    },
+    "EdaFrontEnd": {
+      "additionalProperties": false,
+      "properties": {
+        "discarded_conversions": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Discarded Conversions",
+          "type": "integer"
+        },
+        "excitation": {
+          "enum": [
+            "not_present",
+            "idle",
+            "wrist",
+            "finger"
+          ],
+          "title": "Excitation",
+          "type": "string"
+        },
+        "excitation_fault": {
+          "enum": [
+            "none",
+            "gpio_error",
+            "readback_mismatch",
+            "not_permitted"
+          ],
+          "title": "Excitation Fault",
+          "type": "string"
+        },
+        "finger": {
+          "enum": [
+            "not_present",
+            "not_permitted",
+            "disabled_acquisition_budget"
+          ],
+          "title": "Finger",
+          "type": "string"
+        },
+        "selects": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Selects",
+          "type": "integer"
+        },
+        "topology": {
+          "enum": [
+            "fixed_divider",
+            "switched"
+          ],
+          "title": "Topology",
+          "type": "string"
+        },
+        "wrist_last_valid": {
+          "title": "Wrist Last Valid",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "topology",
+        "excitation",
+        "excitation_fault",
+        "selects",
+        "discarded_conversions",
+        "wrist_last_valid",
+        "finger"
+      ],
+      "title": "EdaFrontEnd",
+      "type": "object"
+    },
+    "EventButton": {
+      "additionalProperties": false,
+      "properties": {
+        "events": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Generic press/release markers; no command semantics.",
+          "title": "Events"
+        },
+        "stuck": {
+          "title": "Stuck",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "events",
+        "stuck"
+      ],
+      "title": "EventButton",
+      "type": "object"
+    },
+    "Hardware": {
+      "additionalProperties": false,
+      "properties": {
+        "actuator": {
+          "$ref": "#/$defs/Actuator"
+        },
+        "board": {
+          "enum": [
+            "esp32_devkit",
+            "xiao_esp32c3",
+            "xiao_esp32c3_revc",
+            "xiao_esp32c3_p1"
+          ],
+          "title": "Board",
+          "type": "string"
+        },
+        "eda": {
+          "$ref": "#/$defs/EdaFrontEnd"
+        },
+        "event_button": {
+          "$ref": "#/$defs/EventButton"
+        },
+        "hw_revision": {
+          "enum": [
+            "breadboard_v0.3",
+            "generic",
+            "rev_c",
+            "perfboard_p1"
+          ],
+          "title": "Hw Revision",
+          "type": "string"
+        },
+        "permissions": {
+          "$ref": "#/$defs/HardwarePermissions"
+        },
+        "physical_verification": {
+          "const": "not_verified_by_firmware",
+          "title": "Physical Verification",
+          "type": "string"
+        },
+        "pin_profile": {
+          "maxLength": 40,
+          "title": "Pin Profile",
+          "type": "string"
+        },
+        "pins_confirmed": {
+          "description": "Set at build time by configuration; not a physical verification.",
+          "title": "Pins Confirmed",
+          "type": "boolean"
+        },
+        "power": {
+          "$ref": "#/$defs/Power"
+        },
+        "status_led": {
+          "enum": [
+            "not_configured",
+            "off",
+            "power_inhibit",
+            "fault",
+            "startup",
+            "calibration",
+            "ready",
+            "degraded"
+          ],
+          "title": "Status Led",
+          "type": "string"
+        }
+      },
+      "required": [
+        "board",
+        "hw_revision",
+        "pin_profile",
+        "pins_confirmed",
+        "physical_verification",
+        "permissions",
+        "eda",
+        "power",
+        "actuator",
+        "status_led",
+        "event_button"
+      ],
+      "title": "Hardware",
+      "type": "object"
+    },
+    "HardwarePermissions": {
+      "additionalProperties": false,
+      "properties": {
+        "bench_only": {
+          "description": "Resistor-fixture bench configuration; never connect a person.",
+          "title": "Bench Only",
+          "type": "boolean"
+        },
+        "eda_excitation": {
+          "title": "Eda Excitation",
+          "type": "boolean"
+        },
+        "finger_eda": {
+          "title": "Finger Eda",
+          "type": "boolean"
+        },
+        "motor": {
+          "title": "Motor",
+          "type": "boolean"
+        },
+        "power_sense": {
+          "title": "Power Sense",
+          "type": "boolean"
+        },
+        "status_led": {
+          "title": "Status Led",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "eda_excitation",
+        "finger_eda",
+        "power_sense",
+        "status_led",
+        "motor",
+        "bench_only"
+      ],
+      "title": "HardwarePermissions",
+      "type": "object"
+    },
+    "Imu": {
+      "additionalProperties": false,
+      "properties": {
+        "read_errors": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Read Errors",
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "present_unvalidated",
+            "not_present"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "read_errors"
+      ],
+      "title": "Imu",
+      "type": "object"
+    },
+    "Power": {
+      "additionalProperties": false,
+      "properties": {
+        "battery_mv": {
+          "anyOf": [
+            {
+              "maximum": 65534,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Uncalibrated divider estimate (mV); not a battery percentage. Null when unknown.",
+          "title": "Battery Mv"
+        },
+        "battery_state": {
+          "enum": [
+            "not_sensed",
+            "unknown",
+            "ok",
+            "low",
+            "recovering"
+          ],
+          "title": "Battery State",
+          "type": "string"
+        },
+        "interlock": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Interlock",
+          "type": "array"
+        },
+        "interlock_active": {
+          "description": "Monitoring held: battery-only operation not confirmed.",
+          "title": "Interlock Active",
+          "type": "boolean"
+        },
+        "interlock_epoch": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Interlock Epoch",
+          "type": "integer"
+        },
+        "interlock_raw": {
+          "maximum": 65535,
+          "minimum": 0,
+          "title": "Interlock Raw",
+          "type": "integer"
+        },
+        "sensed": {
+          "title": "Sensed",
+          "type": "boolean"
+        },
+        "usb": {
+          "enum": [
+            "not_sensed",
+            "unknown",
+            "absent",
+            "present"
+          ],
+          "title": "Usb",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sensed",
+        "usb",
+        "battery_mv",
+        "battery_state",
+        "interlock_active",
+        "interlock",
+        "interlock_raw",
+        "interlock_epoch"
+      ],
+      "title": "Power",
+      "type": "object"
+    },
+    "RecordProvenance": {
+      "additionalProperties": false,
+      "description": "Where and how one admitted record was received. Gateway-derived except the device fields named so.",
+      "properties": {
+        "ble_session_id": {
+          "anyOf": [
+            {
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Device session counter since boot.",
+          "title": "Ble Session Id"
+        },
+        "boot_generation": {
+          "description": "0, or how many times this gateway has seen the boot_id reused by a later boot (or device time go back under it). Part of the record identity; assigned by the gateway.",
+          "minimum": 0,
+          "title": "Boot Generation",
+          "type": "integer"
+        },
+        "boot_id": {
+          "description": "Device boot identifier (DEVICE_INFO) the record belongs to.",
+          "pattern": "^[0-9a-f]{8}$",
+          "title": "Boot Id",
+          "type": "string"
+        },
+        "connection_id": {
+          "pattern": "^con_[0-9a-z]{8,40}$",
+          "title": "Connection Id",
+          "type": "string"
+        },
+        "device_built_ms": {
+          "description": "Device time at which the message was built (message header).",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Device Built Ms",
+          "type": "integer"
+        },
+        "diagnostic_build": {
+          "title": "Diagnostic Build",
+          "type": "boolean"
+        },
+        "origin": {
+          "$ref": "#/$defs/DataOrigin"
+        },
+        "protocol_minor": {
+          "maximum": 255,
+          "minimum": 0,
+          "title": "Protocol Minor",
+          "type": "integer"
+        },
+        "received_at": {
+          "description": "Gateway receipt instant (UTC).",
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+          "title": "Received At",
+          "type": "string"
+        },
+        "record_key": {
+          "description": "Identity of the record within the device. Equal keys with equal content are one record delivered more than once; equal keys with different content are a conflict, kept and flagged, never merged.",
+          "title": "Record Key",
+          "type": "string"
+        },
+        "record_type": {
+          "$ref": "#/$defs/RecordType"
+        },
+        "snapshot": {
+          "description": "Re-sent current state at session start, not a new observation.",
+          "title": "Snapshot",
+          "type": "boolean"
+        },
+        "transport_seq": {
+          "description": "Per-session message sequence (transport).",
+          "maximum": 65535,
+          "minimum": 0,
+          "title": "Transport Seq",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "origin",
+        "record_type",
+        "record_key",
+        "boot_id",
+        "boot_generation",
+        "connection_id",
+        "ble_session_id",
+        "transport_seq",
+        "protocol_minor",
+        "device_built_ms",
+        "received_at",
+        "snapshot",
+        "diagnostic_build"
+      ],
+      "title": "RecordProvenance",
+      "type": "object"
+    },
+    "RecordType": {
+      "enum": [
+        "session_start",
+        "device_info",
+        "inference",
+        "device_status",
+        "event",
+        "comm_diag",
+        "cmd_response"
+      ],
+      "title": "RecordType",
+      "type": "string"
+    },
+    "Reliability": {
+      "additionalProperties": false,
+      "properties": {
+        "faults": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Faults",
+          "type": "array"
+        },
+        "faults_raw": {
+          "maximum": 65535,
+          "minimum": 0,
+          "title": "Faults Raw",
+          "type": "integer"
+        },
+        "illegal_transitions": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Illegal Transitions",
+          "type": "integer"
+        },
+        "inference_eligible": {
+          "description": "True exactly in monitoring_ready.",
+          "title": "Inference Eligible",
+          "type": "boolean"
+        },
+        "state": {
+          "$ref": "#/$defs/ReliabilityState"
+        },
+        "state_ms": {
+          "description": "Time in the current state, ms.",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "State Ms",
+          "type": "integer"
+        },
+        "transitions": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Transitions",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "state",
+        "state_ms",
+        "inference_eligible",
+        "faults",
+        "faults_raw",
+        "transitions",
+        "illegal_transitions"
+      ],
+      "title": "Reliability",
+      "type": "object"
+    },
+    "ReliabilityState": {
+      "enum": [
+        "startup",
+        "calibration_required",
+        "calibrating",
+        "calibration_rejected",
+        "warmup",
+        "monitoring_ready",
+        "degraded_signal",
+        "sensor_fault",
+        "recovery",
+        "latched_fault"
+      ],
+      "title": "ReliabilityState",
+      "type": "string"
+    },
+    "Reset": {
+      "additionalProperties": false,
+      "properties": {
+        "class": {
+          "enum": [
+            "power_on",
+            "abnormal",
+            "other"
+          ],
+          "title": "Class",
+          "type": "string"
+        },
+        "consecutive_abnormal": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Consecutive Abnormal",
+          "type": "integer"
+        },
+        "latched": {
+          "title": "Latched",
+          "type": "boolean"
+        },
+        "reason": {
+          "enum": [
+            "power_on",
+            "external_pin",
+            "software",
+            "panic",
+            "interrupt_wdt",
+            "task_wdt",
+            "other_wdt",
+            "deep_sleep",
+            "brownout",
+            "sdio",
+            "usb",
+            "jtag",
+            "efuse",
+            "power_glitch",
+            "cpu_lockup",
+            "unknown",
+            "not_applicable"
+          ],
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason",
+        "class",
+        "consecutive_abnormal",
+        "latched"
+      ],
+      "title": "Reset",
+      "type": "object"
+    },
+    "Sensor": {
+      "additionalProperties": false,
+      "properties": {
+        "attempts": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Attempts",
+          "type": "integer"
+        },
+        "comm_errors": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Comm Errors",
+          "type": "integer"
+        },
+        "faults": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Faults",
+          "type": "integer"
+        },
+        "recoveries": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Recoveries",
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "ok",
+            "fault",
+            "recovering",
+            "not_present",
+            "needs_attention"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "attempts",
+        "recoveries",
+        "faults",
+        "comm_errors"
+      ],
+      "title": "Sensor",
+      "type": "object"
+    },
+    "Sensors": {
+      "additionalProperties": false,
+      "properties": {
+        "eda": {
+          "$ref": "#/$defs/Sensor"
+        },
+        "imu": {
+          "$ref": "#/$defs/Imu"
+        },
+        "ppg": {
+          "$ref": "#/$defs/Sensor"
+        }
+      },
+      "required": [
+        "ppg",
+        "eda",
+        "imu"
+      ],
+      "title": "Sensors",
+      "type": "object"
+    },
+    "TimeEstimate": {
+      "additionalProperties": false,
+      "description": "UTC interval that contains the instant at which a device event happened.\n\nThe device clock is not synchronised. The gateway bounds a device time by its own receipt time: the event\nhappened at most ``latest`` (receipt minus the device-reported age) and, where the device bounds the delivery\ndelay of the record, not before ``earliest``. ``method`` names how the bounds were derived:\n``receipt_upper_bound_only`` (no lower bound) or ``receipt_bounded_provisional_delivery_limit`` (the lower bound\nrests on a provisional delivery limit that has not been physically measured). The bounds are in whole\nmilliseconds of the gateway clock, whose own offset to true UTC is unknown.",
+      "properties": {
+        "earliest": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Lower bound; null when no lower bound can be derived.",
+          "title": "Earliest"
+        },
+        "latest": {
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+          "title": "Latest",
+          "type": "string"
+        },
+        "method": {
+          "pattern": "^[a-z_]+$",
+          "title": "Method",
+          "type": "string"
+        }
+      },
+      "required": [
+        "earliest",
+        "latest",
+        "method"
+      ],
+      "title": "TimeEstimate",
+      "type": "object"
+    },
+    "Watchdog": {
+      "additionalProperties": false,
+      "properties": {
+        "feeds": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Feeds",
+          "type": "integer"
+        },
+        "max_gap_eda_ms": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Max Gap Eda Ms",
+          "type": "integer"
+        },
+        "max_gap_ppg_ms": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Max Gap Ppg Ms",
+          "type": "integer"
+        },
+        "stale_limit_ms": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Stale Limit Ms",
+          "type": "integer"
+        },
+        "stall_events": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Stall Events",
+          "type": "integer"
+        },
+        "subscribed": {
+          "title": "Subscribed",
+          "type": "boolean"
+        },
+        "timeout_s": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Timeout S"
+        },
+        "withheld": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Withheld",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "subscribed",
+        "timeout_s",
+        "stale_limit_ms",
+        "feeds",
+        "withheld",
+        "stall_events",
+        "max_gap_ppg_ms",
+        "max_gap_eda_ms"
+      ],
+      "title": "Watchdog",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "built": {
+      "$ref": "#/$defs/TimeEstimate",
+      "description": "UTC bounds of the instant the device built the status."
+    },
+    "provenance": {
+      "$ref": "#/$defs/RecordProvenance"
+    },
+    "record": {
+      "const": "device_status",
+      "default": "device_status",
+      "title": "Record",
+      "type": "string"
+    },
+    "status": {
+      "$ref": "#/$defs/DeviceStatus"
+    }
+  },
+  "required": [
+    "provenance",
+    "status",
+    "built"
+  ],
+  "title": "DeviceStatusRecord",
+  "type": "object"
+}

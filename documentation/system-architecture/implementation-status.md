@@ -40,7 +40,8 @@ detect panic attacks or anxiety disorders, its score is not a probability, and i
 | Calibration storage across power cycles | Planned | |
 | Reliability layer: state machine, calibration lifecycle, progress watchdog (task-watchdog user), reset latch, alert manager, actuator fail-safe with hardware off-timer, bounded sensor recovery, `device_status` record | **Host-verified and compile-verified only** (2026-12-07): 197 C checks (incl. PPG acquisition integrity, `ppg_integrity.h`), 43/43 mutants, full tier 273/273; bench procedures R1-R8 NOT RUN. Actuator disabled by default on both boards | `embedded-reliability-and-alert-management.md`; `esp32-deployment-and-validation.md` section 8.2 |
 | Endurance test (120 min bench soak) | Implemented, not run | diagnostic firmware command `s 120` |
-| Backend, dashboard, mobile application | Planned (placeholder folders) | |
+| Backend gateway foundation (BLE session compatibility gate, canonical domain contracts, configuration, lifecycle, health endpoints, versioned API and real-time contracts) | **Host-verified only** (2026-12-12): automated tests on synthetic data and golden vectors, mutation check; serves health endpoints only, on loopback only (network exposure is refused in code); no device connection, storage or application endpoint | `software/backend/README.md`; `backend-architecture.md`; `test-evidence/backend-foundation-test-record.md` |
+| Dashboard, mobile application | Planned (placeholder folders); API contract and integration matrix defined | `frontend-api-integration-matrix.md` |
 | Custom PCB | Planned | schematic script and BOM exist; no KiCad capture |
 
 ## Sensor roadmap

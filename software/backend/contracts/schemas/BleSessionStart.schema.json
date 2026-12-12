@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "SESSION_START: what the device reports about the time it had no session.",
+  "properties": {
+    "disconnected_ms": {
+      "anyOf": [
+        {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Device time without a session; null for the first session.",
+      "title": "Disconnected Ms"
+    },
+    "events_missed": {
+      "description": "Events produced but never delivered (no session, or queued at the end of the previous session).",
+      "maximum": 4294967295,
+      "minimum": 0,
+      "title": "Events Missed",
+      "type": "integer"
+    },
+    "first_session": {
+      "title": "First Session",
+      "type": "boolean"
+    },
+    "inference_missed": {
+      "maximum": 4294967295,
+      "minimum": 0,
+      "title": "Inference Missed",
+      "type": "integer"
+    },
+    "next_event_seq": {
+      "maximum": 4294967295,
+      "minimum": 0,
+      "title": "Next Event Seq",
+      "type": "integer"
+    },
+    "next_inference_seq": {
+      "maximum": 4294967295,
+      "minimum": 0,
+      "title": "Next Inference Seq",
+      "type": "integer"
+    },
+    "session_id": {
+      "maximum": 65535,
+      "minimum": 0,
+      "title": "Session Id",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "session_id",
+    "first_session",
+    "next_event_seq",
+    "next_inference_seq",
+    "disconnected_ms",
+    "events_missed",
+    "inference_missed"
+  ],
+  "title": "BleSessionStart",
+  "type": "object"
+}

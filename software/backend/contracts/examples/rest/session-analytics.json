@@ -1,0 +1,53 @@
+{
+  "alert_episodes": [
+    {
+      "first_device_seq": 88,
+      "interpretation": "pattern_resembling_laboratory_stressor_response",
+      "interrupted_by": "withheld_window",
+      "interval": {
+        "earliest": "2026-12-01T09:07:20Z",
+        "latest": "2026-12-01T09:08:10Z",
+        "method": "receipt_bounded_provisional_delivery_limit"
+      },
+      "kind": "smoothed_model_alert",
+      "last_device_seq": 96,
+      "session_id": "ses_0000000000examplesession",
+      "windows": 9
+    }
+  ],
+  "calibration_outcomes": {
+    "accepted": 1
+  },
+  "coverage": {
+    "expected_windows": 150,
+    "missing_windows_reported": 9,
+    "unobserved_ms": 45000,
+    "valid_fraction_of_observed": 0.8,
+    "windows": {
+      "not_ready": 7,
+      "observed": 140,
+      "valid": 112,
+      "withheld": 21
+    }
+  },
+  "gaps": 1,
+  "limitations": [
+    "Model D detects a pattern resembling the WESAD laboratory stressor response; it does not diagnose stress, anxiety or panic.",
+    "Shares are of valid windows only; 28 of 140 observed windows were not valid and 45 s were not observed.",
+    "The score is an uncalibrated logit compared with a fixed threshold; it is not a probability.",
+    "Physical hardware behaviour has not been verified for this record set (simulated)."
+  ],
+  "positive_fraction_of_valid": 0.0804,
+  "positive_smoothed_windows": 9,
+  "session_id": "ses_0000000000examplesession",
+  "withheld_reasons": [
+    {
+      "reason": "ppg_contact",
+      "windows": 14
+    },
+    {
+      "reason": "eda_flat",
+      "windows": 7
+    }
+  ]
+}

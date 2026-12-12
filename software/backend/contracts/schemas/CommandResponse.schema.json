@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "alert_state": {
+      "maxLength": 40,
+      "title": "Alert State",
+      "type": "string"
+    },
+    "cmd": {
+      "maxLength": 40,
+      "title": "Cmd",
+      "type": "string"
+    },
+    "detail": {
+      "maximum": 255,
+      "minimum": 0,
+      "title": "Detail",
+      "type": "integer"
+    },
+    "reliability_state": {
+      "maxLength": 40,
+      "title": "Reliability State",
+      "type": "string"
+    },
+    "request_id": {
+      "maximum": 65535,
+      "minimum": 0,
+      "title": "Request Id",
+      "type": "integer"
+    },
+    "result": {
+      "maxLength": 40,
+      "title": "Result",
+      "type": "string"
+    }
+  },
+  "required": [
+    "request_id",
+    "cmd",
+    "result",
+    "detail",
+    "reliability_state",
+    "alert_state"
+  ],
+  "title": "CommandResponse",
+  "type": "object"
+}

@@ -1,0 +1,539 @@
+{
+  "$defs": {
+    "ActuatorFaultRaised": {
+      "additionalProperties": false,
+      "properties": {
+        "fault": {
+          "enum": [
+            "none",
+            "timer_create",
+            "timer_start",
+            "timer_stop",
+            "output_init"
+          ],
+          "title": "Fault",
+          "type": "string"
+        },
+        "kind": {
+          "const": "actuator_fault",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "fault"
+      ],
+      "title": "ActuatorFaultRaised",
+      "type": "object"
+    },
+    "AlertStateChanged": {
+      "additionalProperties": false,
+      "properties": {
+        "from_state": {
+          "enum": [
+            "idle",
+            "active",
+            "inhibited",
+            "dismissed",
+            "cooldown"
+          ],
+          "title": "From State",
+          "type": "string"
+        },
+        "kind": {
+          "const": "alert_state",
+          "title": "Kind",
+          "type": "string"
+        },
+        "to_state": {
+          "enum": [
+            "idle",
+            "active",
+            "inhibited",
+            "dismissed",
+            "cooldown"
+          ],
+          "title": "To State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "from_state",
+        "to_state"
+      ],
+      "title": "AlertStateChanged",
+      "type": "object"
+    },
+    "ButtonMarker": {
+      "additionalProperties": false,
+      "properties": {
+        "button_seq": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Button Seq",
+          "type": "integer"
+        },
+        "kind": {
+          "const": "button",
+          "title": "Kind",
+          "type": "string"
+        },
+        "press": {
+          "description": "True for a press, false for a release.",
+          "title": "Press",
+          "type": "boolean"
+        },
+        "semantics": {
+          "const": "generic_marker_no_command",
+          "default": "generic_marker_no_command",
+          "title": "Semantics",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "press",
+        "button_seq"
+      ],
+      "title": "ButtonMarker",
+      "type": "object"
+    },
+    "CalibrationFinished": {
+      "additionalProperties": false,
+      "properties": {
+        "flags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Flags",
+          "type": "array"
+        },
+        "kind": {
+          "const": "calibration",
+          "title": "Kind",
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "none",
+            "accepted",
+            "rejected",
+            "interrupted"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "outcome",
+        "flags"
+      ],
+      "title": "CalibrationFinished",
+      "type": "object"
+    },
+    "CalibrationInvalidated": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "calibration_invalidated",
+          "title": "Kind",
+          "type": "string"
+        },
+        "reason": {
+          "enum": [
+            "none",
+            "manual_request",
+            "prolonged_eda_loss",
+            "pipeline_restart",
+            "latch_cleared"
+          ],
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "reason"
+      ],
+      "title": "CalibrationInvalidated",
+      "type": "object"
+    },
+    "DataOrigin": {
+      "description": "Where a record comes from. Stored, queried, exported and displayed separately; never mixed.",
+      "enum": [
+        "device_live",
+        "device_synthetic",
+        "simulated"
+      ],
+      "title": "DataOrigin",
+      "type": "string"
+    },
+    "DeviceEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "event_device_ms": {
+          "description": "Device monotonic time of the transition, ms since boot.",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Event Device Ms",
+          "type": "integer"
+        },
+        "event_seq": {
+          "description": "Event counter since boot (identity within a boot).",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Event Seq",
+          "type": "integer"
+        },
+        "payload": {
+          "discriminator": {
+            "mapping": {
+              "actuator_fault": "#/$defs/ActuatorFaultRaised",
+              "alert_state": "#/$defs/AlertStateChanged",
+              "button": "#/$defs/ButtonMarker",
+              "calibration": "#/$defs/CalibrationFinished",
+              "calibration_invalidated": "#/$defs/CalibrationInvalidated",
+              "faults": "#/$defs/FaultsChanged",
+              "power_interlock": "#/$defs/PowerInterlockChanged",
+              "reliability_state": "#/$defs/ReliabilityStateChanged"
+            },
+            "propertyName": "kind"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ReliabilityStateChanged"
+            },
+            {
+              "$ref": "#/$defs/AlertStateChanged"
+            },
+            {
+              "$ref": "#/$defs/FaultsChanged"
+            },
+            {
+              "$ref": "#/$defs/CalibrationFinished"
+            },
+            {
+              "$ref": "#/$defs/CalibrationInvalidated"
+            },
+            {
+              "$ref": "#/$defs/PowerInterlockChanged"
+            },
+            {
+              "$ref": "#/$defs/ButtonMarker"
+            },
+            {
+              "$ref": "#/$defs/ActuatorFaultRaised"
+            }
+          ],
+          "title": "Payload"
+        }
+      },
+      "required": [
+        "event_seq",
+        "event_device_ms",
+        "payload"
+      ],
+      "title": "DeviceEvent",
+      "type": "object"
+    },
+    "FaultsChanged": {
+      "additionalProperties": false,
+      "properties": {
+        "cleared": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Cleared",
+          "type": "array"
+        },
+        "faults": {
+          "description": "Active faults after the change.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Faults",
+          "type": "array"
+        },
+        "kind": {
+          "const": "faults",
+          "title": "Kind",
+          "type": "string"
+        },
+        "raised": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Raised",
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "raised",
+        "cleared",
+        "faults"
+      ],
+      "title": "FaultsChanged",
+      "type": "object"
+    },
+    "PowerInterlockChanged": {
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "title": "Active",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "power_interlock",
+          "title": "Kind",
+          "type": "string"
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "active",
+        "reasons"
+      ],
+      "title": "PowerInterlockChanged",
+      "type": "object"
+    },
+    "RecordProvenance": {
+      "additionalProperties": false,
+      "description": "Where and how one admitted record was received. Gateway-derived except the device fields named so.",
+      "properties": {
+        "ble_session_id": {
+          "anyOf": [
+            {
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Device session counter since boot.",
+          "title": "Ble Session Id"
+        },
+        "boot_generation": {
+          "description": "0, or how many times this gateway has seen the boot_id reused by a later boot (or device time go back under it). Part of the record identity; assigned by the gateway.",
+          "minimum": 0,
+          "title": "Boot Generation",
+          "type": "integer"
+        },
+        "boot_id": {
+          "description": "Device boot identifier (DEVICE_INFO) the record belongs to.",
+          "pattern": "^[0-9a-f]{8}$",
+          "title": "Boot Id",
+          "type": "string"
+        },
+        "connection_id": {
+          "pattern": "^con_[0-9a-z]{8,40}$",
+          "title": "Connection Id",
+          "type": "string"
+        },
+        "device_built_ms": {
+          "description": "Device time at which the message was built (message header).",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Device Built Ms",
+          "type": "integer"
+        },
+        "diagnostic_build": {
+          "title": "Diagnostic Build",
+          "type": "boolean"
+        },
+        "origin": {
+          "$ref": "#/$defs/DataOrigin"
+        },
+        "protocol_minor": {
+          "maximum": 255,
+          "minimum": 0,
+          "title": "Protocol Minor",
+          "type": "integer"
+        },
+        "received_at": {
+          "description": "Gateway receipt instant (UTC).",
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+          "title": "Received At",
+          "type": "string"
+        },
+        "record_key": {
+          "description": "Identity of the record within the device. Equal keys with equal content are one record delivered more than once; equal keys with different content are a conflict, kept and flagged, never merged.",
+          "title": "Record Key",
+          "type": "string"
+        },
+        "record_type": {
+          "$ref": "#/$defs/RecordType"
+        },
+        "snapshot": {
+          "description": "Re-sent current state at session start, not a new observation.",
+          "title": "Snapshot",
+          "type": "boolean"
+        },
+        "transport_seq": {
+          "description": "Per-session message sequence (transport).",
+          "maximum": 65535,
+          "minimum": 0,
+          "title": "Transport Seq",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "origin",
+        "record_type",
+        "record_key",
+        "boot_id",
+        "boot_generation",
+        "connection_id",
+        "ble_session_id",
+        "transport_seq",
+        "protocol_minor",
+        "device_built_ms",
+        "received_at",
+        "snapshot",
+        "diagnostic_build"
+      ],
+      "title": "RecordProvenance",
+      "type": "object"
+    },
+    "RecordType": {
+      "enum": [
+        "session_start",
+        "device_info",
+        "inference",
+        "device_status",
+        "event",
+        "comm_diag",
+        "cmd_response"
+      ],
+      "title": "RecordType",
+      "type": "string"
+    },
+    "ReliabilityStateChanged": {
+      "additionalProperties": false,
+      "properties": {
+        "from_state": {
+          "enum": [
+            "startup",
+            "calibration_required",
+            "calibrating",
+            "calibration_rejected",
+            "warmup",
+            "monitoring_ready",
+            "degraded_signal",
+            "sensor_fault",
+            "recovery",
+            "latched_fault"
+          ],
+          "title": "From State",
+          "type": "string"
+        },
+        "kind": {
+          "const": "reliability_state",
+          "title": "Kind",
+          "type": "string"
+        },
+        "to_state": {
+          "enum": [
+            "startup",
+            "calibration_required",
+            "calibrating",
+            "calibration_rejected",
+            "warmup",
+            "monitoring_ready",
+            "degraded_signal",
+            "sensor_fault",
+            "recovery",
+            "latched_fault"
+          ],
+          "title": "To State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "from_state",
+        "to_state"
+      ],
+      "title": "ReliabilityStateChanged",
+      "type": "object"
+    },
+    "TimeEstimate": {
+      "additionalProperties": false,
+      "description": "UTC interval that contains the instant at which a device event happened.\n\nThe device clock is not synchronised. The gateway bounds a device time by its own receipt time: the event\nhappened at most ``latest`` (receipt minus the device-reported age) and, where the device bounds the delivery\ndelay of the record, not before ``earliest``. ``method`` names how the bounds were derived:\n``receipt_upper_bound_only`` (no lower bound) or ``receipt_bounded_provisional_delivery_limit`` (the lower bound\nrests on a provisional delivery limit that has not been physically measured). The bounds are in whole\nmilliseconds of the gateway clock, whose own offset to true UTC is unknown.",
+      "properties": {
+        "earliest": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Lower bound; null when no lower bound can be derived.",
+          "title": "Earliest"
+        },
+        "latest": {
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+          "title": "Latest",
+          "type": "string"
+        },
+        "method": {
+          "pattern": "^[a-z_]+$",
+          "title": "Method",
+          "type": "string"
+        }
+      },
+      "required": [
+        "earliest",
+        "latest",
+        "method"
+      ],
+      "title": "TimeEstimate",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "event": {
+      "$ref": "#/$defs/DeviceEvent"
+    },
+    "occurred": {
+      "$ref": "#/$defs/TimeEstimate",
+      "description": "UTC bounds of the transition; earliest is null when the device's queueing delay is unbounded."
+    },
+    "provenance": {
+      "$ref": "#/$defs/RecordProvenance"
+    },
+    "record": {
+      "const": "device_event",
+      "default": "device_event",
+      "title": "Record",
+      "type": "string"
+    }
+  },
+  "required": [
+    "provenance",
+    "event",
+    "occurred"
+  ],
+  "title": "DeviceEventRecord",
+  "type": "object"
+}

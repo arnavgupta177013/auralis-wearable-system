@@ -1,0 +1,127 @@
+{
+  "$defs": {
+    "DataOrigin": {
+      "description": "Where a record comes from. Stored, queried, exported and displayed separately; never mixed.",
+      "enum": [
+        "device_live",
+        "device_synthetic",
+        "simulated"
+      ],
+      "title": "DataOrigin",
+      "type": "string"
+    },
+    "RecordType": {
+      "enum": [
+        "session_start",
+        "device_info",
+        "inference",
+        "device_status",
+        "event",
+        "comm_diag",
+        "cmd_response"
+      ],
+      "title": "RecordType",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Where and how one admitted record was received. Gateway-derived except the device fields named so.",
+  "properties": {
+    "ble_session_id": {
+      "anyOf": [
+        {
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Device session counter since boot.",
+      "title": "Ble Session Id"
+    },
+    "boot_generation": {
+      "description": "0, or how many times this gateway has seen the boot_id reused by a later boot (or device time go back under it). Part of the record identity; assigned by the gateway.",
+      "minimum": 0,
+      "title": "Boot Generation",
+      "type": "integer"
+    },
+    "boot_id": {
+      "description": "Device boot identifier (DEVICE_INFO) the record belongs to.",
+      "pattern": "^[0-9a-f]{8}$",
+      "title": "Boot Id",
+      "type": "string"
+    },
+    "connection_id": {
+      "pattern": "^con_[0-9a-z]{8,40}$",
+      "title": "Connection Id",
+      "type": "string"
+    },
+    "device_built_ms": {
+      "description": "Device time at which the message was built (message header).",
+      "maximum": 4294967295,
+      "minimum": 0,
+      "title": "Device Built Ms",
+      "type": "integer"
+    },
+    "diagnostic_build": {
+      "title": "Diagnostic Build",
+      "type": "boolean"
+    },
+    "origin": {
+      "$ref": "#/$defs/DataOrigin"
+    },
+    "protocol_minor": {
+      "maximum": 255,
+      "minimum": 0,
+      "title": "Protocol Minor",
+      "type": "integer"
+    },
+    "received_at": {
+      "description": "Gateway receipt instant (UTC).",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+      "title": "Received At",
+      "type": "string"
+    },
+    "record_key": {
+      "description": "Identity of the record within the device. Equal keys with equal content are one record delivered more than once; equal keys with different content are a conflict, kept and flagged, never merged.",
+      "title": "Record Key",
+      "type": "string"
+    },
+    "record_type": {
+      "$ref": "#/$defs/RecordType"
+    },
+    "snapshot": {
+      "description": "Re-sent current state at session start, not a new observation.",
+      "title": "Snapshot",
+      "type": "boolean"
+    },
+    "transport_seq": {
+      "description": "Per-session message sequence (transport).",
+      "maximum": 65535,
+      "minimum": 0,
+      "title": "Transport Seq",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "origin",
+    "record_type",
+    "record_key",
+    "boot_id",
+    "boot_generation",
+    "connection_id",
+    "ble_session_id",
+    "transport_seq",
+    "protocol_minor",
+    "device_built_ms",
+    "received_at",
+    "snapshot",
+    "diagnostic_build"
+  ],
+  "title": "RecordProvenance",
+  "type": "object"
+}
