@@ -1,10 +1,10 @@
 """Session-level BLE compatibility assessment (ble-session-compatibility.md).
 
-Protocol v1.1 has no negotiation: the device states what it is and what it sends in one DEVICE_INFO message
-(INFO characteristic, and again at the start of every session). This module decides, from that message alone and
-an explicit gateway policy, whether the gateway understands the device well enough to admit its physiological
-records. The result is a **policy assessment of the declared identity**, not a negotiated agreement: the device
-is never told the outcome and nothing is inferred from the free-text firmware version.
+Protocol v1 (minors 1.0 to 1.2) has no negotiation: the device states what it is and what it sends in one
+DEVICE_INFO message (INFO characteristic, and again at the start of every session). This module decides, from that
+message alone and an explicit gateway policy, whether the gateway understands the device well enough to admit its
+physiological records. The result is a **policy assessment of the declared identity**, not a negotiated agreement:
+the device is never told the outcome and nothing is inferred from the free-text firmware version.
 
 Decoding is delegated to the reference client (``auralis_ble.protocol``); this module adds no second decoder.
 
@@ -36,13 +36,13 @@ if TYPE_CHECKING:
 #: Protocol major version this gateway implements.
 GATEWAY_PROTOCOL_MAJOR: Final = 1
 #: Protocol minor versions whose every code and field this gateway knows.
-KNOWN_PROTOCOL_MINORS: Final = (0, 1)
-#: Number of capability bits defined by each known minor (1.1 changed only two code tables).
-DEFINED_CAPABILITY_BITS: Final = {0: 17, 1: 17}
+KNOWN_PROTOCOL_MINORS: Final = (0, 1, 2)
+#: Number of capability bits defined by each known minor (1.1 and 1.2 changed only the two identity code tables).
+DEFINED_CAPABILITY_BITS: Final = {0: 17, 1: 17, 2: 17}
 EXPECTED_FIRMWARE_NAME: Final = "auralis_model_d"
 UNKNOWN_SOURCE_DIGEST: Final = "00000000"
 #: Pin profiles that the firmware reports only when the wiring was confirmed at build time (board_config.h).
-CONFIRMED_PIN_PROFILES: Final = frozenset({"perfboard_p1_wiring_confirmed", "perfboard_confirmed"})
+CONFIRMED_PIN_PROFILES: Final = frozenset({"perfboard_p4_wiring_confirmed", "perfboard_confirmed"})
 
 
 class TransportKind(StrEnum):
@@ -53,14 +53,17 @@ class TransportKind(StrEnum):
 class HardwareLine(StrEnum):
     """Hardware identity classes known to this gateway (protocol board / hw_revision code pairs)."""
 
-    PERFBOARD_P1 = "perfboard_p1"  # xiao_esp32c3_p1 / perfboard_p1: current development target
+    PERFBOARD_P4 = "perfboard_p4"  # xiao_esp32c3_p4 / perfboard_p4: current development target
     GENERIC_XIAO_ESP32C3 = "generic_xiao_esp32c3"  # xiao_esp32c3 / generic: compile-test profile
     DEVKIT_BREADBOARD_V0_3 = "devkit_breadboard_v0_3"  # esp32_devkit / breadboard_v0.3: legacy backup target
     RETIRED_REV_C_PROVISIONAL = "retired_rev_c_provisional"  # xiao_esp32c3_revc / rev_c: superseded EDA topology
+    RETIRED_PERFBOARD_P1 = "retired_perfboard_p1"  # xiao_esp32c3_p1 / perfboard_p1: superseded by the P4 perfboard
 
 
-#: Valid (board, hw_revision) pairs per protocol minor. Code 2 existed only in 1.0; code 3 only from 1.1.
-#: Checked against firmware/esp32/auralis_model_d/board_config.h by tests/test_ble_compatibility.py.
+#: Valid (board, hw_revision) pairs per protocol minor. Code 2 was produced only by 1.0 firmware, code 3 only by
+#: 1.1 firmware and code 4 only from 1.2. Checked against firmware/esp32/auralis_model_d/board_config.h by
+#: tests/test_ble_compatibility.py. A retired pair stays listed in the minor that produced it so that it is
+#: refused as retired (RETIRED_PAIRS), never mistaken for an invalid combination.
 IDENTITY_PAIRS: Final[dict[int, dict[tuple[str, str], HardwareLine]]] = {
     0: {
         ("esp32_devkit", "breadboard_v0.3"): HardwareLine.DEVKIT_BREADBOARD_V0_3,
@@ -70,10 +73,26 @@ IDENTITY_PAIRS: Final[dict[int, dict[tuple[str, str], HardwareLine]]] = {
     1: {
         ("esp32_devkit", "breadboard_v0.3"): HardwareLine.DEVKIT_BREADBOARD_V0_3,
         ("xiao_esp32c3", "generic"): HardwareLine.GENERIC_XIAO_ESP32C3,
-        ("xiao_esp32c3_p1", "perfboard_p1"): HardwareLine.PERFBOARD_P1,
+        ("xiao_esp32c3_p1", "perfboard_p1"): HardwareLine.RETIRED_PERFBOARD_P1,
+    },
+    2: {
+        ("esp32_devkit", "breadboard_v0.3"): HardwareLine.DEVKIT_BREADBOARD_V0_3,
+        ("xiao_esp32c3", "generic"): HardwareLine.GENERIC_XIAO_ESP32C3,
+        ("xiao_esp32c3_p4", "perfboard_p4"): HardwareLine.PERFBOARD_P4,
     },
 }
-RETIRED_PAIR: Final = ("xiao_esp32c3_revc", "rev_c")
+#: Retired hardware identities: refused in every protocol minor, whatever else the record declares.
+RETIRED_PAIRS: Final[dict[tuple[str, str], tuple[HardwareLine, str]]] = {
+    ("xiao_esp32c3_revc", "rev_c"): (
+        HardwareLine.RETIRED_REV_C_PROVISIONAL,
+        "the retired provisional Rev C profile assumed a superseded EDA topology; its EDA values are not interpretable",
+    ),
+    ("xiao_esp32c3_p1", "perfboard_p1"): (
+        HardwareLine.RETIRED_PERFBOARD_P1,
+        "the perfboard P1 profile is retired and superseded by the P4 perfboard; P1 firmware is not a supported "
+        "configuration (rebuild for xiao_esp32c3_p4 and confirm the P4 wiring)",
+    ),
+}
 
 
 class CapabilityClass(StrEnum):
@@ -85,7 +104,7 @@ class CapabilityClass(StrEnum):
     PROVENANCE = "provenance"  # changes the data origin (synthetic source)
 
 
-#: Classification of every capability defined by protocol 1.1 (tests require it to cover CAP_NAMES exactly).
+#: Classification of every capability defined by protocol 1.2 (tests require it to cover CAP_NAMES exactly).
 CAPABILITY_CLASSES: Final[dict[str, CapabilityClass]] = {
     "inference": CapabilityClass.MANDATORY,
     "device_status": CapabilityClass.MANDATORY,
@@ -266,7 +285,7 @@ class DeviceIdentity:
 
 @dataclass(frozen=True)
 class CompatibilityAssessment:
-    """Outcome of one assessment. ``negotiated`` is always False: protocol v1.1 has no negotiation."""
+    """Outcome of one assessment. ``negotiated`` is always False: protocol v1 has no negotiation."""
 
     findings: tuple[FindingRecord, ...]
     identity: DeviceIdentity | None
@@ -368,13 +387,10 @@ def assess_device_info(
     pair = (ident.board, ident.hw_revision)
     table = IDENTITY_PAIRS[msg.minor if known_minor else KNOWN_PROTOCOL_MINORS[-1]]
     line = table.get(pair)
-    if pair == RETIRED_PAIR:
-        reject(
-            Finding.RETIRED_HARDWARE_PROFILE,
-            "the retired provisional Rev C profile assumed a superseded EDA "
-            "topology; its EDA values are not interpretable",
-        )
-        line = HardwareLine.RETIRED_REV_C_PROVISIONAL
+    retired = RETIRED_PAIRS.get(pair)
+    if retired is not None:
+        line, why = retired
+        reject(Finding.RETIRED_HARDWARE_PROFILE, why)
     elif line is None:
         reject(
             Finding.INVALID_IDENTITY_COMBINATION,
@@ -382,7 +398,7 @@ def assess_device_info(
             f"1.{msg.minor}",
         )
     elif line in (HardwareLine.GENERIC_XIAO_ESP32C3, HardwareLine.DEVKIT_BREADBOARD_V0_3):
-        warn(Finding.LEGACY_HARDWARE_TARGET, f"{line.value} is a development or legacy target, not the P1 prototype")
+        warn(Finding.LEGACY_HARDWARE_TARGET, f"{line.value} is a development or legacy target, not the P4 prototype")
 
     # ---- capabilities
     defined = DEFINED_CAPABILITY_BITS[msg.minor] if known_minor else DEFINED_CAPABILITY_BITS[KNOWN_PROTOCOL_MINORS[-1]]
@@ -458,7 +474,7 @@ def assess_device_info(
     if ident.pin_profile not in CONFIRMED_PIN_PROFILES:
         warn(Finding.PIN_PROFILE_PROVISIONAL, f"pin profile {ident.pin_profile!r} is not a confirmed wiring")
     if msg.minor == 0:
-        warn(Finding.LEGACY_PROTOCOL_MINOR, "protocol 1.0 firmware (pre-P1)")
+        warn(Finding.LEGACY_PROTOCOL_MINOR, "protocol 1.0 firmware (predates the perfboard profiles)")
 
     # ---- data origin (synthetic records are never mixed with physical observations)
     synthetic = ident.synthetic_flag or "synthetic_source" in declared

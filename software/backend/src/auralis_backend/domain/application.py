@@ -184,7 +184,7 @@ class SyncState(ContractModel):
     last_admitted_at: UtcTimestamp | None
     last_change_cursor: str | None = Field(pattern=r"^[A-Za-z0-9_-]{16,128}$")
     device_history_recoverable: Literal[False] = Field(
-        description="Protocol v1.1 devices do not buffer records while disconnected: intervals without a session "
+        description="Protocol v1 devices do not buffer records while disconnected: intervals without a session "
         "are permanent gaps."
     )
 

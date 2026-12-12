@@ -22,10 +22,10 @@ vibration alert and the application's notifications are different things (sectio
 
 | class | meaning |
 |---|---|
-| **P1** | supported by current P1 contracts: the device provides the data and the contract defines it |
+| **P4** | supported by current P4 contracts: the device provides the data and the contract defines it |
 | **BE** | requires backend implementation (every planned operation; nothing beyond health is served yet) |
 | **FE** | frontend-only implementation |
-| **FW** | requires an additional firmware capability (not available on P1) |
+| **FW** | requires an additional firmware capability (not available on P4) |
 | **PV** | requires physical verification on hardware before it can be relied on |
 | **RM** | reserved for the custom PCB or the production roadmap |
 
@@ -45,75 +45,75 @@ milestone, and the verification that must pass before the feature counts as done
 
 | feature | class | operations | data fields | realtime | scope | loading / empty | errors / recovery | offline / stale | sim | firmware dependency | milestone | verification |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| device discovery | P1 · BE · PV | `start_scan`, `get_discovery` | `DiscoveryState.scanning`, `scan_ends_at`, `candidates[]`, `adapter`, `guidance` | - (poll `get_discovery` every 1 s while scanning) | write (scan), read | scanning spinner until `scan_ends_at`; empty list = "no AURALIS device found" + guidance | `adapter` = `unavailable`/`off` → show OS Bluetooth guidance; 409 scan already running → keep polling | discovery needs the gateway; show offline | S01 | advertising with the AURALIS service UUID (exists) | GW | bleak adapter test on hardware (PHY); simulated discovery test |
-| supported-device identification | P1 · BE | `get_discovery` | `DiscoveredCandidate.service_uuid_present`, `advertised_name`, `already_registered_device_id`, `rssi_dbm` | - | read | - | a candidate without the service is listed as unsupported, not hidden | - | S01, S03 | none | GW | candidate classification unit test |
-| compatibility status | P1 · BE | `get_device_compatibility` | `CompatibilityReport.verdict`, `findings[]` (code, severity, detail), `hardware_line`, `data_origin`, `negotiated: false`, `physical_verification` | `compatibility_assessed` | read | "checking" while `connection_state = compatibility_checking` | `incompatible`: show each finding with plain text per code (table in ble-session-compatibility.md section 4) and no retry button | last report shown with its time | S03, S19 | DEVICE_INFO (exists) | GW | gate tests (done, host); finding-to-text table review |
-| pairing guidance | P1 · FE · PV | `get_discovery` (`guidance`), `get_device_compatibility` | `guidance` strings; finding `inconsistent_security_declaration` | `connection_state_changed` | read | static steps: keep the wearable close; the OS shows the pairing dialog; no PIN (Just Works) | pairing failure (S02) → reason, retry from scan | - | S02 | bonding window on the device (exists) | FE, PHY | usability check with the real OS dialog (PHY) |
-| connection progress | P1 · BE | `request_connection`, `get_device_health` | `connection_state` (9 states) | `connection_state_changed` | write (connect) | map states to steps: connecting → checking → ready → streaming | `ConnectionAttempt.accepted = false` + `reason` | stale state after 2 heartbeats lost → "reconnecting to gateway" | S01, S15, S16 | none | GW | state-sequence test with the simulator |
-| connection failure reasons | P1 · BE | `get_device_compatibility`, `get_device_health` | `findings[]`, `ConnectionStateChanged.reason`, fault reasons | `connection_state_changed`, `compatibility_assessed` | read | - | one message per stable code; unknown codes shown generically | - | S02, S03, S19 | none | GW | every `Finding` and `FaultReason` has UI text (review) |
-| recovery and reconnection | P1 · BE · PV | `request_connection` | `connection_state = reconnecting`, attempt counter (planned field) | `connection_state_changed` | write | "reconnecting (attempt n of 8)" | after the last attempt: manual "connect" | offline: frontend shows "gateway unreachable" separately from "device disconnected" | S15, S16, S17 | none | GW, PHY | reconnect policy tests (done); physical reconnect benchmark (PHY) |
-| device registration and management | P1 · BE | `register_device`, `list_devices`, `get_device`, `update_device`, `revoke_device` | `RegisteredDevice.*` (`display_name`, `hardware_line`, `revoked`, `last_seen_at`) | - | write; admin (revoke) | empty list → onboarding | 409 already registered; 404; `device_revoked` | cached list with age | S01 | bonded identity (exists) | GW, SEC | registration idempotency test; revocation refuses connections |
+| device discovery | P4 · BE · PV | `start_scan`, `get_discovery` | `DiscoveryState.scanning`, `scan_ends_at`, `candidates[]`, `adapter`, `guidance` | - (poll `get_discovery` every 1 s while scanning) | write (scan), read | scanning spinner until `scan_ends_at`; empty list = "no AURALIS device found" + guidance | `adapter` = `unavailable`/`off` → show OS Bluetooth guidance; 409 scan already running → keep polling | discovery needs the gateway; show offline | S01 | advertising with the AURALIS service UUID (exists) | GW | bleak adapter test on hardware (PHY); simulated discovery test |
+| supported-device identification | P4 · BE | `get_discovery` | `DiscoveredCandidate.service_uuid_present`, `advertised_name`, `already_registered_device_id`, `rssi_dbm` | - | read | - | a candidate without the service is listed as unsupported, not hidden | - | S01, S03 | none | GW | candidate classification unit test |
+| compatibility status | P4 · BE | `get_device_compatibility` | `CompatibilityReport.verdict`, `findings[]` (code, severity, detail), `hardware_line`, `data_origin`, `negotiated: false`, `physical_verification` | `compatibility_assessed` | read | "checking" while `connection_state = compatibility_checking` | `incompatible`: show each finding with plain text per code (table in ble-session-compatibility.md section 4) and no retry button | last report shown with its time | S03, S19 | DEVICE_INFO (exists) | GW | gate tests (done, host); finding-to-text table review |
+| pairing guidance | P4 · FE · PV | `get_discovery` (`guidance`), `get_device_compatibility` | `guidance` strings; finding `inconsistent_security_declaration` | `connection_state_changed` | read | static steps: keep the wearable close; the OS shows the pairing dialog; no PIN (Just Works) | pairing failure (S02) → reason, retry from scan | - | S02 | bonding window on the device (exists) | FE, PHY | usability check with the real OS dialog (PHY) |
+| connection progress | P4 · BE | `request_connection`, `get_device_health` | `connection_state` (9 states) | `connection_state_changed` | write (connect) | map states to steps: connecting → checking → ready → streaming | `ConnectionAttempt.accepted = false` + `reason` | stale state after 2 heartbeats lost → "reconnecting to gateway" | S01, S15, S16 | none | GW | state-sequence test with the simulator |
+| connection failure reasons | P4 · BE | `get_device_compatibility`, `get_device_health` | `findings[]`, `ConnectionStateChanged.reason`, fault reasons | `connection_state_changed`, `compatibility_assessed` | read | - | one message per stable code; unknown codes shown generically | - | S02, S03, S19 | none | GW | every `Finding` and `FaultReason` has UI text (review) |
+| recovery and reconnection | P4 · BE · PV | `request_connection` | `connection_state = reconnecting`, attempt counter (planned field) | `connection_state_changed` | write | "reconnecting (attempt n of 8)" | after the last attempt: manual "connect" | offline: frontend shows "gateway unreachable" separately from "device disconnected" | S15, S16, S17 | none | GW, PHY | reconnect policy tests (done); physical reconnect benchmark (PHY) |
+| device registration and management | P4 · BE | `register_device`, `list_devices`, `get_device`, `update_device`, `revoke_device` | `RegisteredDevice.*` (`display_name`, `hardware_line`, `revoked`, `last_seen_at`) | - | write; admin (revoke) | empty list → onboarding | 409 already registered; 404; `device_revoked` | cached list with age | S01 | bonded identity (exists) | GW, SEC | registration idempotency test; revocation refuses connections |
 
 ### 2.2 Device health
 
 | feature | class | operations | data fields | realtime | scope | loading / empty | errors / recovery | offline / stale | sim | firmware dependency | milestone | verification |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| battery information | P1 · BE · PV | `get_device_health` | `battery_mv_uncalibrated` (mV, nullable), `status.hardware.power.battery_state` (`ok`/`low`/`unknown`/`not_sensed`/`recovering`), `usb` | `device_status` | read | null → "battery not measured" (never 0 %, never a percentage) | - | stale badge after 2 × status period | S09 | power sensing on P1 (exists, uncalibrated) | GW, PHY | battery reading calibration against a meter (PHY); no percentage anywhere (review) |
-| firmware version | P1 · BE | `get_device` | `last_device_info.fw_name`, `fw_version`, `source_digest32`, `build` | `compatibility_assessed` | read | - | `build_identity_unknown` warning → "unofficial build" note | last known with time | S01 | none | GW | display test |
-| hardware revision | P1 · BE | `get_device` | `last_device_info.board`, `hw_revision`, `pin_profile`; `hardware_line` | - | read | - | `pin_profile_provisional` → "wiring not confirmed" | - | S01 | none | GW | display test |
-| protocol version | P1 · BE | `get_device` | `protocol_major`, `protocol_minor` | - | read | - | `legacy_protocol_minor` note | - | S01 | none | GW | display test |
-| connectivity | P1 · BE | `get_device_health` | `connection_state`, `freshness`; `LinkDiagnostics.encrypted`, `bonded`, `mtu`, counters | `connection_state_changed`, `link_diagnostics` | read | - | `faulted` → show fault reason | link diagnostics stale after 2 × diag period | S15 | COMM_DIAG (exists) | GW | - |
-| last-seen information | P1 · BE | `get_device`, `get_device_health` | `last_seen_at` (gateway UTC) | `freshness_changed` | read | null → "never connected" | - | shown as an age ("4 min ago") | S15 | none | GW | - |
-| synchronisation status | P1 · BE | `get_sync_status` | `SyncState.transport`, `gateway_persistence`, `last_admitted_at`, `last_change_cursor`, `device_history_recoverable: false` | `sync_changed` | read | - | `gateway_persistence = degraded`/`unavailable` → warning | - | S18 | none | GW | sync status test |
-| device faults | P1 · BE | `get_device_health` | `status.reliability.state`, `faults[]`, `status.alert.inhibit[]`, `hardware.power.interlock[]` | `device_event` (`faults`, `power_interlock`) | read | none → "no faults reported" | each fault name → plain text + recovery hint (section 2.5) | stale badge | S10 | DEVICE_STATUS (exists) | GW | fault-name text table review |
-| supported capabilities | P1 · BE | `get_device_capabilities` | `CapabilityView.declared`, `supported_by_gateway`, `refused`, `record_types`, `negotiated: false` | - | read | - | refused capability → explained | - | S03 | none | GW | capability classification tests (done) |
+| battery information | P4 · BE · PV | `get_device_health` | `battery_mv_uncalibrated` (mV, nullable), `status.hardware.power.battery_state` (`ok`/`low`/`unknown`/`not_sensed`/`recovering`), `usb` | `device_status` | read | null → "battery not measured" (never 0 %, never a percentage) | - | stale badge after 2 × status period | S09 | power sensing on P4 (exists, uncalibrated) | GW, PHY | battery reading calibration against a meter (PHY); no percentage anywhere (review) |
+| firmware version | P4 · BE | `get_device` | `last_device_info.fw_name`, `fw_version`, `source_digest32`, `build` | `compatibility_assessed` | read | - | `build_identity_unknown` warning → "unofficial build" note | last known with time | S01 | none | GW | display test |
+| hardware revision | P4 · BE | `get_device` | `last_device_info.board`, `hw_revision`, `pin_profile`; `hardware_line` | - | read | - | `pin_profile_provisional` → "wiring not confirmed" | - | S01 | none | GW | display test |
+| protocol version | P4 · BE | `get_device` | `protocol_major`, `protocol_minor` | - | read | - | `legacy_protocol_minor` note | - | S01 | none | GW | display test |
+| connectivity | P4 · BE | `get_device_health` | `connection_state`, `freshness`; `LinkDiagnostics.encrypted`, `bonded`, `mtu`, counters | `connection_state_changed`, `link_diagnostics` | read | - | `faulted` → show fault reason | link diagnostics stale after 2 × diag period | S15 | COMM_DIAG (exists) | GW | - |
+| last-seen information | P4 · BE | `get_device`, `get_device_health` | `last_seen_at` (gateway UTC) | `freshness_changed` | read | null → "never connected" | - | shown as an age ("4 min ago") | S15 | none | GW | - |
+| synchronisation status | P4 · BE | `get_sync_status` | `SyncState.transport`, `gateway_persistence`, `last_admitted_at`, `last_change_cursor`, `device_history_recoverable: false` | `sync_changed` | read | - | `gateway_persistence = degraded`/`unavailable` → warning | - | S18 | none | GW | sync status test |
+| device faults | P4 · BE | `get_device_health` | `status.reliability.state`, `faults[]`, `status.alert.inhibit[]`, `hardware.power.interlock[]` | `device_event` (`faults`, `power_interlock`) | read | none → "no faults reported" | each fault name → plain text + recovery hint (section 2.5) | stale badge | S10 | DEVICE_STATUS (exists) | GW | fault-name text table review |
+| supported capabilities | P4 · BE | `get_device_capabilities` | `CapabilityView.declared`, `supported_by_gateway`, `refused`, `record_types`, `negotiated: false` | - | read | - | refused capability → explained | - | S03 | none | GW | capability classification tests (done) |
 
 ### 2.3 Live physiological monitoring
 
 | feature | class | operations | data fields | realtime | scope | loading / empty | errors / recovery | offline / stale | sim | firmware dependency | milestone | verification |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| supported physiological features | P1 · BE | `list_feature_availability`, `get_device_capabilities` | `FeatureAvailability.feature`, `status`, `detail` | - | read | - | unsupported features are listed as unsupported, not hidden: no HRV, SpO2, raw PPG or finger EDA | - | S01 | none | APP | feature list matches the capability classes (test) |
-| current inference | P1 · BE | `get_live_snapshot` | `inference.decision.window_alert`, `.smoothed_alert`, `inference.state`, `phase`, `alert.state` | `snapshot`, `inference_window` | read | before the first window: "warming up" / "calibrating" from `phase` | - | stale after 15 s: grey out, show age, never keep showing "current" | S05, S06 | INFERENCE (exists) | APP | stale transition test with the simulator |
-| inference validity | P1 · BE | `get_live_snapshot` | `inference.state` (`valid`/`withheld`/`not_ready`), `inference.reasons[]` | `inference_window` | read | - | withheld → reason text (18 codes), **not** "no stress" | - | S07, S08 | none | APP | withheld rendering review; reason text table |
-| signal-quality indicators | P1 · BE · PV | `get_live_snapshot` | `signal.ppg_quality`, `ppg_beats`, `ppg_rate_hz`, `eda_mean_us`, `eda_range_us`; `status.sensors.*` | `inference_window`, `device_status` | read | nulls shown as "not available" | - | stale | S08 | none | APP, PHY | thresholds for "good contact" need physical data (PHY) |
-| calibration state | P1 · BE | `get_live_snapshot` | `calibration.state`, `flags[]`; `status.calibration.progress_permille`, `warmup_permille` | `inference_window`, `device_status`, `device_event` (`calibration`) | read | progress bar from ‰ | rejected → flags as reasons | stale | S04 | none | APP | - |
-| data freshness | P1 · BE | `get_live_snapshot` | `inference_freshness`, `status_freshness`, `inference_received_at` | `freshness_changed` | read | `unavailable` → "no data yet" | - | is itself the stale indicator | S20 | none | APP | freshness limit tests |
-| device and session provenance | P1 · BE | `get_live_snapshot`, `get_session` | `RecordProvenance.origin`, `boot_id`, `session_id`, `model_identity`, `diagnostic_build` | `inference_window` (record provenance) | read | - | `origin ≠ device_live` → persistent "simulated"/"synthetic" badge | - | all | none | APP | origin badge on every simulated screen (review) |
+| supported physiological features | P4 · BE | `list_feature_availability`, `get_device_capabilities` | `FeatureAvailability.feature`, `status`, `detail` | - | read | - | unsupported features are listed as unsupported, not hidden: no HRV, SpO2, raw PPG or finger EDA | - | S01 | none | APP | feature list matches the capability classes (test) |
+| current inference | P4 · BE | `get_live_snapshot` | `inference.decision.window_alert`, `.smoothed_alert`, `inference.state`, `phase`, `alert.state` | `snapshot`, `inference_window` | read | before the first window: "warming up" / "calibrating" from `phase` | - | stale after 15 s: grey out, show age, never keep showing "current" | S05, S06 | INFERENCE (exists) | APP | stale transition test with the simulator |
+| inference validity | P4 · BE | `get_live_snapshot` | `inference.state` (`valid`/`withheld`/`not_ready`), `inference.reasons[]` | `inference_window` | read | - | withheld → reason text (18 codes), **not** "no stress" | - | S07, S08 | none | APP | withheld rendering review; reason text table |
+| signal-quality indicators | P4 · BE · PV | `get_live_snapshot` | `signal.ppg_quality`, `ppg_beats`, `ppg_rate_hz`, `eda_mean_us`, `eda_range_us`; `status.sensors.*` | `inference_window`, `device_status` | read | nulls shown as "not available" | - | stale | S08 | none | APP, PHY | thresholds for "good contact" need physical data (PHY) |
+| calibration state | P4 · BE | `get_live_snapshot` | `calibration.state`, `flags[]`; `status.calibration.progress_permille`, `warmup_permille` | `inference_window`, `device_status`, `device_event` (`calibration`) | read | progress bar from ‰ | rejected → flags as reasons | stale | S04 | none | APP | - |
+| data freshness | P4 · BE | `get_live_snapshot` | `inference_freshness`, `status_freshness`, `inference_received_at` | `freshness_changed` | read | `unavailable` → "no data yet" | - | is itself the stale indicator | S20 | none | APP | freshness limit tests |
+| device and session provenance | P4 · BE | `get_live_snapshot`, `get_session` | `RecordProvenance.origin`, `boot_id`, `session_id`, `model_identity`, `diagnostic_build` | `inference_window` (record provenance) | read | - | `origin ≠ device_live` → persistent "simulated"/"synthetic" badge | - | all | none | APP | origin badge on every simulated screen (review) |
 
 ### 2.4 Stress insights and analytics
 
 | feature | class | operations | data fields | realtime | scope | loading / empty | errors / recovery | offline / stale | sim | firmware dependency | milestone | verification |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| historical trends | P1 · BE | `get_trends` | `TrendBucket.start`, `end`, `windows.*`, `positive_smoothed_windows`, `positive_fraction_of_valid` (nullable) | - | read; consent `analytics` | bucket with no valid window: an empty bar, not zero | 403 `consent_required` → consent screen | cached with sync time | S05, S06 | none | APP | analytics property tests (denominator = valid windows) |
-| valid-observation coverage | P1 · BE | `get_session_analytics`, `get_trends` | `Coverage.windows.{observed, valid, withheld, not_ready}`, `valid_fraction_of_observed`, `expected_windows`, `missing_windows_reported`, `unobserved_ms` | - | read | - | - | cached | S07, S13 | none | APP | coverage invariants tested (done: `observed = valid + withheld + not_ready`) |
-| session summaries | P1 · BE | `list_sessions`, `get_session`, `get_session_analytics` | `RecordingSession.*`, `SessionAnalytics.*` | `sync_changed` | read | empty → "no sessions yet" | 404 `session_not_found` | cached | S05 | none | APP | - |
-| stress episodes (where justified) | P1 · BE | `get_session_analytics` | `AlertEpisode.kind = smoothed_model_alert`, `interpretation = pattern_resembling_laboratory_stressor_response`, `interval`, `windows`, `interrupted_by` | `device_event` (`alert_state`) | read | none → "no model alert episodes" | - | cached | S06 | none | APP | wording review: "pattern resembling a laboratory stressor response", never "stress attack" |
-| signal-quality summaries | P1 · BE | `get_session_analytics` | `withheld_reasons[]` (reason, count), `coverage` | - | read | - | - | cached | S08 | none | APP | only real reason names (validator, done) |
-| plain-language explanations | P1 · BE · FE | `get_session_analytics` | `limitations[]` (from the backend), reason codes | - | read | - | - | - | S07 | none | APP, FE | text review against the claim rules |
-| uncertainty and limitations | P1 · BE | `get_session_analytics` | `limitations[]`; `CompatibilityReport.physical_verification = not_verified` | - | read | always shown with summaries | - | - | all | none | APP | every summary screen shows limitations (review) |
+| historical trends | P4 · BE | `get_trends` | `TrendBucket.start`, `end`, `windows.*`, `positive_smoothed_windows`, `positive_fraction_of_valid` (nullable) | - | read; consent `analytics` | bucket with no valid window: an empty bar, not zero | 403 `consent_required` → consent screen | cached with sync time | S05, S06 | none | APP | analytics property tests (denominator = valid windows) |
+| valid-observation coverage | P4 · BE | `get_session_analytics`, `get_trends` | `Coverage.windows.{observed, valid, withheld, not_ready}`, `valid_fraction_of_observed`, `expected_windows`, `missing_windows_reported`, `unobserved_ms` | - | read | - | - | cached | S07, S13 | none | APP | coverage invariants tested (done: `observed = valid + withheld + not_ready`) |
+| session summaries | P4 · BE | `list_sessions`, `get_session`, `get_session_analytics` | `RecordingSession.*`, `SessionAnalytics.*` | `sync_changed` | read | empty → "no sessions yet" | 404 `session_not_found` | cached | S05 | none | APP | - |
+| stress episodes (where justified) | P4 · BE | `get_session_analytics` | `AlertEpisode.kind = smoothed_model_alert`, `interpretation = pattern_resembling_laboratory_stressor_response`, `interval`, `windows`, `interrupted_by` | `device_event` (`alert_state`) | read | none → "no model alert episodes" | - | cached | S06 | none | APP | wording review: "pattern resembling a laboratory stressor response", never "stress attack" |
+| signal-quality summaries | P4 · BE | `get_session_analytics` | `withheld_reasons[]` (reason, count), `coverage` | - | read | - | - | cached | S08 | none | APP | only real reason names (validator, done) |
+| plain-language explanations | P4 · BE · FE | `get_session_analytics` | `limitations[]` (from the backend), reason codes | - | read | - | - | - | S07 | none | APP, FE | text review against the claim rules |
+| uncertainty and limitations | P4 · BE | `get_session_analytics` | `limitations[]`; `CompatibilityReport.physical_verification = not_verified` | - | read | always shown with summaries | - | - | all | none | APP | every summary screen shows limitations (review) |
 
 ### 2.5 Calibration and reliability
 
 | feature | class | operations | data fields | realtime | scope | loading / empty | errors / recovery | offline / stale | sim | firmware dependency | milestone | verification |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| calibration progress | P1 · BE | `get_live_snapshot` | `status.calibration.progress_permille`, `warmup_permille`, `phase` | `device_status`, `inference_window` | read | 0 ‰ → "starting" | - | stale | S04 | none | APP | - |
-| calibration readiness | P1 · BE | `get_live_snapshot` | `status.calibration.valid`, `reliability.inference_eligible` | `device_status` | read | - | - | stale | S04 | none | APP | - |
-| failure reasons | P1 · BE | `list_session_events` | `CalibrationFinished.outcome`, `flags[]`; `calibration.last_rejection_flags_raw` | `device_event` (`calibration`, `calibration_invalidated`) | read | - | each flag → guidance ("keep still", "check contact") | cached | S04 | none | APP | flag text table |
-| fault states | P1 · BE | `get_device_health` | `reliability.state` (`latched_fault` etc.), `faults[]` | `device_event` (`faults`) | read | - | - | stale | S10 | none | APP | - |
-| recovery guidance | P1 · FE | - (static text keyed by fault and reason codes) | codes above | - | - | - | **guidance only**: the app never recalibrates or resets the device remotely; recovery steps are done on the wearable | - | S10 | none | FE | review: no device-control action in the UI |
-| alert state and inhibition reasons | P1 · BE | `get_live_snapshot` | `status.alert.state`, `inhibit[]`, `actuator_permitted`, `actuator_commanded`; `inference.alert.state` | `device_status`, `device_event` (`alert_state`) | read | - | **no remote dismiss or trigger** | stale | S11 | none | APP | contract test: no control operation (done) |
+| calibration progress | P4 · BE | `get_live_snapshot` | `status.calibration.progress_permille`, `warmup_permille`, `phase` | `device_status`, `inference_window` | read | 0 ‰ → "starting" | - | stale | S04 | none | APP | - |
+| calibration readiness | P4 · BE | `get_live_snapshot` | `status.calibration.valid`, `reliability.inference_eligible` | `device_status` | read | - | - | stale | S04 | none | APP | - |
+| failure reasons | P4 · BE | `list_session_events` | `CalibrationFinished.outcome`, `flags[]`; `calibration.last_rejection_flags_raw` | `device_event` (`calibration`, `calibration_invalidated`) | read | - | each flag → guidance ("keep still", "check contact") | cached | S04 | none | APP | flag text table |
+| fault states | P4 · BE | `get_device_health` | `reliability.state` (`latched_fault` etc.), `faults[]` | `device_event` (`faults`) | read | - | - | stale | S10 | none | APP | - |
+| recovery guidance | P4 · FE | - (static text keyed by fault and reason codes) | codes above | - | - | - | **guidance only**: the app never recalibrates or resets the device remotely; recovery steps are done on the wearable | - | S10 | none | FE | review: no device-control action in the UI |
+| alert state and inhibition reasons | P4 · BE | `get_live_snapshot` | `status.alert.state`, `inhibit[]`, `actuator_permitted`, `actuator_commanded`; `inference.alert.state` | `device_status`, `device_event` (`alert_state`) | read | - | **no remote dismiss or trigger** | stale | S11 | none | APP | contract test: no control operation (done) |
 
 ### 2.6 History and offline experience
 
 | feature | class | operations | data fields | realtime | scope | loading / empty | errors / recovery | offline / stale | sim | firmware dependency | milestone | verification |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| historical records | P1 · BE | `list_session_inferences`, `list_session_status`, `list_session_events` | `Page[...].items`, `next_cursor` | - | read | empty page is valid | 404 | cache | S05 | none | APP | pagination tests |
-| incremental sync cursors | P1 · BE | `get_sync_changes` | `ChangeFeed.changes[]` (`change_seq`, record or gap), `next_cursor`, `has_more`, `cursor_expires_at` | `sync_changed` | read | - | 410 `cursor_expired` → rebuild from snapshot | the cursor is the offline resume point | S12, S18 | none | GW | cursor monotonicity and completeness property test |
-| pagination | P1 · BE | all list operations | `cursor`, `limit` (1-500) | - | read | - | 400 `cursor_invalid` | - | - | none | APP | - |
-| filtering | P1 · BE | `list_sessions` (`device_id`, `started_after`, `started_before`, `origin`), `list_session_inferences` (`state`), `list_session_events` (`kind`) | - | - | read | - | 422 for invalid filters | - | - | none | APP | - |
-| data-gap representation | P1 · BE | `list_session_gaps` | `DataGap.kind`, `interval`, `records_missing` (nullable), `device_duration_ms`, `detail` | `data_gap` | read | - | - | gaps drawn as gaps on every time axis | S13, S15 | SESSION_START counters (exist) | GW | gap tests (done, host) |
-| last synchronisation time | P1 · BE · FE | `get_sync_status` | `last_admitted_at`; frontend's own last sync time | `sync_changed` | read | - | - | shown when offline | S18 | none | GW, FE | - |
-| stale-data semantics | P1 · BE | all live views | `Freshness` | `freshness_changed` | read | - | - | defined in backend-data-contracts.md section 6 | S20 | none | APP | - |
+| historical records | P4 · BE | `list_session_inferences`, `list_session_status`, `list_session_events` | `Page[...].items`, `next_cursor` | - | read | empty page is valid | 404 | cache | S05 | none | APP | pagination tests |
+| incremental sync cursors | P4 · BE | `get_sync_changes` | `ChangeFeed.changes[]` (`change_seq`, record or gap), `next_cursor`, `has_more`, `cursor_expires_at` | `sync_changed` | read | - | 410 `cursor_expired` → rebuild from snapshot | the cursor is the offline resume point | S12, S18 | none | GW | cursor monotonicity and completeness property test |
+| pagination | P4 · BE | all list operations | `cursor`, `limit` (1-500) | - | read | - | 400 `cursor_invalid` | - | - | none | APP | - |
+| filtering | P4 · BE | `list_sessions` (`device_id`, `started_after`, `started_before`, `origin`), `list_session_inferences` (`state`), `list_session_events` (`kind`) | - | - | read | - | 422 for invalid filters | - | - | none | APP | - |
+| data-gap representation | P4 · BE | `list_session_gaps` | `DataGap.kind`, `interval`, `records_missing` (nullable), `device_duration_ms`, `detail` | `data_gap` | read | - | - | gaps drawn as gaps on every time axis | S13, S15 | SESSION_START counters (exist) | GW | gap tests (done, host) |
+| last synchronisation time | P4 · BE · FE | `get_sync_status` | `last_admitted_at`; frontend's own last sync time | `sync_changed` | read | - | - | shown when offline | S18 | none | GW, FE | - |
+| stale-data semantics | P4 · BE | all live views | `Freshness` | `freshness_changed` | read | - | - | defined in backend-data-contracts.md section 6 | S20 | none | APP | - |
 | offline cache contract | FE | - | `record_key`, `change_cursor`, `session_id` | - | - | - | - | offline-synchronization-architecture.md section 5 | S18 | none | FE | cache invalidation on deletion (test) |
 | history recovery after disconnection | FW · RM | - | `device_history_recoverable = false` | - | - | - | UI must say data from out-of-range periods is not available | - | S15 | **device-side buffering (not present)** | RM | - |
 
@@ -121,24 +121,24 @@ milestone, and the verification that must pass before the feature counts as done
 
 | feature | class | operations | data fields | realtime | scope | loading / empty | errors / recovery | offline / stale | sim | firmware dependency | milestone | verification |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| notification preferences | P1 · BE | `get_preferences`, `replace_preferences` | `NotificationPreferences.enabled{kind→bool}`, `quiet_hours`; `revision` | - | write | defaults | 412 `precondition_failed` → reload and reapply | edits queued offline, sent with `If-Match` | - | none | APP | concurrency test |
+| notification preferences | P4 · BE | `get_preferences`, `replace_preferences` | `NotificationPreferences.enabled{kind→bool}`, `quiet_hours`; `revision` | - | write | defaults | 412 `precondition_failed` → reload and reapply | edits queued offline, sent with `If-Match` | - | none | APP | concurrency test |
 | display units and presentation | FE · BE | same | `DisplayPreferences.temperature_unit`, `time_format`, `timezone` | - | write | - | - | - | - | none | APP, FE | - |
-| privacy settings | P1 · BE | `get_privacy_summary`, `replace_retention` | `PrivacySummary.*`, `RetentionSettings.records_days`, `logs_days` | - | read; admin (retention) | - | - | - | - | none | SEC | retention enforcement test |
-| consent settings | P1 · BE | `list_consents`, `grant_consent`, `withdraw_consent` | `ConsentRecord.purpose` (`local_storage`, `analytics`, `export`), `status`, `policy_version`, `changed_at` | - | write | - | - | - | - | none | SEC | consent gating tests |
+| privacy settings | P4 · BE | `get_privacy_summary`, `replace_retention` | `PrivacySummary.*`, `RetentionSettings.records_days`, `logs_days` | - | read; admin (retention) | - | - | - | - | none | SEC | retention enforcement test |
+| consent settings | P4 · BE | `list_consents`, `grant_consent`, `withdraw_consent` | `ConsentRecord.purpose` (`local_storage`, `analytics`, `export`), `status`, `policy_version`, `changed_at` | - | write | - | - | - | - | none | SEC | consent gating tests |
 | user-defined goals | FE (limited) | - | coverage fields only | - | - | - | - | - | - | none | FE | **no stress-score targets and no wellness recommendations** are provided; a wear-time goal may be built from `Coverage` in the frontend |
 
 ### 2.8 Privacy and data lifecycle
 
 | feature | class | operations | data fields | realtime | scope | loading / empty | errors / recovery | offline / stale | sim | firmware dependency | milestone | verification |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| data access | P1 · BE | `get_privacy_summary`, `create_export` | `PrivacySummary.devices`, `sessions`, `records`, `oldest_record_at`, `storage_bytes`, `encryption_at_rest` | - | read | - | - | - | - | none | SEC | - |
-| consent management | P1 · BE | `list_consents`, `grant_consent` | `ConsentRecord` | - | write | - | - | - | - | none | SEC | - |
-| consent withdrawal | P1 · BE | `withdraw_consent` | `ConsentRecord.status = withdrawn` | - | write | - | dependent operations return 403 `consent_required` | - | - | none | SEC | withdrawal stops analytics and export (test) |
-| data retention | P1 · BE | `get_privacy_summary`, `replace_retention` | `RetentionSettings` | - | admin | - | - | - | - | none | SEC | retention job test |
-| data export | P1 · BE | `create_export`, `get_export`, `download_export` | `ExportCreate.format`, `device_id`, `from`, `to`, `include_synthetic`; `ExportJob.status`, `records`, `sha256`, `expires_at` | - | export; consent `export` | job status polling | 409 `export_not_ready`, 410 `export_expired` | - | S05 | none | SEC | export manifest and origin separation tests |
-| data deletion | P1 · BE | `create_deletion_request`, `get_deletion_request` | `DeletionCreate.scope`, `target_id`, `confirm: true`; `DeletionRequest.status` | `resync_required` (cache drop) | admin | job status polling | 409 `deletion_in_progress` | cached data must be dropped | - | none | SEC | deletion removes records, exports and cache (test) |
-| device / session authorisation | P1 · BE | `revoke_device`, scopes | `RegisteredDevice.revoked`; token scopes | `closing` 4003 | admin | - | `device_revoked` | - | - | bond removal on the device (manual) | APP (authorisation with the first served operation), SEC (adversarial) | authorisation matrix test |
-| local identity lifecycle | P1 · BE | `get_local_identity` | `LocalIdentity.mode`, `authenticated`, `scopes`, `token_expires_at` | `closing` 4001 | read | - | 401 → re-authenticate | - | - | none | APP (authentication with the first served operation, ADR-B11) | token expiry test |
+| data access | P4 · BE | `get_privacy_summary`, `create_export` | `PrivacySummary.devices`, `sessions`, `records`, `oldest_record_at`, `storage_bytes`, `encryption_at_rest` | - | read | - | - | - | - | none | SEC | - |
+| consent management | P4 · BE | `list_consents`, `grant_consent` | `ConsentRecord` | - | write | - | - | - | - | none | SEC | - |
+| consent withdrawal | P4 · BE | `withdraw_consent` | `ConsentRecord.status = withdrawn` | - | write | - | dependent operations return 403 `consent_required` | - | - | none | SEC | withdrawal stops analytics and export (test) |
+| data retention | P4 · BE | `get_privacy_summary`, `replace_retention` | `RetentionSettings` | - | admin | - | - | - | - | none | SEC | retention job test |
+| data export | P4 · BE | `create_export`, `get_export`, `download_export` | `ExportCreate.format`, `device_id`, `from`, `to`, `include_synthetic`; `ExportJob.status`, `records`, `sha256`, `expires_at` | - | export; consent `export` | job status polling | 409 `export_not_ready`, 410 `export_expired` | - | S05 | none | SEC | export manifest and origin separation tests |
+| data deletion | P4 · BE | `create_deletion_request`, `get_deletion_request` | `DeletionCreate.scope`, `target_id`, `confirm: true`; `DeletionRequest.status` | `resync_required` (cache drop) | admin | job status polling | 409 `deletion_in_progress` | cached data must be dropped | - | none | SEC | deletion removes records, exports and cache (test) |
+| device / session authorisation | P4 · BE | `revoke_device`, scopes | `RegisteredDevice.revoked`; token scopes | `closing` 4003 | admin | - | `device_revoked` | - | - | bond removal on the device (manual) | APP (authorisation with the first served operation), SEC (adversarial) | authorisation matrix test |
+| local identity lifecycle | P4 · BE | `get_local_identity` | `LocalIdentity.mode`, `authenticated`, `scopes`, `token_expires_at` | `closing` 4001 | read | - | 401 → re-authenticate | - | - | none | APP (authentication with the first served operation, ADR-B11) | token expiry test |
 
 ### 2.9 Notifications
 
@@ -148,12 +148,12 @@ preferences do not change it.
 
 | feature | class | operations | data fields | realtime | scope | loading / empty | errors / recovery | offline / stale | sim | firmware dependency | milestone | verification |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| application-level events | P1 · BE | `list_notifications`, `acknowledge_notification` | `AppNotification.kind`, `code`, `severity` (`info`/`attention`), `created_at`, `acknowledged_at` | `sync_changed` (planned notification event: added with the API milestone) | read; write (ack) | empty → nothing | - | cached | - | none | APP | - |
-| connection and recovery | P1 · BE | same | `kind = connection` | `connection_state_changed` | read | - | - | - | S15, S16 | none | APP | - |
-| calibration and signal quality | P1 · BE | same | `kind = calibration`, `signal_quality` | `device_event` | read | - | - | - | S04, S08 | none | APP | - |
-| battery and device health | P1 · BE · PV | same | `kind = device_health` | `device_status` | read | - | - | - | S09, S10 | uncalibrated battery | APP, PHY | low-battery threshold needs measurement (PHY) |
-| stress-related events | P1 · BE | same | `kind = model_alert`, `severity = info` | `device_event` (`alert_state`) | read | - | wording: "the wearable signalled a pattern resembling a laboratory stressor response" | - | S06 | none | APP | wording review; severity never above `attention` |
-| wearable alert behaviour | P1 (device) · PV | read-only: `get_live_snapshot` | `status.alert.*` | `device_status` | read | - | **no control** | - | S11 | motor safety blocker active; actuator disabled by default | PHY | separate approval; not a software feature |
+| application-level events | P4 · BE | `list_notifications`, `acknowledge_notification` | `AppNotification.kind`, `code`, `severity` (`info`/`attention`), `created_at`, `acknowledged_at` | `sync_changed` (planned notification event: added with the API milestone) | read; write (ack) | empty → nothing | - | cached | - | none | APP | - |
+| connection and recovery | P4 · BE | same | `kind = connection` | `connection_state_changed` | read | - | - | - | S15, S16 | none | APP | - |
+| calibration and signal quality | P4 · BE | same | `kind = calibration`, `signal_quality` | `device_event` | read | - | - | - | S04, S08 | none | APP | - |
+| battery and device health | P4 · BE · PV | same | `kind = device_health` | `device_status` | read | - | - | - | S09, S10 | uncalibrated battery | APP, PHY | low-battery threshold needs measurement (PHY) |
+| stress-related events | P4 · BE | same | `kind = model_alert`, `severity = info` | `device_event` (`alert_state`) | read | - | wording: "the wearable signalled a pattern resembling a laboratory stressor response" | - | S06 | none | APP | wording review; severity never above `attention` |
+| wearable alert behaviour | P4 (device) · PV | read-only: `get_live_snapshot` | `status.alert.*` | `device_status` | read | - | **no control** | - | S11 | motor safety blocker active; actuator disabled by default | PHY | separate approval; not a software feature |
 
 ### 2.10 Product experience
 
@@ -162,11 +162,11 @@ preferences do not change it.
 | glanceable interfaces | FE | `get_live_snapshot` returns everything for one card in one call; `snapshot` message | layout, hierarchy | FE review |
 | responsive desktop and mobile layouts | FE | no layout-specific endpoints | responsive design | FE review |
 | accessible state indicators | FE | every state is a stable code (never colour-only data) | text and icon per state, WCAG contrast | accessibility audit |
-| meaningful trends | P1 · BE | `get_trends` with coverage and null buckets | chart without misleading zeros | chart review against the claim rules |
-| clear synchronisation status | P1 · BE | `SyncState`, `sync_changed` | status bar | - |
+| meaningful trends | P4 · BE | `get_trends` with coverage and null buckets | chart without misleading zeros | chart review against the claim rules |
+| clear synchronisation status | P4 · BE | `SyncState`, `sync_changed` | status bar | - |
 | explicit offline behaviour | FE | cursors and freshness | offline banner, cached badges | offline test with the simulator stopped |
-| guided onboarding and recovery | P1 · BE · FE | discovery, compatibility, connection states, finding codes | step-by-step flow | usability test (PHY for the OS pairing dialog) |
-| trustworthy data explanations | P1 · BE | `limitations`, reason codes, provenance | explanation panels | claim review |
+| guided onboarding and recovery | P4 · BE · FE | discovery, compatibility, connection states, finding codes | step-by-step flow | usability test (PHY for the OS pairing dialog) |
+| trustworthy data explanations | P4 · BE | `limitations`, reason codes, provenance | explanation panels | claim review |
 | premium visual experience | FE | - | visual design | - |
 
 ### 2.11 Summary
@@ -175,7 +175,7 @@ preferences do not change it.
 
 | class | features | which |
 |---|---|---|
-| P1 contract exists | 65 | all of 2.1-2.9 except the offline cache contract, history recovery, display units and goals; plus four product-experience rows (trends, sync status, guided onboarding, explanations). **A designed contract only: none of the 65 is implemented (served) and none is physically verified** |
+| P4 contract exists | 65 | all of 2.1-2.9 except the offline cache contract, history recovery, display units and goals; plus four product-experience rows (trends, sync status, guided onboarding, explanations). **A designed contract only: none of the 65 is implemented (served) and none is physically verified** |
 | needs backend implementation (BE) | 63 | every feature that calls an operation: **nothing beyond `/health/*` is served yet** |
 | frontend-only (FE alone) | 7 | offline cache contract, user-defined goals, glanceable, responsive, accessible, explicit offline, premium visual |
 | frontend work as part of a mixed class | 6 | pairing guidance, plain-language explanations, recovery guidance, last sync time, display units, guided onboarding |
@@ -183,7 +183,7 @@ preferences do not change it.
 | needs a firmware capability (FW) | 1 | history recovery after disconnection (device-side buffering) |
 | roadmap (RM) | 1 | the same; custom-PCB features are not listed because that board has no firmware profile yet |
 
-No requested feature is omitted. Features that P1 cannot support are listed with the reason.
+No requested feature is omitted. Features that P4 cannot support are listed with the reason.
 
 ## 3. Frontend state-mapping guide
 
@@ -232,7 +232,7 @@ $env:AURALIS_BACKEND_PROFILE = "simulator"   # planned setting: this release ref
 
 | id | scenario | what the simulator does | expected backend outcome |
 |---|---|---|---|
-| S01 | `normal_session` | advertise, connect, P1 DEVICE_INFO, SESSION_START, 30 min of windows and status | `streaming`; records admitted with origin `simulated` |
+| S01 | `normal_session` | advertise, connect, P4 DEVICE_INFO, SESSION_START, 30 min of windows and status | `streaming`; records admitted with origin `simulated` |
 | S02 | `pairing_failure` | the simulated transport reports a pairing/encryption failure before DATA subscription | `connecting → disconnected` with reason; no records |
 | S03 | `incompatible_device` | DEVICE_INFO with a retired, unknown or mismatched identity (variants: Rev C code 2, protocol 1.2, model digest ≠ Model D, missing GATT DATA) | `incompatible` with the expected finding; nothing admitted |
 | S04 | `calibration` | warm-up, calibration progress, accepted and (variant) rejected calibration with flags | calibration states and events |

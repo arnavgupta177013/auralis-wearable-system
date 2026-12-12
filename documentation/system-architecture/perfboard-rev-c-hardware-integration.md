@@ -6,8 +6,9 @@
 > the statement that the reported equation has an inverted ratio are **wrong for the documented P1 design topology** (physical confirmation on the assembled board pending): the reported
 > equation R_skin = 330 k·(V_ref − V)/V − 100 k is correct. The profile `AURALIS_HW_REVC` / `xiao_esp32c3_revc` is
 > retired and refused by the build; "Rev C" now names the future custom PCB, which has no firmware profile.
-> Current documents: [perfboard-p1-hardware-integration.md](perfboard-p1-hardware-integration.md) and
-> [perfboard-p1-assembly-manual-correction-register.md](perfboard-p1-assembly-manual-correction-register.md).
+> Current documents: [perfboard-p4-hardware-integration.md](perfboard-p4-hardware-integration.md) and
+> [perfboard-p4-assembly-manual-correction-register.md](perfboard-p4-assembly-manual-correction-register.md) (P4, the
+> only active perfboard profile; the P1 documents are in the Git history at commit `3437875`).
 > The text below is unchanged from commit 54f14a0, which reproduces the firmware it describes.
 
 Status, 2026-12-08: **implemented and verified on the host and by compilation only.** The pin map and parts come from

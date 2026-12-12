@@ -43,7 +43,7 @@ from .api_models import ErrorBody, ErrorCode, ErrorResponse, PageInfo
 
 FIXTURES = Path(__file__).resolve().parents[5] / "documentation" / "system-architecture" / "telemetry"
 T0 = datetime(2026, 12, 1, 9, 0, 0, tzinfo=UTC)
-DEVICE = "dev_0000000000examplep1dev"
+DEVICE = "dev_0000000000examplep4dev"
 SESSION = "ses_0000000000examplesession"
 CONNECTION = "con_00000000000000000000ex01"
 BOOT = "b0071d01"
@@ -71,7 +71,7 @@ def _provenance(rtype: RecordType, key: str, transport_seq: int, built_ms: int, 
         connection_id=CONNECTION,
         ble_session_id=1,
         transport_seq=transport_seq,
-        protocol_minor=1,
+        protocol_minor=2,
         device_built_ms=built_ms,
         received_at=at,
         snapshot=False,
@@ -124,10 +124,10 @@ def build_examples() -> dict[str, ContractModel]:
             CompatibilityFindingModel(
                 code="pin_profile_provisional",
                 severity="warning",
-                detail="pin profile 'perfboard_p1_provisional' is not a confirmed wiring",
+                detail="pin profile 'perfboard_p4_provisional' is not a confirmed wiring",
             )
         ],
-        hardware_line="perfboard_p1",
+        hardware_line="perfboard_p4",
         data_origin=DataOrigin.SIMULATED,
         physical_verification="not_verified",
         boot_transition=BootTransition.FIRST_CONNECTION,
@@ -174,9 +174,9 @@ def build_examples() -> dict[str, ContractModel]:
         boot_id=BOOT,
         boot_generation=0,
         origin=DataOrigin.SIMULATED,
-        firmware_version="0.5.0",
-        protocol_version="1.1",
-        hardware_line="perfboard_p1",
+        firmware_version="0.6.0",
+        protocol_version="1.2",
+        hardware_line="perfboard_p4",
         model_identity="D/stepc-1/f52d357a",
         first_received_at=T0,
         last_received_at=at,

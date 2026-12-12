@@ -44,7 +44,7 @@ C, G, T, D = "ble/compatibility.py", "ble/gate.py", "tests/test_ble_compatibilit
 MUTANTS: tuple[Mutant, ...] = (
     Mutant("M01", C, "    if missing:\n", "    if False:\n", (T,), "missing mandatory capability accepted"),
     Mutant("M02", C, 'if policy.minor_version_policy == "known_only":', "if False:", (T,), "newer minor accepted"),
-    Mutant("M03", C, "    if pair == RETIRED_PAIR:\n", "    if False:\n", (T,), "retired Rev C identity accepted"),
+    Mutant("M03", C, "    if retired is not None:\n", "    if False:\n", (T,), "retired Rev C / P1 identity accepted"),
     Mutant("M04", C, "    elif line is None:\n", "    elif False:\n", (T,), "invalid board/revision accepted"),
     Mutant(
         "M05",
@@ -382,6 +382,22 @@ MUTANTS: tuple[Mutant, ...] = (
         "    latest = received_at - timedelta(milliseconds=age)\n",
         ("tests/test_time_bounds.py",),
         "upper time bound not widened for the device clock rate",
+    ),
+    Mutant(
+        "M48",
+        "observability.py",
+        "    if key in PHYSIOLOGICAL_FIELDS or SECRET_FIELD_PATTERN.search(key):\n",
+        "    if key in PHYSIOLOGICAL_FIELDS:\n",
+        ("tests/test_runtime_support.py",),
+        "credential values logged",
+    ),
+    Mutant(
+        "M49",
+        "observability.py",
+        "    handler.addFilter(RedactionFilter())\n",
+        "",
+        ("tests/test_runtime_support.py",),
+        "handler logs whatever the caller passes (redaction filter not installed)",
     ),
 )
 

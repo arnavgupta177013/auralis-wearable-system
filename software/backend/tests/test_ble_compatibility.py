@@ -17,6 +17,7 @@ from auralis_backend.ble.compatibility import (
     IDENTITY_PAIRS,
     KNOWN_PROTOCOL_MINORS,
     MANDATORY_CAPABILITIES,
+    RETIRED_PAIRS,
     CapabilityClass,
     CompatibilityPolicy,
     Finding,
@@ -46,11 +47,11 @@ def warnings(a) -> set[Finding]:
 
 
 # ----------------------------------------------------------------------------------------- current firmware
-def test_current_p1_firmware_is_compatible_without_findings():
+def test_current_p4_firmware_is_compatible_without_findings():
     a = assess(W.Info())
     assert a.compatible, a.findings
     assert a.findings == ()
-    assert a.hardware_line is HardwareLine.PERFBOARD_P1
+    assert a.hardware_line is HardwareLine.PERFBOARD_P4
     assert a.data_origin is DataOrigin.DEVICE_LIVE
     assert a.negotiated is False
     assert a.physical_verification == "not_verified"
@@ -70,7 +71,7 @@ def test_minimum_firmware_capabilities_are_compatible():
 
 
 def test_provisional_pin_profile_is_admitted_with_a_warning():
-    a = assess(W.Info(pin_profile="perfboard_p1_provisional"))
+    a = assess(W.Info(pin_profile="perfboard_p4_provisional"))
     assert a.compatible
     assert warnings(a) == {Finding.PIN_PROFILE_PROVISIONAL}
 
@@ -81,7 +82,7 @@ def test_assessment_is_deterministic():
 
 
 # ------------------------------------------------------------------------------------------- golden vectors
-@pytest.mark.parametrize("path", [W.VECTORS_V1_1, W.VECTORS_V1_0], ids=["v1.1", "v1.0"])
+@pytest.mark.parametrize("path", [W.VECTORS_V1_2, W.VECTORS_V1_1, W.VECTORS_V1_0], ids=["v1.2", "v1.1", "v1.0"])
 def test_golden_device_info_vectors_are_synthetic_fixtures_and_fail_closed(path):
     """The golden vectors carry a placeholder model digest and no LE Secure Connections bit: the policy must refuse
     them rather than treat a decoder fixture as a device."""
@@ -113,14 +114,14 @@ def test_unknown_major_version_is_rejected(major):
 
 
 def test_newer_minor_is_rejected_by_default():
-    a = assess(W.Info(minor=2))
+    a = assess(W.Info(minor=3))
     assert rejections(a) == {Finding.UNSUPPORTED_MINOR_VERSION}
     assert a.identity is None
 
 
 def test_newer_minor_with_opt_in_interprets_known_fields_only():
     policy = CompatibilityPolicy(minor_version_policy="allow_newer_minor")
-    newer = W.Info(minor=2, capabilities=W.caps(*W.FIRMWARE_CAPS) | 1 << 20, trailing=b"\x01\x02\x03")
+    newer = W.Info(minor=3, capabilities=W.caps(*W.FIRMWARE_CAPS) | 1 << 20, trailing=b"\x01\x02\x03")
     a = assess(newer, policy=policy)
     assert a.compatible, a.findings
     assert warnings(a) == {Finding.NEWER_MINOR_VERSION_ACCEPTED, Finding.UNKNOWN_CAPABILITY_BITS_IGNORED}
@@ -129,12 +130,12 @@ def test_newer_minor_with_opt_in_interprets_known_fields_only():
 
 def test_newer_minor_with_opt_in_still_applies_every_other_rule():
     policy = CompatibilityPolicy(minor_version_policy="allow_newer_minor")
-    a = assess(W.Info(minor=2, model_digest=1), policy=policy)
+    a = assess(W.Info(minor=3, model_digest=1), policy=policy)
     assert Finding.MODEL_IDENTITY_MISMATCH in rejections(a)
 
 
 def test_header_and_body_versions_must_agree():
-    a = assess(W.Info(minor=1), header_minor=0)
+    a = assess(W.Info(minor=2), header_minor=1)
     assert Finding.VERSION_HEADER_MISMATCH in rejections(a)
 
 
@@ -147,13 +148,14 @@ def _pairs_valid_in(minor: int) -> dict[tuple[int, int], HardwareLine]:
 @pytest.mark.parametrize("board", range(len(P.BOARD)))
 @pytest.mark.parametrize("hw", range(len(P.HW_REVISION)))
 def test_identity_pair_matrix(minor, board, hw):
-    info = W.Info(minor=minor, board=board, hw_revision=hw, fw_version="0.5.0")
+    info = W.Info(minor=minor, board=board, hw_revision=hw)
     a = assess(info)
     codes = rejections(a)
     expected = _pairs_valid_in(minor).get((board, hw))
-    if (board, hw) == (2, 2):
+    retired = RETIRED_PAIRS.get((P.BOARD[board], P.HW_REVISION[hw]))
+    if retired is not None:
         assert Finding.RETIRED_HARDWARE_PROFILE in codes
-        assert a.hardware_line is HardwareLine.RETIRED_REV_C_PROVISIONAL
+        assert a.hardware_line is retired[0]
     elif expected is None:
         assert Finding.INVALID_IDENTITY_COMBINATION in codes
         assert a.hardware_line is None
@@ -162,18 +164,50 @@ def test_identity_pair_matrix(minor, board, hw):
         assert a.hardware_line is expected
 
 
-def test_retired_rev_c_profile_is_rejected_in_both_minors():
+def test_retired_rev_c_profile_is_rejected_in_every_minor():
     for minor in KNOWN_PROTOCOL_MINORS:
         a = assess(W.Info(minor=minor, board=2, hw_revision=2))
         assert Finding.RETIRED_HARDWARE_PROFILE in rejections(a)
 
 
-def test_p1_codes_did_not_exist_in_v1_0():
-    a = assess(W.Info(minor=0))
+@pytest.mark.parametrize("minor", KNOWN_PROTOCOL_MINORS)
+def test_retired_p1_profile_is_rejected_in_every_minor(minor):
+    """Code 3 stays decodable (records of P1 firmware are interpreted as what they are) but is never admitted."""
+    a = assess(W.Info(minor=minor, board=3, hw_revision=3, pin_profile="perfboard_p1_wiring_confirmed"))
+    assert Finding.RETIRED_HARDWARE_PROFILE in rejections(a)
+    assert Finding.INVALID_IDENTITY_COMBINATION not in rejections(a)
+    assert a.hardware_line is HardwareLine.RETIRED_PERFBOARD_P1
+    assert not a.compatible
+    detail = next(f.detail for f in a.rejections if f.code is Finding.RETIRED_HARDWARE_PROFILE)
+    assert "P4" in detail
+    assert "P1" in detail
+
+
+def test_a_retired_p1_record_otherwise_perfect_is_still_refused():
+    """The exact identity P1 firmware 0.5.0 declared under protocol 1.1: only the retirement refuses it."""
+    a = assess(W.Info(minor=1, board=3, hw_revision=3, fw_version="0.5.0", pin_profile="perfboard_p1_wiring_confirmed"))
+    assert rejections(a) == {Finding.RETIRED_HARDWARE_PROFILE}
+
+
+@pytest.mark.parametrize("minor", [0, 1])
+def test_p4_codes_did_not_exist_before_v1_2(minor):
+    a = assess(W.Info(minor=minor))
     assert Finding.INVALID_IDENTITY_COMBINATION in rejections(a)
+    assert a.hardware_line is None
 
 
-@pytest.mark.parametrize(("board", "hw"), [(4, 3), (3, 4), (255, 3), (3, 255)])
+def test_p4_is_the_only_perfboard_line_of_the_current_minor():
+    current = IDENTITY_PAIRS[P.PROTO_MINOR]
+    assert current[("xiao_esp32c3_p4", "perfboard_p4")] is HardwareLine.PERFBOARD_P4
+    assert not set(current) & set(RETIRED_PAIRS)
+    assert set(current.values()) == {
+        HardwareLine.PERFBOARD_P4,
+        HardwareLine.GENERIC_XIAO_ESP32C3,
+        HardwareLine.DEVKIT_BREADBOARD_V0_3,
+    }
+
+
+@pytest.mark.parametrize(("board", "hw"), [(5, 4), (4, 5), (255, 4), (4, 255)])
 def test_unknown_identity_codes_are_rejected(board, hw):
     a = assess(W.Info(board=board, hw_revision=hw))
     assert rejections(a) == {Finding.UNKNOWN_IDENTITY_CODE}
@@ -186,7 +220,7 @@ def test_identity_tables_match_the_firmware_sources():
     board_h = (FIRMWARE_DIR / "board_config.h").read_text(encoding="utf-8")
 
     def table(name: str) -> list[str]:
-        m = re.search(name + r"\[\d+\]\s*=\s*\{([^}]*)\}", proto_h)
+        m = re.search(name + r"\[(?:\d+|BLP_BOARD_CODES)\]\s*=\s*\{([^}]*)\}", proto_h)
         assert m, name
         return re.findall(r'"([^"]+)"', m[1])
 
@@ -380,7 +414,7 @@ def test_identity_conflict_requires_the_same_boot_and_a_different_declaration():
 info_fields = st.builds(
     W.Info,
     major=st.integers(0, 3),
-    minor=st.integers(0, 3),
+    minor=st.integers(0, 4),
     diagnostic=st.integers(0, 2),
     security=st.integers(0, 3),
     capabilities=st.integers(0, 2**32 - 1),
@@ -391,7 +425,7 @@ info_fields = st.builds(
     board=st.integers(0, 5),
     hw_revision=st.integers(0, 5),
     window_s=st.sampled_from([30, 31]),
-    pin_profile=st.sampled_from(["perfboard_p1_wiring_confirmed", "compile_test"]),
+    pin_profile=st.sampled_from(["perfboard_p4_wiring_confirmed", "compile_test"]),
 )
 
 
@@ -406,7 +440,8 @@ def test_property_compatible_implies_every_admission_invariant(info, flags, sim,
     assert ident is not None
     assert ident.protocol_major == 1
     assert set(ident.capabilities) >= MANDATORY_CAPABILITIES
-    assert (ident.board, ident.hw_revision) in IDENTITY_PAIRS[min(ident.protocol_minor, 1)]
+    assert (ident.board, ident.hw_revision) in IDENTITY_PAIRS[min(ident.protocol_minor, KNOWN_PROTOCOL_MINORS[-1])]
+    assert (ident.board, ident.hw_revision) not in RETIRED_PAIRS
     assert (ident.model_digest, ident.window_s) == (f"{W.MODEL_D_DIGEST:08x}", 30)
     assert ident.max_message <= P.MAX_MESSAGE
     assert ident.max_fragments <= P.MAX_FRAGMENTS

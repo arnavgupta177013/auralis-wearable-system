@@ -12,7 +12,7 @@ compatibility is not physical validation. Full design, gating rules and verifica
 ## Files
 | file | what it is |
 |---|---|
-| `auralis_model_d.ino` | hardware glue only: own MAX30100 register driver, ADS1115 scheduler, MPU6500, serial status, sensor recovery attempts, task-watchdog user, actuator output through `actuator_output.h` (only with a confirmed actuator) |
+| `auralis_model_d.ino` | hardware glue only: own MAX30100 register driver, ADS1115 scheduler, motion-sensor glue (`motion_sensor.h`), serial status, sensor recovery attempts, task-watchdog user, actuator output through `actuator_output.h` (only with a confirmed actuator) |
 | `reliability_manager.h` | reliability state machine (10 states, transition table), calibration lifecycle (event categories 1-3), bounded sensor recovery with back-off, reset history and latch |
 | `actuator_output.h` | fail-closed actuator output: HIGH only with an armed `esp_timer` off-timer; a timer error holds the pin LOW until reset. A software cut-off, not a validated electrical one |
 | `alert_manager.h` | alert lifecycle downstream of the frozen decision chain (idle / active / inhibited / dismissed / cooldown), fresh-evidence, cooldown, rate limit, bounded output pattern, the single actuator permission decision |
@@ -29,11 +29,12 @@ compatibility is not physical validation. Full design, gating rules and verifica
 | `dsp_consts.h` | filter coefficients, generated with the same scipy calls as `src/stream_ref.design_constants()` |
 | `analog_front_end.h` | EDA conductance (µS) and thermistor (°C) conversions, ADS1115 configuration word |
 | `acquisition_schedule.h` | the 4 Hz EDA tick clock: after a loop stall the accumulated frame comes first, then one invalid sample per missed period, in time order |
-| `board_config.h` | board profiles (XIAO ESP32-C3 generic, P1 perfboard, ESP32 DevKit legacy) and the only GPIO definitions, with compile-time pin and confirmation-flag checks |
-| `eda_excitation.h` | P1 switched EDA excitation: high-impedance idle, break-before-make, RET low before EXC high, read-back, settle and conversion gating (finger channel interface only; acquisition disabled) |
-| `power_safety.h` | P1 power interlock: USB detect (debounced, USB-host cross-check) and battery low-voltage inhibition with hysteresis; battery-only operation required |
-| `status_indicator.h` | P1 status LED patterns (power inhibit > fault > reliability state) |
-| `event_button.h` | P1 event button: debounced, bounded queue, held-at-boot and stuck detection; generic events without command semantics |
+| `board_config.h` | board profiles (XIAO ESP32-C3 generic, P4 perfboard, ESP32 DevKit legacy; P1 and Rev C retired) and the only GPIO definitions, with compile-time pin and confirmation-flag checks |
+| `eda_excitation.h` | P4 switched EDA excitation: high-impedance idle, break-before-make, RET low before EXC high, read-back, settle and conversion gating (finger channel interface only; acquisition disabled) |
+| `power_safety.h` | P4 power interlock: USB detect (debounced, USB-host cross-check) and battery low-voltage inhibition with hysteresis; battery-only operation required |
+| `status_indicator.h` | P4 status LED patterns (power inhibit > fault > reliability state) |
+| `event_button.h` | P4 event button:
+| `motion_sensor.h` | MPU6500 / MPU6050 driver: identity check (WHO_AM_I 0x70 / 0x68 only), device-specific configuration with read-back, periodic re-verification, per-sample range check, frozen-output and read-error faults, rate-limited bounded recovery; plain C99 with a register-access interface debounced, bounded queue, held-at-boot and stuck detection; generic events without command semantics |
 | `ble_protocol.h` | BLE protocol v1.0: UUIDs, code tables, CRC-16, message framing, fragmentation, bounded reassembly, commands ([specification](../../../documentation/system-architecture/ble-communication-protocol.md)) |
 | `ble_records.h` | BLE message bodies built from the existing records (read-only, `const` inputs) and the state-transition detector for events |
 | `ble_link.h` | BLE connection / session state machine, bounded queues, scheduling, notification credits, command policy (no stack calls) |
@@ -42,17 +43,17 @@ compatibility is not physical validation. Full design, gating rules and verifica
 | `diagnostic_firmware.h` | **diagnostic build only**: serial menu for verification, benchmarks, sensor diagnostics, physical faults and the soak run; actuator held off |
 | `device_verification.h` | **diagnostic build only** (and host test): parity harness, end-to-end synthetic scenarios, latency benchmarks, evidence records |
 | `device_reference_vectors.h` | **generated** synthetic reference vectors and scenarios (`src/device_reference_vectors.py`); no WESAD data |
-| `test/` | host programs: `perfboard_tests.c` (P1 excitation, conversion, timing model, power interlock, LED, button, two-topology replay), `actuator_glue_host.cpp` (sketch actuator glue incl. the PWM backend), `ble_tests.c` (BLE protocol, reassembly, link, commands, integration; golden vectors and serial parity generators), `reliability_tests.c` (reliability, alert-management, watchdog and power-interlock checks; device-status fixture), `pipeline_unit_tests.c` (synthetic unit checks), `pipeline_replay.c` (WESAD replay, emulated MAX30100 acquisition, peak ties), `harness.c` + `gen_and_compare.py` (front-end parity), `afe_test.c` (conversions), `device_verification_host.c` (host build of the device harness) |
+| `test/` | host programs: `perfboard_tests.c` (P4 excitation, conversion, timing model, power interlock, LED, button, two-topology replay), `actuator_glue_host.cpp` (sketch actuator glue incl. the PWM backend), `ble_tests.c` (BLE protocol, reassembly, link, commands, integration; golden vectors and serial parity generators), `motion_tests.c` (motion driver against a simulated register-level MPU6500 / MPU6050 with fault injection), `reliability_tests.c` (reliability, alert-management, watchdog and power-interlock checks; device-status fixture), `pipeline_unit_tests.c` (synthetic unit checks), `pipeline_replay.c` (WESAD replay, emulated MAX30100 acquisition, peak ties), `harness.c` + `gen_and_compare.py` (front-end parity), `afe_test.c` (conversions), `device_verification_host.c` (host build of the device harness) |
 
 All headers are plain C99 without Arduino code (except `ble_transport_esp32.h`, the ESP32 BLE binding). **No
-third-party library**: the MAX30100, the ADS1115 and the MPU6500 are read with `Wire`. BLE (off by default; build with
+third-party library**: the MAX30100, the ADS1115 and the MPU6500 / MPU6050 are read with `Wire`. BLE (off by default; build with
 `firmware_build.py --ble`) uses only the BLE library bundled with the ESP32 Arduino core 3.1.3 (Bluedroid). MAX30100lib is no longer used: its FIFO read returned 0 samples once the 16-sample FIFO was full
 and so stalled permanently (seen on the bench on 2026-11-12), and it hid the overflow counter.
 
 ## Hardware assumed
 Board: **Seeed Studio XIAO ESP32-C3** on the perfboard (primary; single RISC-V core at 160 MHz, no FPU, native USB
 serial) or the legacy ESP32 DevKit on breadboard v0.3. Sensors: green MAX30100 board (part ID 0x11) with 2.2 kΩ
-pull-ups SDA/SCL → 3V3 · GY-521 with MPU6500 (ID 0x70) · ADS1115 on the same I2C bus (0x48–0x4B, found
+pull-ups SDA/SCL → 3V3 · GY-521 with MPU6500 (ID 0x70) or MPU6050 (ID 0x68) · ADS1115 on the same I2C bus (0x48–0x4B, found
 automatically).
 
 Pins come only from `board_config.h`, selected by the board in the FQBN:
@@ -61,18 +62,20 @@ Pins come only from `board_config.h`, selected by the board in the FQBN:
 |---|---|---|---|
 | XIAO ESP32-C3 | `compile_test` until the perfboard wiring is confirmed | GPIO6 / GPIO7 (D4 / D5, the board default; **not confirmed**) | **disabled** |
 | ESP32 DevKit | `breadboard_schematic_v0.3` | GPIO21 / GPIO22 | GPIO25, 330 Ω + LED |
-| XIAO ESP32-C3, P1 (`AURALIS_HW_P1=1`) | `perfboard_p1_provisional` until confirmed | GPIO6 / GPIO7 (**not confirmed**) | PWM motor GPIO20, **disabled** until confirmed with approved frequency and duty |
+| XIAO ESP32-C3, P4 (`AURALIS_HW_P4=1`) | `perfboard_p4_provisional` until confirmed | GPIO6 / GPIO7 (**not confirmed**) | PWM motor GPIO20, **disabled** until confirmed with approved frequency and duty |
 
-The P1 profile (pin map of 2026-12-07, provisional) adds switched wrist EDA (EXC GPIO3 → 330 kΩ → node/AIN0 →
-electrodes → 100 kΩ → RET GPIO4), a finger channel (GPIO5/10, acquisition disabled), battery and USB sensing with a
-power interlock (GPIO2, GPIO8), a status LED (GPIO21) and an event button (GPIO9). Every function stays inactive (pin
--1) until its `AURALIS_P1_*_CONFIRMED` flag is set; unsafe flag combinations do not compile. Design, conversion,
-timing budget and limits:
-[perfboard-rev-c-hardware-integration.md](../../../documentation/system-architecture/perfboard-rev-c-hardware-integration.md).
+The P4 profile (assembly manual rev P4, 12 Dec 2026; same pin map as P1) adds switched wrist EDA (EXC GPIO3 → R3
+100 kΩ → electrode E1 ~ skin ~ E2 = node/AIN0 → R4 330 kΩ → RET GPIO4, series-sense conversion), a finger channel
+(GPIO5/10, never excited), battery and USB sensing with a power interlock (GPIO2; GPIO8 with the 200 kΩ / 330 kΩ USB
+divider, no internal pull), a status LED (GPIO21) and an event button (GPIO9). Every function stays inactive (pin -1)
+until its `AURALIS_P4_*_CONFIRMED` flag is set; unsafe flag combinations do not compile, and any retired
+`AURALIS_HW_P1` / `AURALIS_P1_*` or `AURALIS_HW_REVC` / `AURALIS_REVC_*` definition is a compile error. Design,
+conversion, timing budget and limits:
+[perfboard-p4-hardware-integration.md](../../../documentation/system-architecture/perfboard-p4-hardware-integration.md).
 
 The confirmed XIAO pins are entered at the top of `board_config.h` (`AURALIS_XIAO_CONFIRMED_*`,
 `AURALIS_XIAO_WIRING_CONFIRMED 1`). Compile-time checks refuse pins that are not on the board header, the C3's
-flash and USB pins, conflicting assignments, and an actuator on a strapping or boot-log pin. MAX30100 and MPU6500
+flash and USB pins, conflicting assignments, and an actuator on a strapping or boot-log pin. MAX30100 and motion-sensor
 INT lines are not used (polled).
 
 | ADS1115 input | circuit |
@@ -127,8 +130,8 @@ Commands: `c` recalibrate · `z` redo the zero step (restarts the pipeline) · `
 ```
 python firmware/esp32/tools/firmware_build.py --clean                       # XIAO ESP32-C3 (default)
 python firmware/esp32/tools/firmware_build.py --board esp32_devkit --clean  # legacy DevKit
-python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p1 --clean     # P1 perfboard (provisional pin profile)
-python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p1 --define AURALIS_P1_WIRING_CONFIRMED=1 ...
+python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p4 --clean     # P4 perfboard (provisional pin profile)
+python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p4 --define AURALIS_P4_WIRING_CONFIRMED=1 ...
                                                                             # compile-only check of flag sets
 ```
 `--define` builds go to `firmware/esp32/build/custom/<board>/`, are labelled `explicit_override` in their manifest and
@@ -140,7 +143,7 @@ pin configuration, source, model and reference digests, toolchain, sizes and art
 The **diagnostic build** (`-DAURALIS_DIAGNOSTIC_BUILD=1`) replaces the operating flow with a serial menu: verification
 (`a`, `m`, `g`, `e`), benchmarks (`b`), sensor diagnostics (`p`, `o`, `z`, `d`, `r`, `t`), physical fault steps (`f`),
 a soak run (`s`), a watchdog report (`w`), the watchdog stall bench test (`W`, resets the device), a device-status
-record (`u`, with the `hardware` object) and a 30 s power / board-IO monitor (`P`, P1; never excites an electrode). Its alert pin, if any, is held LOW at compile time. Results are CRC-checked
+record (`u`, with the `hardware` object) and a 30 s power / board-IO monitor (`P`, P4; never excites an electrode). Its alert pin, if any, is held LOW at compile time. Results are CRC-checked
 `AUR1` records for `firmware/esp32/tools/device_evidence.py`. Design, benchmark definitions and targets:
 [esp32-deployment-and-validation.md](../../../documentation/system-architecture/esp32-deployment-and-validation.md).
 Device test steps:
@@ -194,11 +197,12 @@ The earlier synthetic front-end parity test (`test/harness.c`, same recording as
   noise. The calibration rejects sigmas more than 10× outside the WESAD range, but values just below it pass.
 - Electrode site and fingertip PPG: domain shift from E4 wrist data, untested.
 - The XIAO perfboard wiring is not confirmed: the XIAO builds use compile-test I2C pins and no actuator.
-- P1 (provisional): host-tested and compile-verified only. Pin map, resistor values, the ADC node placement (the
-  reported conversion equation has the voltage ratio inverted for the documented placement), reset-state pin levels,
-  strapping-pin levels with the dividers fitted (GPIO2, GPIO8), USB detection, battery readings, the 30 ms settle, the
-  loop timing on the C3 (the window computation cost is an assumed 25 ms) and the motor PWM are NOT RUN. Finger EDA
-  acquisition is disabled (acquisition budget). Hardware validation guide, P1 stages C0-C5.
+- P4 (provisional): host-tested and compile-verified only. Pin map, resistor values (effective R3 / R4), reset-state
+  pin levels, strapping-pin levels with the dividers fitted (GPIO2, GPIO8), USB detection with the 200 kΩ / 330 kΩ
+  divider, the fitted motion module (MPU6500 or MPU6050), battery readings, the 30 ms settle, the loop timing on the
+  C3 (the window computation cost is an assumed 25 ms) and the motor PWM are NOT RUN. Finger EDA acquisition is
+  disabled (acquisition budget). Charging the cell and operating the motor are blocked (correction register P4-03,
+  C11). Hardware validation guide, section "Perfboard P4".
 - The reliability layer (watchdog user, reset latch, sensor recovery, actuator off-timer) is host-tested and
   compile-verified only; its bench procedures (R1-R8 in the hardware validation guide) have not been run. No
   calibration storage across resets (deliberate).

@@ -84,7 +84,7 @@ def test_admitted_records_carry_connection_and_session_provenance(harness):
     assert p.record_key == f"inf:{W.Info().boot_id:08x}:3"
     assert p.ble_session_id == 7
     assert p.connection_id == harness.link.conn.connection_id
-    assert p.protocol_minor == 1
+    assert p.protocol_minor == 2
     assert p.device_built_ms == 40_000
     assert p.snapshot is False
     assert rec.window_end.method == "receipt_bounded_provisional_delivery_limit"
@@ -132,7 +132,7 @@ def test_in_stream_device_info_triggers_the_assessment(harness):
     [
         W.Info(model_digest=0x12345678),
         W.Info(board=2, hw_revision=2),
-        W.Info(minor=2),
+        W.Info(minor=3),
         W.Info(capabilities=W.caps("inference", "device_status", "events")),
     ],
     ids=["model", "retired_rev_c", "newer_minor", "no_lesc"],
@@ -309,7 +309,7 @@ def test_major_version_change_mid_stream_faults(harness):
 
 def test_changed_in_stream_device_info_faults(harness):
     harness.stream_up()
-    harness.send(P.T_DEVICE_INFO, W.Info(fw_version="0.6.0").body())
+    harness.send(P.T_DEVICE_INFO, W.Info(fw_version="0.7.0").body())
     assert harness.link.conn.fault is FaultReason.IDENTITY_CHANGED_MID_CONNECTION
 
 

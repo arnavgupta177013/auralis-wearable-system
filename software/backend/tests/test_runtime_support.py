@@ -7,6 +7,8 @@ import io
 import json
 import logging
 import random
+import re
+from datetime import UTC, datetime
 
 import pytest
 
@@ -50,16 +52,100 @@ def _capture(fmt: str) -> tuple[logging.Logger, io.StringIO]:
     return get_logger("auralis_backend.tests"), buf
 
 
+# Both formatters start a line with the record time; its millisecond digits can contain any short number
+# (``...:10.915`` contains ``0.91``). The leak scan therefore removes the timestamp only when it is exactly the
+# formatter's ISO 8601 UTC form, and scans EVERYTHING else (keys, values, event, logger name) for the secrets.
+_TS = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}\+00:00")
+_SECRET_FIELDS = {"logit": 0.91, "eda_slope_rel": 1.5, "password": "pw"}
+
+
+def _split_line(fmt: str, line: str) -> tuple[str, str, dict]:
+    """(timestamp, rest of the line, structured fields) of one formatted record."""
+    if fmt == "json":
+        doc = json.loads(line)
+        ts = doc.pop("ts")
+        return ts, json.dumps(doc, sort_keys=True), doc.get("fields", {})
+    ts, rest = line.split(" ", 1)
+    fields = dict(kv.split("=", 1) for kv in rest.split(" ") if "=" in kv)
+    return ts, rest, fields
+
+
+def _leaks(fmt: str, line: str) -> list[str]:
+    """Secret values that appear anywhere in the line outside an exact timestamp; asserts the timestamp form."""
+    ts, rest, _ = _split_line(fmt, line)
+    assert _TS.fullmatch(ts), f"unexpected timestamp form {ts!r}: nothing may hide in the time field"
+    rest = rest.replace("password", "")  # the key name itself is not a leak; its value "pw" is
+    return [s for s in ("0.91", "1.5", "pw") if s in rest]
+
+
+class _FixedTime(logging.Filter):
+    def __init__(self, created: float) -> None:
+        super().__init__()
+        self.created = created
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.created = self.created
+        return True
+
+
+def _log_secrets_at(fmt: str, created: float | None, redact: bool = True) -> str:
+    log, buf = _capture(fmt)
+    if not redact:  # negative control only: remove the handler's redaction filter
+        for h in logging.getLogger("auralis_backend").handlers:
+            for f in list(h.filters):
+                h.removeFilter(f)
+    pin = _FixedTime(created) if created is not None else None
+    if pin is not None:
+        log.addFilter(pin)
+    try:
+        log_event(log, OperationalEvent.BLE_RECORD_REJECTED, reason="x", **_SECRET_FIELDS)
+    finally:
+        if pin is not None:
+            log.removeFilter(pin)
+    return buf.getvalue().strip()
+
+
 @pytest.mark.parametrize("fmt", ["json", "text"])
 def test_the_handler_redacts_whatever_the_caller_passes(fmt):
-    log, buf = _capture(fmt)
-    log_event(log, OperationalEvent.BLE_RECORD_REJECTED, logit=0.91, eda_slope_rel=1.5, password="pw", reason="x")
-    text = buf.getvalue()
-    assert "0.91" not in text
-    assert "1.5" not in text
-    assert "pw" not in text.replace("password", "")
-    assert "ble.record_rejected" in text
-    configure_logging("INFO", "text")
+    try:
+        line = _log_secrets_at(fmt, None)
+        assert _leaks(fmt, line) == []
+        _, rest, fields = _split_line(fmt, line)
+        assert {k: fields[k] for k in _SECRET_FIELDS} == dict.fromkeys(_SECRET_FIELDS, REDACTED)
+        assert fields["reason"] == "x"
+        assert "ble.record_rejected" in rest
+    finally:
+        configure_logging("INFO", "text")
+
+
+# Times whose millisecond rendering contains the secret digits: the cause of the former intermittent failure.
+_COLLIDING_TIMES = [
+    datetime(2026, 12, 13, 0, 0, 10, 915000, tzinfo=UTC).timestamp(),  # ...:10.915 contains "0.91"
+    datetime(2026, 12, 13, 0, 0, 11, 500000, tzinfo=UTC).timestamp(),  # ...:11.500 contains "1.5"
+]
+
+
+@pytest.mark.parametrize("fmt", ["json", "text"])
+@pytest.mark.parametrize("created", _COLLIDING_TIMES)
+def test_timestamp_digits_never_fake_or_hide_a_leak(fmt, created):
+    try:
+        line = _log_secrets_at(fmt, created)
+        ts, _, _ = _split_line(fmt, line)
+        assert "0.91" in ts or "1.5" in ts  # the time really collides: a naive whole-line scan would fail here
+        assert _leaks(fmt, line) == []  # redacted record: no false alarm
+    finally:
+        configure_logging("INFO", "text")
+
+
+@pytest.mark.parametrize("fmt", ["json", "text"])
+@pytest.mark.parametrize("created", [None, *_COLLIDING_TIMES])
+def test_the_leak_scan_still_detects_every_unredacted_value(fmt, created):
+    """Negative control: with the handler's redaction filter removed, the same scan reports all three values."""
+    try:
+        line = _log_secrets_at(fmt, created, redact=False)
+        assert sorted(_leaks(fmt, line)) == ["0.91", "1.5", "pw"]
+    finally:
+        configure_logging("INFO", "text")
 
 
 @pytest.mark.parametrize("fmt", ["json", "text"])

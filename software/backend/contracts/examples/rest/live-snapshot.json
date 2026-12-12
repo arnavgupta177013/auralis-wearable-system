@@ -1,6 +1,6 @@
 {
   "connection_state": "streaming",
-  "device_id": "dev_0000000000examplep1dev",
+  "device_id": "dev_0000000000examplep4dev",
   "inference": {
     "alert": {
       "actuator_requested": false,

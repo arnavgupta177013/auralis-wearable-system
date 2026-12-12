@@ -1,4 +1,4 @@
-# BLE communication: protocol v1.1 and peripheral design
+# BLE communication: protocol v1.2 and peripheral design
 
 Status: **implemented, host-tested and compile-verified; not run on hardware.** No device was flashed and no
 radio, pairing, encryption, phone or PC client was exercised. Every physical result in this document is
@@ -30,7 +30,7 @@ BLE is **off by default**: every existing build is BLE-free and keeps its behavi
 
 ```
 python firmware/esp32/tools/firmware_build.py --ble                       # XIAO ESP32-C3, normal + diagnostic
-python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p1 --ble
+python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p4 --ble
 ```
 
 `--ble` sets `AURALIS_BLE_ENABLED=1`, builds into `firmware/esp32/build/<board>-ble/` (the default artifacts are
@@ -142,7 +142,19 @@ Threats and residual risks:
 
 ## 5. Wire format
 
-**Version 1.1** (perfboard P1 reconciliation): the only change from 1.0 is one new code in each of two code tables —
+**Version 1.2** (perfboard P4 reconciliation): the only change from 1.1 is one new code in each of the two identity
+code tables — `board` code 4 = `xiao_esp32c3_p4` and `hw_revision` code 4 = `perfboard_p4`. Code 3 (`xiao_esp32c3_p1`
+/ `perfboard_p1`, the retired P1 perfboard) and code 2 (`xiao_esp32c3_revc` / `rev_c`) keep their meaning so 1.0 and
+1.1 records stay decodable; neither is ever reused. Decoding a retired code is not admission: the gateway refuses
+codes 2 and 3 (`retired_hardware_profile`, [ble-session-compatibility.md](ble-session-compatibility.md)). Every record
+layout, size, field order and CRC rule is unchanged; the minor version byte is now 2. A 1.1 client decodes every 1.2
+record except that it rejects the unknown code 4 in DEVICE_INFO / STATUS. Golden vectors: `ble_protocol_vectors_v1.json`
+(1.2), `ble_protocol_vectors_v1_1_historical.json` (byte-exact 1.1 set) and `ble_protocol_vectors_v1_0_historical.json`
+(byte-exact 1.0 set); all three are decoded by the client tests. Against the 1.1 set the 1.2 vectors differ only in the
+header minor byte, the CRC, the two identity codes of the P4 status vector, the pin-profile text and `fw_version`
+0.6.0; every length is unchanged.
+
+**Version 1.1** (perfboard P1 reconciliation, historical): the only change from 1.0 is one new code in each of two code tables —
 `board` code 3 = `xiao_esp32c3_p1` and `hw_revision` code 3 = `perfboard_p1`. Code 2 (`xiao_esp32c3_revc` /
 `rev_c`, the retired provisional profile) keeps its meaning so 1.0 records stay decodable. Every record layout,
 size, field order and CRC rule is unchanged; the minor version byte is now 1. A 1.0 client decodes every 1.1 record
@@ -153,16 +165,18 @@ Compatibility matrix (host-tested with the reference client; no radio):
 
 | combination | behaviour | evidence |
 |---|---|---|
-| pre-P1 firmware (1.0) → 1.1 client | every 1.0 record decodes as before; code 2 = `xiao_esp32c3_revc` / `rev_c` (historical) | `test_protocol_1_0_records_still_decode` (21 vectors, file byte-identical to the 1.0 set), `test_code_2_keeps_its_historical_meaning` |
-| P1 firmware (1.1) → 1.1 client | decodes; P1 = code 3 / 3 | golden vectors (1.1), serial ↔ BLE parity (126 record pairs) |
-| P1 firmware (1.1) → 1.0 client | DEVICE_INFO and STATUS raise `ProtocolError` ("board code 3 unknown"); no board is guessed; records without an identity code (INFERENCE, EVENT, SESSION_START, COMM_DIAG, CMD_RESPONSE) decode | `test_historical_1_0_client_rejects_p1_identity_explicitly` |
-| DevKit / generic XIAO firmware (1.1) → 1.0 client | codes 0 / 1 are unchanged, so identity records decode | code tables unchanged below 3 (`test_p1_codes_are_new_and_old_codes_unchanged`) |
+| pre-P1 firmware (1.0) → 1.2 client | every 1.0 record decodes as before; code 2 = `xiao_esp32c3_revc` / `rev_c` (historical) | `test_protocol_1_0_records_still_decode` (21 vectors, file byte-identical to the 1.0 set), `test_code_2_keeps_its_historical_meaning` |
+| P1 firmware (1.1) → 1.2 client | every 1.1 record decodes as before; code 3 = `xiao_esp32c3_p1` / `perfboard_p1` (retired; refused at gateway admission) | `test_protocol_1_1_records_still_decode` (21 vectors, file byte-identical to the 1.1 set), `test_historical_vector_files_are_byte_exact` |
+| P4 firmware (1.2) → 1.2 client | decodes; P4 = code 4 / 4 | golden vectors (1.2), serial ↔ BLE parity |
+| P4 firmware (1.2) → 1.1 client | DEVICE_INFO and STATUS raise `ProtocolError` ("board code 4 unknown"); no board is guessed; records without an identity code decode | `test_historical_1_1_client_rejects_p4_identity_explicitly` |
+| P4 firmware (1.2) → 1.0 client | the same, for codes 3 and 4 | `test_historical_1_0_client_rejects_later_identity_explicitly` |
+| DevKit / generic XIAO firmware (1.2) → 1.0 / 1.1 client | codes 0 / 1 are unchanged, so identity records decode | code tables unchanged below 4 (`test_p4_codes_are_new_and_old_codes_unchanged`) |
 | major version ≠ 1 | rejected: `unsupported_version` | vector `unsupported_major_version` |
-| newer minor (1.x, x > 1) | accepted; trailing bytes ignored; unknown codes are still rejected | `test_unknown_type_and_newer_minor_are_tolerated` |
-| unknown identity code (≥ 4) | rejected with `ProtocolError` (reported with kind `length` and the text "code N unknown"); no fallback name | `test_unknown_identity_code_is_rejected_not_guessed` |
+| newer minor (1.x, x > 2) | accepted; trailing bytes ignored; unknown codes are still rejected | `test_unknown_type_and_newer_minor_are_tolerated` |
+| unknown identity code (≥ 5) | rejected with `ProtocolError` (reported with kind `length` and the text "code N unknown"); no fallback name | `test_unknown_identity_code_is_rejected_not_guessed` |
 | unknown message type | skipped and counted, not an error | vector `unknown_message_type` |
-| discovery / version negotiation | none: the GATT registry states `protocol_version` 1.1; the client reads DEVICE_INFO (protocol major.minor) and checks the major only | `ble-gatt-registry-v1.json` |
-| initial snapshot, reconnect, gap accounting, pairing window, encryption gating, read-only commands, queue accounting | unchanged by 1.1 (only the two code tables and their length constant changed in `ble_protocol.h` / `ble_records.h`) | `ble_tests.c` link / commands / integration groups; BLE mutants (all killed) |
+| discovery / version negotiation | none: the GATT registry states `protocol_version` 1.2; the client reads DEVICE_INFO (protocol major.minor) and checks the major only | `ble-gatt-registry-v1.json` |
+| initial snapshot, reconnect, gap accounting, pairing window, encryption gating, read-only commands, queue accounting | unchanged by 1.1 and 1.2 (only the two code tables and their length constant `BLP_BOARD_CODES` changed in `ble_protocol.h` / `ble_records.h`) | `ble_tests.c` link / commands / integration groups; BLE mutants (all killed) |
 
 All integers little-endian. `float32` IEEE 754; a missing value (null) is the canonical NaN `0x7FC00000`, and any
 non-finite value is sent as that NaN. Strings: length byte + ASCII, never truncated (too long = encoding error).
@@ -398,20 +412,20 @@ The backend gateway adds a stricter session-admission layer on top of this decod
 
 | evidence | status |
 |---|---|
-| host C tests (`ble_tests.c`: protocol 20, fragment 23, fuzz 4, link 57, commands 25, integration 8 = 137 checks; includes the 600 s sustained-load simulation) | PASS (MSVC, `/W4 /WX`) |
-| Python tests (`test_ble_communication.py`, 40 tests) | PASS |
+| host C tests (`ble_tests.c`: protocol 21, fragment 23, fuzz 4, link 57, commands 25, integration 8 = 138 checks; includes the 600 s sustained-load simulation) | PASS (MSVC, `/W4 /WX`) |
+| Python tests (`test_ble_communication.py`, 48 tests) | PASS |
 | bleak adapter check (`software/ble-reference-client/tests/test_bleak_adapter.py`, isolated environment, bleak 0.22.3 / bleak-winrt 1.2.0, CPython 3.11.6; fake client, real bleak signatures and data classes, CLI offline commands) | 5 / 5 PASS (no radio) |
 | transport source review against the pinned BLE library and ESP-IDF v5.3.2 Bluedroid (pairing window, encryption gating, completion events, disconnect cleanup) | done; 2 defects corrected (device-initiated security bypassed the window; pairing outcome not bound to its connection) |
 | golden vectors (21, incl. 4 invalid) decoded by the Python client | PASS |
 | serial ↔ BLE parity (126 record pairs) and contract validation | PASS |
-| mutation (`embedded_mutation_check ble`: 38 mutants; no equivalent mutants remain) | 38 / 38 killed |
+| mutation (`embedded_mutation_check ble`: 42 mutants, including the P4 code and minor-bump mutants; no equivalent mutants remain) | 42 / 42 killed |
 | builds with BLE (XIAO, Rev C, Rev C all-confirmed override: normal + diagnostic; DevKit normal), digest `0e750b6e` (pre-P1, historical) | 0 warnings |
-| builds with BLE for the P1 profile | see [perfboard P1 integration](perfboard-p1-hardware-integration.md) build table |
+| builds with BLE for the P4 profile | see [perfboard P4 integration](perfboard-p4-hardware-integration.md) build table |
 | DevKit diagnostic with BLE | not supported (static DRAM overflow 13,472 B; explicit `#error`) |
 | radio, advertising, pairing, bonding, encryption, MTU exchange, notification throughput, reconnects, phone / PC client, coexistence with acquisition timing, heap use, current draw | **NOT RUN** |
 | participant or person-connected testing | not permitted before IEC approval; none performed |
 
-Measured resource figures (compile-time, linker; `firmware_build.py`, source digest `0e750b6e`, i.e. before the P1 reconciliation; the Rev C rows describe the retired provisional profile and are kept as history; current P1 figures are in the [perfboard P1 integration](perfboard-p1-hardware-integration.md) document), application
+Measured resource figures (compile-time, linker; `firmware_build.py`, source digest `0e750b6e`, i.e. before the P1 reconciliation; the Rev C rows describe the retired provisional profile and are kept as history; current P4 figures are in the [perfboard P4 integration](perfboard-p4-hardware-integration.md) document), application
 partition 1,310,720 B, 0 warnings in every build:
 
 | build | flash B (no BLE → BLE) | static RAM B (no BLE → BLE) |

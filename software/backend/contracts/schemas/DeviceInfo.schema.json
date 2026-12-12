@@ -8,7 +8,8 @@
         "esp32_devkit",
         "xiao_esp32c3",
         "xiao_esp32c3_revc",
-        "xiao_esp32c3_p1"
+        "xiao_esp32c3_p1",
+        "xiao_esp32c3_p4"
       ],
       "title": "Board",
       "type": "string"
@@ -95,7 +96,8 @@
         "breadboard_v0.3",
         "generic",
         "rev_c",
-        "perfboard_p1"
+        "perfboard_p1",
+        "perfboard_p4"
       ],
       "title": "Hw Revision",
       "type": "string"

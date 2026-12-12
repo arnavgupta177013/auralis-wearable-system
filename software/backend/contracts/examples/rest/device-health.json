@@ -7,17 +7,17 @@
     "findings": [
       {
         "code": "pin_profile_provisional",
-        "detail": "pin profile 'perfboard_p1_provisional' is not a confirmed wiring",
+        "detail": "pin profile 'perfboard_p4_provisional' is not a confirmed wiring",
         "severity": "warning"
       }
     ],
-    "hardware_line": "perfboard_p1",
+    "hardware_line": "perfboard_p4",
     "negotiated": false,
     "physical_verification": "not_verified",
     "verdict": "compatible"
   },
   "connection_state": "streaming",
-  "device_id": "dev_0000000000examplep1dev",
+  "device_id": "dev_0000000000examplep4dev",
   "freshness": "current",
   "last_seen_at": "2026-12-01T09:12:00Z",
   "status": {

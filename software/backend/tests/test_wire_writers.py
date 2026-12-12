@@ -9,7 +9,9 @@ from auralis_ble.vectors import check_vector
 import _wire as W
 
 
-@pytest.mark.parametrize("path", [W.VECTORS_V1_1, W.VECTORS_V1_0], ids=["v1.1", "v1.0_historical"])
+@pytest.mark.parametrize(
+    "path", [W.VECTORS_V1_2, W.VECTORS_V1_1, W.VECTORS_V1_0], ids=["v1.2", "v1.1_historical", "v1.0_historical"]
+)
 def test_golden_vectors_still_decode_as_recorded(path):
     """The gateway depends on these vectors: they must pass the reference decoder unchanged."""
     vectors = W.load_vectors(path)
@@ -19,7 +21,9 @@ def test_golden_vectors_still_decode_as_recorded(path):
 
 
 @pytest.mark.parametrize(
-    ("info", "path"), [(W.GOLDEN_INFO_V1_1, W.VECTORS_V1_1), (W.GOLDEN_INFO_V1_0, W.VECTORS_V1_0)], ids=["v1.1", "v1.0"]
+    ("info", "path"),
+    [(W.GOLDEN_INFO_V1_2, W.VECTORS_V1_2), (W.GOLDEN_INFO_V1_1, W.VECTORS_V1_1), (W.GOLDEN_INFO_V1_0, W.VECTORS_V1_0)],
+    ids=["v1.2", "v1.1", "v1.0"],
 )
 def test_device_info_writer_is_byte_exact(info, path):
     gold = bytes.fromhex(W.load_vectors(path)["device_info"]["hex"])

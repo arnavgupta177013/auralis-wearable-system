@@ -45,6 +45,10 @@ CLIENT = REPO / "software" / "ble-reference-client"
 VECTORS = REPO / "firmware" / "esp32" / "verification" / "ble_protocol_vectors_v1.json"
 # Byte-exact copy of the protocol 1.0 vectors (firmware 0.4.0, retired provisional board profile): never regenerated.
 VECTORS_1_0 = REPO / "firmware" / "esp32" / "verification" / "ble_protocol_vectors_v1_0_historical.json"
+# Byte-exact copy of the protocol 1.1 vectors (firmware 0.5.0, retired perfboard P1 profile): never regenerated.
+VECTORS_1_1 = REPO / "firmware" / "esp32" / "verification" / "ble_protocol_vectors_v1_1_historical.json"
+HISTORICAL_SHA256 = {VECTORS_1_0: "63deae7e1a30da774714e4ad17970e6ffad9bce1f7fd5519f2384bde891a4928",
+                     VECTORS_1_1: "08e9ad3849d5c945074e228fabf56d2f6c68a02a2e468761b6f4bacec352517b"}
 REGISTRY = REPO / "documentation" / "system-architecture" / "telemetry" / "ble-gatt-registry-v1.json"
 TM_SCHEMA = REPO / "documentation" / "system-architecture" / "telemetry" / "telemetry-v1.schema.json"
 DS_SCHEMA = REPO / "documentation" / "system-architecture" / "telemetry" / "device-status-v1.schema.json"
@@ -121,7 +125,7 @@ def _same(a, b, path="$") -> list:
 @host_compiler
 class BleHostGroups(unittest.TestCase):
     # exact number of CHECK statements per group (a smaller count means checks were silently skipped)
-    MIN_CHECKS = {"protocol": 20, "fragment": 23, "fuzz": 4, "link": 57, "commands": 25, "integration": 8}
+    MIN_CHECKS = {"protocol": 21, "fragment": 23, "fuzz": 4, "link": 57, "commands": 25, "integration": 8}
 
     @classmethod
     def setUpClass(cls):
@@ -170,7 +174,7 @@ class BleGoldenVectors(unittest.TestCase):
                 self.assertEqual(check_vector(v), [])
 
     def test_protocol_1_0_records_still_decode(self):
-        """Backward compatibility: the 1.1 decoder decodes every 1.0 vector exactly as before (codes never reused)."""
+        """Backward compatibility: the current decoder decodes every 1.0 vector exactly as before (codes never reused)."""
         doc = json.loads(VECTORS_1_0.read_text(encoding="utf-8"))
         self.assertEqual(doc["protocol_version"], "1.0")
         for v in doc["vectors"]:
@@ -182,15 +186,37 @@ class BleGoldenVectors(unittest.TestCase):
         self.assertEqual((m.major, m.minor), (1, 0))
         self.assertEqual(P.decode(m)["hardware"]["board"], "xiao_esp32c3_revc")
 
-    def test_p1_codes_are_new_and_old_codes_unchanged(self):
-        self.assertEqual((P.PROTO_MAJOR, P.PROTO_MINOR), (1, 1))
-        self.assertEqual(P.BOARD[:3], ["esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc"])
-        self.assertEqual(P.HW_REVISION[:3], ["breadboard_v0.3", "generic", "rev_c"])
-        self.assertEqual((P.BOARD.index("xiao_esp32c3_p1"), P.HW_REVISION.index("perfboard_p1")), (3, 3))
-        doc = json.loads(VECTORS.read_text(encoding="utf-8"))
+    def test_protocol_1_1_records_still_decode(self):
+        """Backward compatibility: every 1.1 vector (perfboard P1 firmware 0.5.0) decodes exactly as before. Decoding
+        is not admission: the backend refuses the retired P1 identity (retired_hardware_profile)."""
+        doc = json.loads(VECTORS_1_1.read_text(encoding="utf-8"))
         self.assertEqual(doc["protocol_version"], "1.1")
+        for v in doc["vectors"]:
+            with self.subTest(vector=v["name"]):
+                self.assertEqual(check_vector(v), [])
+        status = next(v for v in doc["vectors"] if v["name"] == "status_calibrating")
+        self.assertEqual(status["expect"]["board"], "xiao_esp32c3_p1")
+        m = P.parse_message(bytes.fromhex(status["hex"]))
+        self.assertEqual((m.major, m.minor), (1, 1))
+        self.assertEqual(P.decode(m)["hardware"]["board"], "xiao_esp32c3_p1")
+
+    def test_historical_vector_files_are_byte_exact(self):
+        import hashlib
+        for path, digest in HISTORICAL_SHA256.items():
+            with self.subTest(path.name):
+                self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest)
+
+    def test_p4_codes_are_new_and_old_codes_unchanged(self):
+        self.assertEqual((P.PROTO_MAJOR, P.PROTO_MINOR), (1, 2))
+        self.assertEqual(P.BOARD[:4], ["esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc", "xiao_esp32c3_p1"])
+        self.assertEqual(P.HW_REVISION[:4], ["breadboard_v0.3", "generic", "rev_c", "perfboard_p1"])
+        self.assertEqual((P.BOARD.index("xiao_esp32c3_p4"), P.HW_REVISION.index("perfboard_p4")), (4, 4))
+        self.assertEqual((len(P.BOARD), len(P.HW_REVISION)), (5, 5))
+        doc = json.loads(VECTORS.read_text(encoding="utf-8"))
+        self.assertEqual(doc["protocol_version"], "1.2")
         boards = {v["expect"].get("board") for v in doc["vectors"]}
-        self.assertIn("xiao_esp32c3_p1", boards)
+        self.assertIn("xiao_esp32c3_p4", boards)
+        self.assertNotIn("xiao_esp32c3_p1", boards)
         self.assertNotIn("xiao_esp32c3_revc", boards)
 
     # ---- version compatibility matrix (documented in ble-communication-protocol.md, section 5)
@@ -205,17 +231,18 @@ class BleGoldenVectors(unittest.TestCase):
         body = bytearray(m.body); body[25] = board; body[26] = hw_revision
         return P.parse_message(P.build_message(m.type, bytes(body), m.t_ms, m.flags, minor=m.minor))
 
-    def test_historical_1_0_client_rejects_p1_identity_explicitly(self):
-        """A 1.0 client (code tables of length 3) reading P1 firmware: an explicit ProtocolError naming the unknown
+    def test_historical_1_0_client_rejects_later_identity_explicitly(self):
+        """A 1.0 client (code tables of length 3) reading P1 or P4 firmware: an explicit ProtocolError naming the unknown
         code, never a misidentified board; records without an identity code still decode."""
         from unittest import mock
         with mock.patch.object(P, "BOARD", P.BOARD[:3]), mock.patch.object(P, "HW_REVISION", P.HW_REVISION[:3]):
-            for name, m in (("status_calibrating", self._vector("status_calibrating")),
-                            ("device_info_p1", self._device_info_with(3, 3))):
+            for name, m, code in (("status_calibrating_p4", self._vector("status_calibrating"), 4),
+                                  ("device_info_p1", self._device_info_with(3, 3), 3),
+                                  ("device_info_p4", self._device_info_with(4, 4), 4)):
                 with self.subTest(record=name):
                     with self.assertRaises(P.ProtocolError) as cm:
                         P.decode(m)
-                    self.assertIn("code 3 unknown", str(cm.exception))
+                    self.assertIn(f"code {code} unknown", str(cm.exception))
             identity = {"device_info", "status_calibrating", "status_power_interlock", "status_faults_latched",
                         "status_maximum_size"}
             for v in json.loads(VECTORS.read_text(encoding="utf-8"))["vectors"]:
@@ -224,19 +251,33 @@ class BleGoldenVectors(unittest.TestCase):
                 with self.subTest(unaffected=v["name"]):
                     self.assertEqual(check_vector(v), [])
 
+    def test_historical_1_1_client_rejects_p4_identity_explicitly(self):
+        """A 1.1 client (code tables of length 4) reading P4 firmware: an explicit ProtocolError naming code 4, never a
+        misidentified board (in particular never 'xiao_esp32c3_p1'); records without an identity code still decode."""
+        from unittest import mock
+        with mock.patch.object(P, "BOARD", P.BOARD[:4]), mock.patch.object(P, "HW_REVISION", P.HW_REVISION[:4]):
+            for name, m in (("status_calibrating", self._vector("status_calibrating")),
+                            ("device_info_p4", self._device_info_with(4, 4))):
+                with self.subTest(record=name):
+                    with self.assertRaises(P.ProtocolError) as cm:
+                        P.decode(m)
+                    self.assertIn("code 4 unknown", str(cm.exception))
+
     def test_unknown_identity_code_is_rejected_not_guessed(self):
-        """1.1 client, a future code 4 for the board or the hardware revision: explicit error, no fallback name."""
-        for board, rev in ((4, 3), (3, 4)):
+        """1.2 client, a future code 5 for the board or the hardware revision: explicit error, no fallback name."""
+        for board, rev in ((5, 4), (4, 5), (5, 5), (255, 4)):
             with self.subTest(board=board, hw_revision=rev):
                 with self.assertRaises(P.ProtocolError) as cm:
                     P.decode(self._device_info_with(board, rev))
-                self.assertIn("code 4 unknown", str(cm.exception))
+                self.assertIn(f"code {max(board, rev) if board != 255 else 255} unknown", str(cm.exception))
 
     def test_code_2_keeps_its_historical_meaning(self):
         d = P.decode(self._device_info_with(2, 2))
         self.assertEqual((d["board"], d["hw_revision"]), ("xiao_esp32c3_revc", "rev_c"))
         d = P.decode(self._device_info_with(3, 3))
         self.assertEqual((d["board"], d["hw_revision"]), ("xiao_esp32c3_p1", "perfboard_p1"))
+        d = P.decode(self._device_info_with(4, 4))
+        self.assertEqual((d["board"], d["hw_revision"]), ("xiao_esp32c3_p4", "perfboard_p4"))
 
     def test_every_valid_device_vector_is_synthetic(self):
         for v in json.loads(VECTORS.read_text(encoding="utf-8"))["vectors"]:
@@ -371,6 +412,10 @@ class BleNameTables(unittest.TestCase):
     def test_registry_equals_firmware_constants(self):
         reg = json.loads(REGISTRY.read_text(encoding="utf-8"))
         txt = (FW / "ble_protocol.h").read_text(encoding="utf-8")
+        major = int(re.search(r"#define BLP_PROTO_MAJOR\s+(\d+)", txt)[1])
+        minor = int(re.search(r"#define BLP_PROTO_MINOR\s+(\d+)", txt)[1])
+        self.assertEqual(reg["protocol_version"], f"{major}.{minor}")
+        self.assertEqual((P.PROTO_MAJOR, P.PROTO_MINOR), (major, minor))
         uuid = dict(re.findall(r'#define BLP_UUID_(\w+)\s+"([0-9a-f-]+)"', txt))
         self.assertEqual(reg["service"]["uuid"], uuid["SERVICE"])
         self.assertEqual(reg["advertising"]["service_uuids"], [uuid["SERVICE"]])
@@ -597,7 +642,7 @@ class BleBuildTool(unittest.TestCase):
     def test_ble_builds_have_their_own_folder(self):
         self.assertEqual(self.fb.build_dir("xiao_esp32c3", "normal", ble=True).parent.name, "xiao_esp32c3-ble")
         self.assertEqual(self.fb.build_dir("xiao_esp32c3", "normal").parent.name, "xiao_esp32c3")
-        self.assertEqual(self.fb.build_dir("xiao_esp32c3_p1", "diagnostic", True, True).parent.parent.name, "custom")
+        self.assertEqual(self.fb.build_dir("xiao_esp32c3_p4", "diagnostic", True, True).parent.parent.name, "custom")
         cmd = self.fb.upload_command("arduino-cli", None, "xiao_esp32c3", "normal", "COM9", ble=True)
         self.assertIn(str(self.fb.build_dir("xiao_esp32c3", "normal", ble=True)), cmd)
 
