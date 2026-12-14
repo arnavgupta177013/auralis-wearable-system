@@ -1,0 +1,8 @@
+Item,Qty,Part,Manufacturer,MPN,LCSC,Where it goes
+LED1,1,green (LED_1206_3216Metric),,any green 1206 LED (Vf about 2 V),,"top side, top-left corner, under the 2–3 mm lid hole"
+R11,1,1k (R_1206_3216Metric),UNI-ROYAL,1206W4F1001T5E,,"top side, next to LED1"
+SW1,1,MSK12C02 (SW_SPDT_Shouhan_MSK12C02),SHOU HAN,MSK12C02,C431540,"top side, board edge (power slide switch)"
+SW2,1,SKRTLAE010 (SW_Push_1P1T-MP_NO_Horizontal_Alps_SKRTLAE010),ALPS,SKRTLAE010,C110293,"top side, board edge (event button; hole-clearance waiver accepted)"
+U6,1,XIAO ESP32-C3 (XIAO_ESP32C3_SMD_BatPTH),Seeed Studio,113991054,,"top side, castellated pads + BAT pads underneath (polarity to confirm)"
+Battery,1,"1-cell 3.7 V Li-Po with protection board, >= 400 mAh, 1C (recommended WLY403040, 450 mAh, 40 x 30 x 4 mm)",,WLY403040,,"wired to J2 (BT+) / J3 (BT-) pads, top side"
+Motor,1,"3 V coin vibration motor, 10 mm, wired",,,,"wired to J4 (M+) / J5 (M-) pads, top side"

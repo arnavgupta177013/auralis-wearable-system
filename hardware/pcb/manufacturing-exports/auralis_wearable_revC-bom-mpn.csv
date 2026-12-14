@@ -1,0 +1,30 @@
+﻿Sr. No.,Designators,Qty per board,Value,Description,Package,Manufacturer,Manufacturer Part Number (MPN),Mounting,Side,Fit / DNP,Alternate allowed,LCSC # (reference only)
+1,"C1, C3, C4, C8, C11, C12, C13, C15, C16, C17",10,100nF,MLCC 100 nF ±10 % 16 V X7R,0402 (1005 metric),Samsung,CL05B104KO5NNNC,SMD,Bottom,Fit,"Yes: same value, size, dielectric, equal or higher voltage",C1525
+2,"C5, C6, C7, C10",4,1uF,MLCC 1 µF ±10 % 25 V X5R,0402 (1005 metric),Samsung,CL05A105KA5NQNC,SMD,Bottom,Fit,"Yes: same value, size, dielectric, equal or higher voltage",C52923
+3,"C2, C9, C14",3,10uF,MLCC 10 µF ±10 % 10 V X5R,0603 (1608 metric),Samsung,CL10A106KP8NNNC,SMD,Bottom,Fit,"Yes: same value, size, dielectric, equal or higher voltage",C19702
+4,"C18, C19",2,10nF,MLCC 10 nF ±10 % 50 V X7R,0402 (1005 metric),Samsung,CL05B103KB5NNNC,SMD,Bottom,Fit,"Yes: same value, size, dielectric, equal or higher voltage",C15195
+5,DM1,1,1N4148W,"Switching diode, 75 V, 150 mA (motor flyback)",SOD-123,"Semtech Electronics (listed by LCSC as ""ST(Semtech)"")",1N4148W,SMD,Bottom,Fit,Yes: any 1N4148W in SOD-123,C81598
+6,Q1,1,AO3401A,"P-channel MOSFET, −30 V, −4 A",SOT-23,AOS,AO3401A,SMD,Bottom,Fit,No (ask first),C15127
+7,Q2,1,FS8205A,"Dual N-channel MOSFET, common drain (Li-ion protection switch)",SOT-23-6,FUXINSEMI,FS8205A,SMD,Bottom,Fit,No (ask first),C908265
+8,Q3,1,AO3400A,"N-channel MOSFET, 30 V, 5.7 A",SOT-23,AOS,AO3400A,SMD,Bottom,Fit,No (ask first),C20917
+9,"R1, R12",2,100R,"Thick-film chip resistor 100 Ω ±1 %, 1/16 W",0402 (1005 metric),UNI-ROYAL,0402WGF1000TCE,SMD,Bottom,Fit,"Yes: same value and size, ±1 % or better",C25076
+10,R2,1,1k,"Thick-film chip resistor 1 kΩ ±1 %, 1/16 W",0402 (1005 metric),UNI-ROYAL,0402WGF1001TCE,SMD,Bottom,Fit,"Yes: same value and size, ±1 % or better",C11702
+11,"R4, R5",2,200k,"Thick-film chip resistor 200 kΩ ±1 %, 1/16 W",0402 (1005 metric),UNI-ROYAL,0402WGF2003TCE,SMD,Bottom,Fit,"Yes: same value and size, ±1 % or better",C25764
+12,R6,1,68k,"Thick-film chip resistor 68 kΩ ±1 %, 1/16 W",0402 (1005 metric),UNI-ROYAL,0402WGF6802TCE,SMD,Bottom,Fit,"Yes: same value and size, ±1 % or better",C36871
+13,"R8, R9",2,4.7k,"Thick-film chip resistor 4.7 kΩ ±1 %, 1/16 W",0402 (1005 metric),UNI-ROYAL,0402WGF4701TCE,SMD,Bottom,Fit,"Yes: same value and size, ±1 % or better",C25900
+14,"R10, R16, R19, R22",4,10k,"Thick-film chip resistor 10 kΩ ±1 %, 1/16 W",0402 (1005 metric),UNI-ROYAL,0402WGF1002TCE,SMD,Bottom,Fit,"Yes: same value and size, ±1 % or better",C25744
+15,"R3, R7, R13, R17, R20",5,100k,"Thick-film chip resistor 100 kΩ ±1 %, 1/16 W",0402 (1005 metric),UNI-ROYAL,0402WGF1003TCE,SMD,Bottom,Fit,"Yes: same value and size, ±1 % or better",C25741
+16,R14,1,10R,"Thick-film chip resistor 10 Ω ±1 %, 1/16 W",0402 (1005 metric),UNI-ROYAL,0402WGF100JTCE,SMD,Bottom,Fit,"Yes: same value and size, ±1 % or better",C25077
+17,R15,1,47k 1%,"Thick-film chip resistor 47 kΩ ±1 %, 1/16 W",0402 (1005 metric),UNI-ROYAL,0402WGF4702TCE,SMD,Bottom,Fit,"Yes: same value and size, ±1 % or better",C25792
+18,"R18, R21",2,330k 0.1%,"Precision chip resistor 330 kΩ ±0.1 %, ±50 ppm/°C, 62.5 mW",0402 (1005 metric),YAGEO,RE0402BRE07330KL,SMD,Bottom,Fit,"Only 330 kΩ ±0.1 %, ≤ ±50 ppm/°C, 0402",C1883575
+19,RT1,1,10k NTC B3380,"NTC thermistor 10 kΩ ±1 %, B25/50 = 3380 K (skin temperature)",0402 (1005 metric),Murata,NCP15XH103F03RC,SMD,Bottom,Fit,No (ask first),C77131
+20,U1,1,DW01A,Single-cell Li-ion protection IC,SOT-23-6,Fortune,DW01A,SMD,Bottom,Fit,No (ask first),C351410
+21,U2,1,MAX30102EFD+T,Pulse-oximeter / heart-rate optical sensor,"OESIP-14 (3.3 × 5.6 mm, 0.8 mm pitch)",Analog Devices,MAX30102EFD+T,SMD,Bottom,Fit,No (ask first),C6454833
+22,U3,1,XC6206P182MR,"LDO regulator, 1.8 V fixed output",SOT-23-3,Torex,XC6206P182MR,SMD,Bottom,Fit,No (ask first),C21659
+23,U4,1,LSM6DS3TR-C,"6-axis IMU (accelerometer + gyroscope), I²C/SPI","LGA-14 (2.5 × 3 mm, 0.5 mm pitch)",STMicroelectronics,LSM6DS3TR-C,SMD,Bottom,Fit,No (ask first),C967633
+24,U5,1,ADS1115IDGSR,"16-bit ADC, 4 channels, I²C, internal reference","VSSOP-10 / MSOP-10 (3 × 3 mm, 0.5 mm pitch)",Texas Instruments,ADS1115IDGSR,SMD,Bottom,Fit,No (ask first),C37593
+25,LED1,1,green,"LED, green, 1206 (Vf about 2 V)",1206 (3216 metric),—,any green 1206 LED (Vf about 2 V),SMD,Top,DNP: fitted by customer,—,—
+26,R11,1,1k,"Chip resistor 1 kΩ ±1 %, 1/4 W",1206 (3216 metric),UNI-ROYAL,1206W4F1001T5E,SMD,Top,DNP: fitted by customer,—,—
+27,SW1,1,MSK12C02,"Switch, single pole double throw",SMD slide switch,SHOU HAN,MSK12C02,SMD,Top,DNP: fitted by customer,—,C431540
+28,SW2,1,SKRTLAE010,"Push button switch, generic, two pins",SMD side-push tact switch,ALPS,SKRTLAE010,SMD,Top,DNP: fitted by customer,—,C110293
+29,U6,1,XIAO ESP32-C3,Seeed Studio XIAO ESP32-C3 module,"Module, castellated, 21 × 17.8 mm",Seeed Studio,113991054,SMD,Top,DNP: fitted by customer,—,—
