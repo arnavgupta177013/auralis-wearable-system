@@ -1,6 +1,6 @@
 """Session-level BLE compatibility assessment (ble-session-compatibility.md).
 
-Protocol v1 (minors 1.0 to 1.2) has no negotiation: the device states what it is and what it sends in one
+Protocol v1 (minors 1.0 to 1.3) has no negotiation: the device states what it is and what it sends in one
 DEVICE_INFO message (INFO characteristic, and again at the start of every session). This module decides, from that
 message alone and an explicit gateway policy, whether the gateway understands the device well enough to admit its
 physiological records. The result is a **policy assessment of the declared identity**, not a negotiated agreement:
@@ -36,13 +36,14 @@ if TYPE_CHECKING:
 #: Protocol major version this gateway implements.
 GATEWAY_PROTOCOL_MAJOR: Final = 1
 #: Protocol minor versions whose every code and field this gateway knows.
-KNOWN_PROTOCOL_MINORS: Final = (0, 1, 2)
-#: Number of capability bits defined by each known minor (1.1 and 1.2 changed only the two identity code tables).
-DEFINED_CAPABILITY_BITS: Final = {0: 17, 1: 17, 2: 17}
+KNOWN_PROTOCOL_MINORS: Final = (0, 1, 2, 3)
+#: Number of capability bits defined by each known minor (1.1 to 1.3 changed only code tables: the identity codes, and
+#: in 1.3 also the battery state code 5 "not_fitted" and the interlock bit 6 "battery_not_fitted").
+DEFINED_CAPABILITY_BITS: Final = {0: 17, 1: 17, 2: 17, 3: 17}
 EXPECTED_FIRMWARE_NAME: Final = "auralis_model_d"
 UNKNOWN_SOURCE_DIGEST: Final = "00000000"
 #: Pin profiles that the firmware reports only when the wiring was confirmed at build time (board_config.h).
-CONFIRMED_PIN_PROFILES: Final = frozenset({"perfboard_p4_wiring_confirmed", "perfboard_confirmed"})
+CONFIRMED_PIN_PROFILES: Final = frozenset({"perfboard_p4_as_built_wiring_confirmed", "perfboard_confirmed"})
 
 
 class TransportKind(StrEnum):
@@ -53,17 +54,19 @@ class TransportKind(StrEnum):
 class HardwareLine(StrEnum):
     """Hardware identity classes known to this gateway (protocol board / hw_revision code pairs)."""
 
-    PERFBOARD_P4 = "perfboard_p4"  # xiao_esp32c3_p4 / perfboard_p4: current development target
+    PERFBOARD_P4_AS_BUILT = "perfboard_p4_as_built"  # xiao_esp32c3_p4_as_built / perfboard_p4_as_built: current target
     GENERIC_XIAO_ESP32C3 = "generic_xiao_esp32c3"  # xiao_esp32c3 / generic: compile-test profile
     DEVKIT_BREADBOARD_V0_3 = "devkit_breadboard_v0_3"  # esp32_devkit / breadboard_v0.3: legacy backup target
     RETIRED_REV_C_PROVISIONAL = "retired_rev_c_provisional"  # xiao_esp32c3_revc / rev_c: superseded EDA topology
     RETIRED_PERFBOARD_P1 = "retired_perfboard_p1"  # xiao_esp32c3_p1 / perfboard_p1: superseded by the P4 perfboard
+    RETIRED_PERFBOARD_P4 = "retired_perfboard_p4"  # xiao_esp32c3_p4 / perfboard_p4: as-designed pin map, superseded
 
 
 #: Valid (board, hw_revision) pairs per protocol minor. Code 2 was produced only by 1.0 firmware, code 3 only by
-#: 1.1 firmware and code 4 only from 1.2. Checked against firmware/esp32/auralis_model_d/board_config.h by
-#: tests/test_ble_compatibility.py. A retired pair stays listed in the minor that produced it so that it is
-#: refused as retired (RETIRED_PAIRS), never mistaken for an invalid combination.
+#: 1.1 firmware, code 4 only by 1.2 firmware and code 5 only from 1.3. Checked against
+#: firmware/esp32/auralis_model_d/board_config.h by tests/test_ble_compatibility.py. A retired pair stays listed in
+#: the minor that produced it so that it is refused as retired (RETIRED_PAIRS), never mistaken for an invalid
+#: combination.
 IDENTITY_PAIRS: Final[dict[int, dict[tuple[str, str], HardwareLine]]] = {
     0: {
         ("esp32_devkit", "breadboard_v0.3"): HardwareLine.DEVKIT_BREADBOARD_V0_3,
@@ -78,9 +81,16 @@ IDENTITY_PAIRS: Final[dict[int, dict[tuple[str, str], HardwareLine]]] = {
     2: {
         ("esp32_devkit", "breadboard_v0.3"): HardwareLine.DEVKIT_BREADBOARD_V0_3,
         ("xiao_esp32c3", "generic"): HardwareLine.GENERIC_XIAO_ESP32C3,
-        ("xiao_esp32c3_p4", "perfboard_p4"): HardwareLine.PERFBOARD_P4,
+        ("xiao_esp32c3_p4", "perfboard_p4"): HardwareLine.RETIRED_PERFBOARD_P4,
+    },
+    3: {
+        ("esp32_devkit", "breadboard_v0.3"): HardwareLine.DEVKIT_BREADBOARD_V0_3,
+        ("xiao_esp32c3", "generic"): HardwareLine.GENERIC_XIAO_ESP32C3,
+        ("xiao_esp32c3_p4_as_built", "perfboard_p4_as_built"): HardwareLine.PERFBOARD_P4_AS_BUILT,
     },
 }
+#: Hardware lines without a battery-voltage divider: a declared battery_voltage capability cannot be true.
+NO_BATTERY_SENSE_LINES: Final = frozenset({HardwareLine.PERFBOARD_P4_AS_BUILT})
 #: Retired hardware identities: refused in every protocol minor, whatever else the record declares.
 RETIRED_PAIRS: Final[dict[tuple[str, str], tuple[HardwareLine, str]]] = {
     ("xiao_esp32c3_revc", "rev_c"): (
@@ -90,7 +100,13 @@ RETIRED_PAIRS: Final[dict[tuple[str, str], tuple[HardwareLine, str]]] = {
     ("xiao_esp32c3_p1", "perfboard_p1"): (
         HardwareLine.RETIRED_PERFBOARD_P1,
         "the perfboard P1 profile is retired and superseded by the P4 perfboard; P1 firmware is not a supported "
-        "configuration (rebuild for xiao_esp32c3_p4 and confirm the P4 wiring)",
+        "configuration (rebuild for xiao_esp32c3_p4_as_built and confirm the as-built wiring)",
+    ),
+    ("xiao_esp32c3_p4", "perfboard_p4"): (
+        HardwareLine.RETIRED_PERFBOARD_P4,
+        "the as-designed perfboard P4 pin map is retired: the assembled board uses other I2C and LED pins and has no "
+        "battery divider; firmware built for it is not a supported configuration "
+        "(rebuild for xiao_esp32c3_p4_as_built)",
     ),
 }
 
@@ -104,7 +120,7 @@ class CapabilityClass(StrEnum):
     PROVENANCE = "provenance"  # changes the data origin (synthetic source)
 
 
-#: Classification of every capability defined by protocol 1.2 (tests require it to cover CAP_NAMES exactly).
+#: Classification of every capability defined by protocol 1.3 (tests require it to cover CAP_NAMES exactly).
 CAPABILITY_CLASSES: Final[dict[str, CapabilityClass]] = {
     "inference": CapabilityClass.MANDATORY,
     "device_status": CapabilityClass.MANDATORY,
@@ -398,7 +414,10 @@ def assess_device_info(
             f"1.{msg.minor}",
         )
     elif line in (HardwareLine.GENERIC_XIAO_ESP32C3, HardwareLine.DEVKIT_BREADBOARD_V0_3):
-        warn(Finding.LEGACY_HARDWARE_TARGET, f"{line.value} is a development or legacy target, not the P4 prototype")
+        warn(
+            Finding.LEGACY_HARDWARE_TARGET,
+            f"{line.value} is a development or legacy target, not the as-built P4 prototype",
+        )
 
     # ---- capabilities
     defined = DEFINED_CAPABILITY_BITS[msg.minor] if known_minor else DEFINED_CAPABILITY_BITS[KNOWN_PROTOCOL_MINORS[-1]]
@@ -420,6 +439,11 @@ def assess_device_info(
             Finding.UNSUPPORTED_CONFIGURATION,
             f"declares {refused}: outside the configuration the gateway "
             "accepts (finger EDA is disabled on the supported profiles)",
+        )
+    if line in NO_BATTERY_SENSE_LINES and "battery_voltage" in declared:
+        reject(
+            Finding.UNSUPPORTED_CONFIGURATION,
+            f"declares battery_voltage on {line.value}, which has no battery divider: the firmware never does this",
         )
     for c in sorted(c for c in declared if CAPABILITY_CLASSES[c] is CapabilityClass.NOT_SUPPORTED):
         warn(Finding.CAPABILITY_NOT_SUPPORTED_IGNORED, f"{c}: no record contract exists; never surfaced")

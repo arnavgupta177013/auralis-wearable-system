@@ -8,6 +8,14 @@ Wiring, electrical behaviour, timing on the ESP32-C3 and every physical result a
 stress detection (WESAD TSST); nothing here supports a panic or anxiety claim, and nothing here is clinical or
 regulatory evidence.
 
+> **Superseded in part, 14 Dec 2026.** The assembled board differs from this document's pin map: I²C on GPIO5/10, the
+> status LED on GPIO2, no battery-voltage divider, no finger EDA, and GPIO6, GPIO7 and GPIO21 unusable. The firmware
+> target is now `xiao_esp32c3_p4_as_built` (`AURALIS_HW_P4_AS_BUILT=1`, `AURALIS_P4_AS_BUILT_*` flags, BLE protocol
+> 1.3 code 5, firmware 0.7.0); the as-designed profile described below (`xiao_esp32c3_p4`, `AURALIS_HW_P4`,
+> `AURALIS_P4_*`, code 4) is **retired** and refused. Sections 1 (pin map, flags) and the identity statements below
+> are historical; the circuit derivations (EDA, USB detect, motor gate, motion sensor) still apply. See
+> [perfboard-p4-as-built-hardware-reconciliation.md](perfboard-p4-as-built-hardware-reconciliation.md).
+
 Every disagreement between the manual, the earlier firmware and the project's safety rules is tracked in
 [perfboard-p4-assembly-manual-correction-register.md](perfboard-p4-assembly-manual-correction-register.md).
 Bench procedures: [hardware validation guide, section "Perfboard P4"](../setup-guides/esp32-hardware-validation-guide.md).
@@ -26,7 +34,8 @@ the USB detect divider and the motion module (register, "Hardware delta P1 → P
 | Generic XIAO | XIAO ESP32-C3, compile-test pins, no actuator | `xiao_esp32c3` | 1 / 1 | compile profile, unchanged |
 | Provisional "Rev C perfboard" | pin map of 2026-12-07 | `xiao_esp32c3_revc` | 2 / 2 | **retired** (compile error; build refused; records refused at the gateway) |
 | Perfboard P1 | XIAO ESP32-C3 perfboard per the P1 manual | `xiao_esp32c3_p1` | 3 / 3 | **retired** 13 Dec 2026 (compile error; build refused; records refused at the gateway) |
-| **Perfboard P4** | XIAO ESP32-C3 perfboard per the P4 manual | **`xiao_esp32c3_p4`** (`AURALIS_HW_P4=1`) | **4 / 4** | **current** |
+| Perfboard P4 as designed | XIAO ESP32-C3 perfboard per the P4 manual pin map | `xiao_esp32c3_p4` (`AURALIS_HW_P4=1`) | 4 / 4 | **retired** 14 Dec 2026 (refused; records refused at the gateway) |
+| **Perfboard P4 as built** | the assembled board (firmware hand-over, 14 Dec 2026) | **`xiao_esp32c3_p4_as_built`** (`AURALIS_HW_P4_AS_BUILT=1`) | **5 / 5** | **current** |
 | Custom PCB "Rev C" | ESP32-C3 PCB planned from January 2027 | none | none | **not implemented** |
 
 **P1 retirement.** Any `AURALIS_HW_P1` / `AURALIS_P1_*` definition is a compile error with a migration message

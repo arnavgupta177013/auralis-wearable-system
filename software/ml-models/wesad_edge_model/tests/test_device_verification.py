@@ -529,7 +529,7 @@ class FirmwareBuildTool(unittest.TestCase):
             self.B.parse_pin_macros(text.replace("#define AURALIS_PIN_SCL 7\n", ""))
 
     def test_firmware_version_parsed(self):
-        self.assertEqual(self.B.firmware_version((SKETCH / "firmware_identity.h").read_text(encoding="utf-8")), "0.6.0")
+        self.assertEqual(self.B.firmware_version((SKETCH / "firmware_identity.h").read_text(encoding="utf-8")), "0.7.0")
 
 
 # ================================================================== board and pin configuration

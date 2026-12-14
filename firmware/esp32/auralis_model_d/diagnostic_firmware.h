@@ -271,9 +271,9 @@ static void fillHwStatus(dv_hw_status *h) {
   h->finger_status = !AURALIS_EDA_SWITCHED ? "not_present" : AURALIS_P4_FINGER_PERMITTED ? "disabled_acquisition_budget" : "not_permitted";
   h->power_sensed = AURALIS_P4_POWER_SENSE;
   h->usb = AURALIS_P4_POWER_SENSE ? PS_USB_NAMES[PWR.usb] : "not_sensed";
-  h->battery_mv = (AURALIS_P4_POWER_SENSE && PWR.batt_have) ? (long)PWR.batt_filtered_mv : -1;
-  h->battery_state = AURALIS_P4_POWER_SENSE ? ps_battery_state(&PWR) : "not_sensed";
-  h->interlock_active = REL.power_inhibit; h->interlock_raw = AURALIS_HW_P4 ? PWR.reasons : 0u; h->interlock_epoch = PWR.epoch;
+  h->battery_mv = batteryMvReport();
+  h->battery_state = batteryStateName();
+  h->interlock_active = REL.power_inhibit; h->interlock_raw = AURALIS_P4_FAMILY ? PWR.reasons : 0u; h->interlock_epoch = PWR.epoch;
   h->actuator_backend = PIN_ALERT < 0 ? "none" : AURALIS_ACTUATOR_PWM ? "pwm" : "gpio";
   h->actuator_configured = 0;                       // the diagnostic build never drives the actuator
   h->actuator_fault = actuatorFaultId();
@@ -759,7 +759,7 @@ void diagSetup() {          // the alert pin (if any) was already driven LOW by 
   eda_tick_reset(&edaClock, EDA_TICK_US);
   startPipeline();
   sketchPhase = PIPELINE;
-#if AURALIS_HW_P4
+#if AURALIS_P4_FAMILY
   enterPowerHold(esp_timer_get_time(), "startup");  // released only by the interlock (or the bench-only configuration)
 #endif
   printHelp();
@@ -786,11 +786,13 @@ static void powerMonitor() {
       { int hs = usbHostSeen(); if (hs >= 0) dv_b(&dvo, "usb_host_seen", hs); else dv_null(&dvo, "usb_host_seen"); }
       if (battMv >= 0) dv_i(&dvo, "battery_mv_reading", battMv); else dv_null(&dvo, "battery_mv_reading");
       if (PWR.batt_have) dv_i(&dvo, "battery_mv_filtered", (long)PWR.batt_filtered_mv); else dv_null(&dvo, "battery_mv_filtered");
-      dv_s(&dvo, "battery_state", AURALIS_P4_POWER_SENSE ? ps_battery_state(&PWR) : "not_sensed");
+      dv_s(&dvo, "battery_state", batteryStateName());
+      dv_b(&dvo, "battery_sense_fitted", !AURALIS_BATTERY_SENSE_NOT_FITTED);
       dv_s(&dvo, "usb", AURALIS_P4_POWER_SENSE ? PS_USB_NAMES[PWR.usb] : "not_sensed");
-      dv_b(&dvo, "permitted", PWR.permitted); dv_u(&dvo, "reasons_raw", AURALIS_HW_P4 ? PWR.reasons : 0u);
+      dv_b(&dvo, "permitted", PWR.permitted); dv_u(&dvo, "reasons_raw", AURALIS_P4_FAMILY ? PWR.reasons : 0u);
       dv_u(&dvo, "epoch", PWR.epoch); dv_u(&dvo, "host_conflicts", PWR.host_conflicts);
       dv_u(&dvo, "invalid_battery_readings", PWR.invalid_readings);
+      dv_u(&dvo, "unfitted_battery_readings", PWR.unfitted_readings);
       dv_s(&dvo, "excitation", EDX_CHANNEL_NAMES[EXC.active]);
       dv_i(&dvo, "button_events", AURALIS_PIN_BUTTON >= 0 ? (long)BTN.seq : -1L); dv_b(&dvo, "button_stuck", BTN.stuck);
       dv_s(&dvo, "basis", "uncalibrated_adc_and_digital_input");

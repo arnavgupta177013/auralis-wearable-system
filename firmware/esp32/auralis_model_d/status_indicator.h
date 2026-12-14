@@ -1,9 +1,11 @@
 /*
- * status_indicator.h - status LED indication of the P4 perfboard (GPIO21, only when AURALIS_P4_STATUS_LED_CONFIRMED).
+ * status_indicator.h - status LED indication of the as-built P4 perfboard (GPIO2, active HIGH; only when
+ * AURALIS_P4_AS_BUILT_STATUS_LED_CONFIRMED). On that board the interlock is always active in normal builds (no battery
+ * divider), so POWER_INHIBIT is the pattern a normal build shows.
  * Plain C99, no Arduino code; the sketch writes the returned level. Host tests: test/perfboard_tests.c, group "io".
  *
  * Five fixed patterns, priority from top to bottom (period / on time in ms):
- *   POWER_INHIBIT   USB present, battery low or unknown: interlock active    2000 / 100   (short blink, slow)
+ *   POWER_INHIBIT   USB present, battery low, unknown or not fitted: interlock 2000 / 100   (short blink, slow)
  *   FAULT           sensor fault, latched fault, excitation or actuator fault  250 / 125  (fast blink)
  *   STARTUP         startup / zero step                                        on
  *   CALIBRATION     calibration required, calibrating, rejected, warm-up      1000 / 500

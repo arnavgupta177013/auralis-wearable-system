@@ -1,4 +1,4 @@
-"""AURALIS BLE protocol v1.2: framing, CRC, fragmentation, bounded reassembly and body decoding.
+"""AURALIS BLE protocol v1.3: framing, CRC, fragmentation, bounded reassembly and body decoding.
 
 Standard library only. The byte layouts and code tables mirror firmware/esp32/auralis_model_d/ble_protocol.h,
 ble_records.h and ble_link.h; the repository tests compare every table and layout with the C sources and decode
@@ -15,7 +15,9 @@ import struct
 from dataclasses import dataclass, field
 
 # ---------------------------------------------------------------- constants (ble_protocol.h)
-PROTO_MAJOR, PROTO_MINOR = 1, 2   # 1.1: code 3 (perfboard P1); 1.2: code 4 (perfboard P4), code 3 retired; layouts as 1.0
+PROTO_MAJOR, PROTO_MINOR = 1, 3   # 1.1: code 3 (perfboard P1); 1.2: code 4 (perfboard P4), code 3 retired;
+#                                   1.3: code 5 (P4 as built), code 4 retired, battery state not_fitted, interlock bit
+#                                   battery_not_fitted; layouts as 1.0
 FRAG_HDR, MSG_HDR, MSG_CRC = 4, 10, 2
 MSG_OVERHEAD = MSG_HDR + MSG_CRC
 MAX_MESSAGE = 320
@@ -79,16 +81,19 @@ RESET_REASON = ["power_on", "external_pin", "software", "panic", "interrupt_wdt"
                 "deep_sleep", "brownout", "sdio", "usb", "jtag", "efuse", "power_glitch", "cpu_lockup", "unknown",
                 "not_applicable"]
 # code 2 = retired provisional profile (decoded for 1.0 records, never sent by 1.1+ firmware); code 3 = retired perfboard
-# P1 (decoded for 1.1 records, never sent by 1.2 firmware); codes are never reused. Decoding a retired code is not
-# admission: deciding what a decoded identity is allowed to do belongs to the consumer (e.g. the backend gateway).
-BOARD = ["esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc", "xiao_esp32c3_p1", "xiao_esp32c3_p4"]
-HW_REVISION = ["breadboard_v0.3", "generic", "rev_c", "perfboard_p1", "perfboard_p4"]
+# P1 (decoded for 1.1 records, never sent by 1.2+ firmware); code 4 = retired as-designed P4 pin map (decoded for 1.2
+# records, never sent by 1.3 firmware); code 5 = perfboard P4 as built. Codes are never reused. Decoding a retired code
+# is not admission: deciding what a decoded identity is allowed to do belongs to the consumer (e.g. the backend gateway).
+BOARD = ["esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc", "xiao_esp32c3_p1", "xiao_esp32c3_p4",
+         "xiao_esp32c3_p4_as_built"]
+HW_REVISION = ["breadboard_v0.3", "generic", "rev_c", "perfboard_p1", "perfboard_p4", "perfboard_p4_as_built"]
 TOPOLOGY = ["fixed_divider", "switched"]
 EXCITATION = ["not_present", "idle", "wrist", "finger"]
 EXC_FAULT = ["none", "gpio_error", "readback_mismatch", "not_permitted"]
 FINGER = ["not_present", "not_permitted", "disabled_acquisition_budget"]
 USB = ["not_sensed", "unknown", "absent", "present"]
-BATTERY = ["not_sensed", "unknown", "ok", "low", "recovering"]
+# not_fitted (1.3) = the board has no battery-voltage divider: capability absent, battery_mv always null
+BATTERY = ["not_sensed", "unknown", "ok", "low", "recovering", "not_fitted"]
 BACKEND = ["none", "gpio", "pwm"]
 ACT_FAULT = ["none", "timer_create", "timer_start", "timer_stop", "output_init"]
 LED = ["not_configured", "off", "power_inhibit", "fault", "startup", "calibration", "ready", "degraded"]
@@ -110,7 +115,8 @@ REASONS = ["not_calibrated", "calibrating", "ppg_insufficient_data", "ppg_contac
            "ppg_rate_implausible", "ppg_clock_unlocked", "ppg_no_pulse_evidence"]
 CAL_FLAGS = ["sigma_invalid", "eda_flat", "eda_low", "ppg_poor", "motion", "sigma_out_of_range", "", "", "", "", "",
              "", "", "", "", "", "warn_sigma_outside_wesad", "warn_motion_unchecked"]
-INTERLOCK = ["not_sensed", "usb_present", "usb_unknown", "usb_settling", "battery_unknown", "battery_low"]
+INTERLOCK = ["not_sensed", "usb_present", "usb_unknown", "usb_settling", "battery_unknown", "battery_low",
+             "battery_not_fitted"]
 
 
 class ProtocolError(ValueError):

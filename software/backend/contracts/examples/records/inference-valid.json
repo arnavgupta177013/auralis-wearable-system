@@ -7,7 +7,7 @@
     "device_built_ms": 495120,
     "diagnostic_build": false,
     "origin": "simulated",
-    "protocol_minor": 2,
+    "protocol_minor": 3,
     "received_at": "2026-12-01T09:12:00Z",
     "record_key": "inf:b0071d01:93",
     "record_type": "inference",

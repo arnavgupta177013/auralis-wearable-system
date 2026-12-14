@@ -82,6 +82,7 @@ ADR-B04.
 | migration / reversal | If the client becomes a published package, only the dependency line changes. |
 | verification | `test_ble_stream.py`, `test_wire_writers.py` (test-only writers re-checked against the golden vectors), mutant M26. |
 | amendment (13 Dec 2026) | The client is now 1.2.0 (protocol 1.2: identity code 4 for the P4 perfboard; layouts unchanged) and the backend pins `auralis-ble-reference-client==1.2.0`. The client gained only the two code-table entries; the decision is unchanged. `test_wire_writers.py` checks the writers against the 1.2, 1.1 (historical) and 1.0 (historical) golden vectors. |
+| amendment (14 Dec 2026) | The client is now 1.3.0 (protocol 1.3: identity code 5 for the as-built P4 perfboard, battery state `not_fitted`, interlock bit `battery_not_fitted`; layouts unchanged) and the backend pins `auralis-ble-reference-client==1.3.0`. The client gained only code-table entries; the decision is unchanged. `test_wire_writers.py` checks the writers against the 1.3 vectors and the 1.2, 1.1 and 1.0 historical sets. |
 | status | accepted |
 
 ## ADR-B04 Compatibility is a fail-closed policy assessment, re-run on every connection
@@ -101,6 +102,7 @@ ADR-B04.
 | migration / reversal | New minors and identities are added to tables with vectors; the policy setting relaxes only the three named rules. |
 | verification | 106 compatibility tests including firmware-header cross-checks; `test_compatibility_policy_boundaries.py` (retired code 2 decoded but never admitted, newer-minor opt-in boundaries); mutants M01-M11, M13, M18, M32. |
 | amendment (13 Dec 2026) | Applied the recorded migration rule ("new minors and identities are added to tables with vectors"): known minors 1.0, 1.1, 1.2; P4 identity (code 4) valid only under 1.2; the retired P1 identity (code 3) is refused with the existing `retired_hardware_profile` finding in every minor, like code 2 (`RETIRED_PAIRS`); hardware lines `perfboard_p4` (current) and `retired_perfboard_p1`. No finding code was added, renamed or reused. Newer minors are now those above 1.2. Verification now: 156 compatibility tests (was 106) and 11 policy-boundary tests (was 8), including the retired-P1 refusal in every minor; mutant M03 covers both retired identities. |
+| amendment (14 Dec 2026) | Same migration rule: known minors 1.0 to 1.3; the as-built P4 identity (code 5, hardware line `perfboard_p4_as_built`) valid only under 1.3; the as-designed P4 identity (code 4) is retired and refused with `retired_hardware_profile` in every minor (hardware line `retired_perfboard_p4`; the line `perfboard_p4` was removed, following the P1 precedent). The as-built line has no battery divider: a DEVICE_INFO declaring `battery_voltage` from it is refused (`unsupported_configuration`), and its status records must carry `not_fitted` (7 battery-capability rules mirroring the firmware validator). No finding code was added. Mutants M50-M56 cover these rules (M57-M58 were added for two session-gate paths, see the test record). |
 | status | accepted |
 
 ## ADR-B05 Loopback only; network exposure prohibited until the security milestone

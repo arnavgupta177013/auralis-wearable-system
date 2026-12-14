@@ -207,8 +207,34 @@ def check_status_rules(r: dict, schema: dict) -> list:
     return err
 
 
+#: Boards whose hardware has no battery-voltage divider: they report battery_state "not_fitted" (capability absent).
+BOARDS_WITHOUT_BATTERY_SENSE = ("xiao_esp32c3_p4_as_built",)
+
+
+def battery_capability_violations(board: str, pw: dict, perm: dict) -> list:
+    """Battery semantics: "not_fitted" (no divider; capability absent), "not_sensed" (no power sensing configured),
+    "unknown" (fitted, no valid fresh reading: temporary), "ok" / "low" / "recovering" (measured). An unavailable
+    measurement is never a voltage, never "ok" and never releases the interlock outside the bench configuration."""
+    err, state, reasons = [], pw["battery_state"], set(pw["interlock"])
+    if (pw["battery_mv"] is None) != (state in ("unknown", "not_sensed", "not_fitted")):
+        err.append("battery_mv must be null exactly when the battery state is unknown, not sensed or not fitted")
+    if pw["sensed"] != (pw["usb"] != "not_sensed"):
+        err.append("power.sensed inconsistent with usb")
+    if state != "not_fitted" and pw["sensed"] != (state != "not_sensed"):
+        err.append("power.sensed inconsistent with battery_state")
+    if (state == "not_fitted") != (board in BOARDS_WITHOUT_BATTERY_SENSE):
+        err.append("battery_state not_fitted must be reported exactly by the boards without a battery divider")
+    if ("battery_not_fitted" in reasons) != (state == "not_fitted"):
+        err.append("battery_not_fitted interlock reason inconsistent with battery_state")
+    if state == "not_fitted" and reasons & {"battery_unknown", "battery_low"}:
+        err.append("a board without a battery divider reported a battery reading failure or a measured low voltage")
+    if state == "not_fitted" and not perm["bench_only"] and not pw["interlock_active"]:
+        err.append("power interlock released without a battery measurement outside the bench configuration")
+    return err
+
+
 def check_hardware_rules(r: dict, schema: dict) -> list:
-    """Rules of the optional hardware object (P4 perfboard fields; inert defaults on the fixed-divider boards)."""
+    """Rules of the optional hardware object (P4-family perfboard fields; inert defaults on the fixed-divider boards)."""
     err, hw = [], r["hardware"]
     rel, al = r["reliability"], r["alert"]
     pw, eda, perm, act = hw["power"], hw["eda"], hw["permissions"], hw["actuator"]
@@ -228,10 +254,7 @@ def check_hardware_rules(r: dict, schema: dict) -> list:
             err.append("monitoring_ready while the power interlock is active")
         if "power_interlock" not in al["inhibit"]:
             err.append("power interlock active without the power_interlock alert inhibit")
-    if (pw["battery_mv"] is None) != (pw["battery_state"] in ("unknown", "not_sensed")):
-        err.append("battery_mv must be null exactly when the battery state is unknown or not sensed")
-    if pw["sensed"] != (pw["usb"] != "not_sensed") or pw["sensed"] != (pw["battery_state"] != "not_sensed"):
-        err.append("power.sensed inconsistent with usb / battery_state")
+    err += battery_capability_violations(hw["board"], pw, perm)
     if perm["bench_only"] and r["build"] != "diagnostic":
         err.append("bench_only configuration in a build that is not diagnostic")
     if perm["eda_excitation"] and not (perm["power_sense"] or perm["bench_only"]):

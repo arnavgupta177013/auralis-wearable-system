@@ -11,6 +11,9 @@
  *                                              invariants flat-ppg integrity all
  *          reliability_tests fixture       synthetic device-status records (documentation fixture, AUR1 lines)
  *          reliability_tests status-max    the longest possible device-status record (line-length check)
+ *          reliability_tests status-p4     records of the retired as-designed P4 (battery divider fitted, firmware 0.6.0
+ *                                          record shape: kept so that the validator keeps accepting earlier logs)
+ *          reliability_tests status-p4-as-built   records of the as-built P4 (no battery divider: interlock always held)
  *   output: "PASS <name>" / "FAIL <name>: <detail>" per check; exit code = number of failures (capped at 100).
  */
 #ifdef _MSC_VER
@@ -1211,8 +1214,10 @@ static void run_fixture(void) {
     rel_cmd_request_recalibration(&s.rm, &s.ip, ss_now(&s)); fx_emit(&s, 1);
 }
 
-/* P4 records from a live session (power interlock, excitation fault) with the hardware object filled the way the
-   sketch's fillHwStatus() does for a wiring-confirmed board with power sensing and the motor (host: "normal" build). */
+/* Retired as-designed P4 records from a live session (power interlock, excitation fault) with the hardware object
+   filled the way the firmware 0.6.0 sketch did for a wiring-confirmed board with power sensing, a battery divider and
+   the motor (host: "normal" build). No current firmware reports this board; the records keep the validator's
+   battery-measuring rules exercised so that earlier logs stay valid. */
 static void fx_emit_p4(sess *s, const char *excitation, const char *exc_fault, uint32_t interlock_raw, uint32_t epoch, const char *usb) {
     dv_hw_status hw; memset(&hw, 0, sizeof hw);
     hw.board = "xiao_esp32c3_p4"; hw.hw_revision = "perfboard_p4"; hw.pin_profile = "perfboard_p4_wiring_confirmed"; hw.pins_confirmed = 1;
@@ -1242,6 +1247,39 @@ static void run_status_p4(void) {
     fx_emit_p4(&s, "idle", "readback_mismatch", 0, 1, "absent");                   /* excitation fault          */
 }
 
+/* As-built P4 records (firmware hand-over, 14 Dec 2026): USB detection, excitation, LED and motor confirmed (compile-only
+   values) but NO battery divider, so the hardware object reports battery_state "not_fitted", battery_mv null and the
+   battery_not_fitted interlock reason in every record, and the interlock is never released (host: "normal" build). */
+static void fx_emit_p4_as_built(sess *s, const char *exc_fault, uint32_t interlock_raw, uint32_t epoch, const char *usb) {
+    dv_hw_status hw; memset(&hw, 0, sizeof hw);
+    hw.board = "xiao_esp32c3_p4_as_built"; hw.hw_revision = "perfboard_p4_as_built";
+    hw.pin_profile = "perfboard_p4_as_built_wiring_confirmed"; hw.pins_confirmed = 1;
+    hw.perm_eda_excitation = 1; hw.perm_power_sense = 1; hw.perm_status_led = 1; hw.perm_motor = 1;
+    hw.eda_topology = "switched"; hw.excitation_state = "idle"; hw.excitation_fault = exc_fault;
+    hw.excitation_selects = 0; hw.wrist_last_valid = 0; hw.finger_status = "not_permitted";
+    hw.power_sensed = 1; hw.usb = usb; hw.battery_mv = -1; hw.battery_state = "not_fitted";
+    hw.interlock_active = s->rm.power_inhibit; hw.interlock_raw = interlock_raw | PS_R_BATTERY_NOT_FITTED; hw.interlock_epoch = epoch;
+    hw.actuator_backend = "pwm"; hw.actuator_configured = 1; hw.actuator_fault = "none";
+    int fault = (rel_faults(&s->rm) & (REL_F_PPG_SENSOR | REL_F_EDA_SENSOR | REL_F_LATCHED | REL_F_EXCITATION)) != 0;
+    hw.led_pattern = SI_PATTERN_NAMES[si_select(s->rm.power_inhibit, fault, (int)s->rm.state)]; hw.button_events = 0;
+    progress_watchdog pw; pw_init(&pw, PW_CP_ACQUISITION, 0);
+    dv_emit_device_status(&g_fx, &s->rm, &s->ip, &s->am, &pw, &FX_WDT, "normal", "synthetic", ss_now(s) - s->ms0, g_fx_seq++,
+                          s->got ? (long)s->last.window_index : -1, ss_now(s), &hw);
+}
+static void run_status_p4_as_built(void) {
+    static sess s; dv_out_init(&g_fx, fx_sink, 0); g_fx_seq = 0;
+    g_rng = 1307; ss_init(&s); ss_power_hold(&s);                                   /* startup: held, as the sketch */
+    fx_emit_p4_as_built(&s, "none", PS_R_USB_UNKNOWN, 0, "unknown");                 /* boot, USB not yet read     */
+    for (int i = 0; i < 40; i++) ss_hold_step(&s);
+    fx_emit_p4_as_built(&s, "none", PS_R_USB_PRESENT, 0, "present");                 /* USB connected              */
+    for (int i = 0; i < 40; i++) ss_hold_step(&s);
+    fx_emit_p4_as_built(&s, "none", PS_R_USB_SETTLING, 0, "absent");                 /* USB removed, settling      */
+    for (int i = 0; i < 400; i++) ss_hold_step(&s);
+    fx_emit_p4_as_built(&s, "none", 0, 0, "absent");                                 /* battery only: still held   */
+    rel_set_excitation_fault(&s.rm, &s.ip, 1, ss_now(&s)); ss_pass(&s);
+    fx_emit_p4_as_built(&s, "readback_mismatch", 0, 0, "absent");                    /* excitation fault, held     */
+}
+
 static void run_status_max(void) {
     static reliability_manager rm; static inference_pipeline ip; static alert_manager am; static progress_watchdog pw;
     ip_config c; ip_default_config(&c); ip_init(&ip, &c); ip.phase = AURALIS_PHASE_CALIBRATING; ip.fe.calibrating = 1;
@@ -1254,7 +1292,7 @@ static void run_status_max(void) {
     dv_wdt_info wd = { 1, 2147483647L, "interrupt_wdt" };
     dv_out_init(&g_fx, fx_sink, 0);
     /* hardware object with the longest names, every interlock bit and maximal counters */
-    dv_hw_status hw = { "xiao_esp32c3_p4", "breadboard_v0.3", "perfboard_p4_wiring_confirmed", 1, 1, 1, 1, 1, 1, 1,
+    dv_hw_status hw = { "xiao_esp32c3_p4_as_built", "perfboard_p4_as_built", "perfboard_p4_as_built_wiring_confirmed", 1, 1, 1, 1, 1, 1, 1,
                         "fixed_divider", "not_present", "readback_mismatch", 0xFFFFFFFFu, 0xFFFFFFFFu, 1,
                         "disabled_acquisition_budget", 1, "not_sensed", 2147483647L, "recovering", 1,
                         (1u << PS_R_COUNT) - 1u, 0xFFFFFFFFu, "none", 1, "timer_create", 0xFFFFFFFFu, 0xFFFFFFFFu,
@@ -1409,6 +1447,7 @@ int main(int argc, char **argv) {
     if (!strcmp(g, "fixture")) { run_fixture(); return 0; }
     if (!strcmp(g, "status-max")) { run_status_max(); return 0; }
     if (!strcmp(g, "status-p4")) { run_status_p4(); return 0; }
+    if (!strcmp(g, "status-p4-as-built")) { run_status_p4_as_built(); return 0; }
     int all = !strcmp(g, "all");
     if (all || !strcmp(g, "state"))       test_state();
     if (all || !strcmp(g, "calibration")) test_calibration();

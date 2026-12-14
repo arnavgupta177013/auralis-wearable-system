@@ -16,24 +16,29 @@ Standing rules for all work in this folder.
   - The actual perfboard GPIO assignments remain **unconfirmed**; the XIAO builds use a compile-test pin profile
     with the actuator disabled (`firmware/esp32/auralis_model_d/board_config.h`).
   - ESP32-C3 compatibility is **compile-verified only**; physical validation is pending.
-  - Perfboard P4 profile (`AURALIS_HW_P4=1`, board `xiao_esp32c3_p4`; assembly manual rev P4, 2026-12-12, pin map
-    PROVISIONAL until confirmed on the built board): switched wrist EDA (EXC GPIO3 -> R3 100 kOhm -> skin -> node AIN0 ->
-    R4 330 kOhm -> RET GPIO4; R_skin = 330k*(Vref-Vnode)/Vnode - 100k, ratiometric vs AIN3), power interlock
-    (battery-only operation required; USB_DET divider 200k/330k on GPIO8, never an internal pull), PWM motor GPIO20 via
-    2N7000, status LED GPIO21, event button GPIO9, motion sensor MPU6500 or MPU6050 (WHO_AM_I 0x70 / 0x68 only,
-    `motion_sensor.h`, configuration read back and re-verified; motion never a model input). Every function stays off
-    until its `AURALIS_P4_*_CONFIRMED` flag is set; motor 1 kHz / 65 % compile-only. Finger EDA disabled and its pins
-    high-impedance. GPIO20 is pulled down after boot while the motor is unconfirmed (UART RX pull-up can partly bias the
-    2N7000 gate). Blockers: motor operation (register C11) and charging the cell (P4-03). Lineage: DevKit breadboard
-    v0.3 -> XIAO perfboard P1 (retired) -> XIAO perfboard P4 -> custom PCB "Rev C" (future, Jan 2027, not
-    implemented). The P1 profile (`AURALIS_HW_P1`, `xiao_esp32c3_p1`) and the earlier provisional "Rev C perfboard"
-    profile (`AURALIS_HW_REVC`, `xiao_esp32c3_revc`) are refused at compile and build time; their BLE codes 3 and 2
-    stay decodable but are refused at gateway admission. Host-tested and compile-verified only; no worn or
-    person-connected USB-powered testing.
-    `documentation/system-architecture/perfboard-p4-hardware-integration.md`; manual corrections
-    `documentation/system-architecture/perfboard-p4-assembly-manual-correction-register.md`;
+  - Perfboard P4 AS BUILT (`AURALIS_HW_P4_AS_BUILT=1`, board `xiao_esp32c3_p4_as_built`, hw_revision
+    `perfboard_p4_as_built`; firmware hand-over of 2026-12-14, pin map reported by the hardware owner, PROVISIONAL until
+    confirmed on the board): the P4 circuit (assembly manual rev P4, 2026-12-12) with I2C SDA GPIO5 / SCL GPIO10, status
+    LED GPIO2 (active HIGH, 290 Ohm reported), wrist EDA EXC GPIO3 -> R3 100 kOhm -> skin -> node AIN0 -> R4 330 kOhm ->
+    RET GPIO4 (R_skin = 330k*(Vref-Vnode)/Vnode - 100k, ratiometric vs AIN3), USB_DET divider 200k/330k on GPIO8 (never
+    an internal pull), PWM motor GPIO20 via 2N7000, event button GPIO9, motion MPU6500 or MPU6050 (WHO_AM_I 0x70 / 0x68
+    only, `motion_sensor.h`; motion never a model input). GPIO6, GPIO7 and GPIO21 are damaged: never assigned or driven
+    (GPIO21 released to input after boot). NO battery divider: battery state `not_fitted` (BLE code 5, interlock bit 6
+    `battery_not_fitted`, voltage always null, never 0/full/healthy); the battery-only interlock never releases, so
+    monitoring, normal-build excitation and the motor are permanently inhibited (no bypass; only the diagnostic
+    resistor-bench excitation flag). NO finger EDA (its pins are the bus). Every function stays off until its
+    `AURALIS_P4_AS_BUILT_*_CONFIRMED` flag is set; no motor frequency/duty default (the hand-over's 20 kHz is a bench
+    value, not adopted). Blockers: monitoring needs a fitted battery divider (P4-10), motor operation (C11), charging the
+    cell (P4-03). Lineage: DevKit breadboard v0.3 -> XIAO perfboard P1 (retired) -> P4 as designed (retired, code 4) ->
+    P4 as built (current, code 5) -> custom PCB "Rev C" (future, Jan 2027, not implemented). The P1, Rev C perfboard and
+    as-designed P4 profiles (`AURALIS_HW_P1`, `AURALIS_HW_REVC`, `AURALIS_HW_P4`) are refused at compile and build time;
+    BLE codes 2, 3 and 4 stay decodable but are refused at gateway admission. Host-tested and compile-verified only; no
+    worn or person-connected USB-powered testing.
+    `documentation/system-architecture/perfboard-p4-as-built-hardware-reconciliation.md`; circuit
+    `perfboard-p4-hardware-integration.md`; register `perfboard-p4-assembly-manual-correction-register.md`;
     tests `tests/test_perfboard_hardware.py`.
-  - BLE communication (protocol v1.2, adds the P4 board/revision code 4; P1 code 3 and Rev C code 2 kept for decoding; off by default, `firmware_build.py --ble`): read-only telemetry / device status /
+  - BLE communication (protocol v1.3, adds the as-built P4 code 5, battery state `not_fitted` and interlock bit
+    `battery_not_fitted`; codes 2, 3 and 4 kept for decoding; off by default, `firmware_build.py --ble`): read-only telemetry / device status /
     events over an LE Secure Connections Just Works link (encrypted, NOT MITM-protected); state-changing commands
     refused by default, prohibited commands always refused; BLE never touches the actuator, GPIO, watchdog or safety
     state. Host-tested and compile-verified only (radio, pairing, throughput NOT RUN). Not supported in the DevKit

@@ -1,16 +1,23 @@
 /*
- * power_safety.h - USB / battery safety interlock of the P4 perfboard. Plain C99, no Arduino code (the sketch
- * reads GPIO8 and the GPIO2 ADC and feeds the readings in; host tests: test/perfboard_tests.c, group "power").
+ * power_safety.h - USB / battery safety interlock of the P4-family perfboard. Plain C99, no Arduino code (the sketch
+ * reads USB_DET and, where a divider is fitted, the battery ADC and feeds the readings in; host tests:
+ * test/perfboard_tests.c, group "power").
  *
  * Policy: physiological monitoring and electrode excitation (and therefore any alert and the motor) are permitted
  * only in a CONFIRMED BATTERY-ONLY condition:
- *   - power sensing is configured (board_config.h AURALIS_P4_POWER_SENSE_CONFIRMED);
+ *   - power sensing is configured (board_config.h AURALIS_P4_POWER_SENSE; as-built: USB detection confirmed);
  *   - USB_DET has read "absent" continuously for usb_absent_ms, and the USB Serial/JTAG controller (when the caller
  *     can query it) does not report a connected host. Any "present" reading inhibits at once (fast to inhibit,
  *     slow to release); an unreadable or inconsistent reading counts as unknown and also inhibits;
  *   - a valid, fresh, plausible battery voltage whose filtered value is not low. Low: filtered < low_mv. The low
  *     state is left only after the filtered value has stayed >= release_mv for release_ms (hysteresis + dwell). The
  *     state starts LOW (conservative): a battery must first prove it is above release_mv.
+ *   - battery-voltage sensing is FITTED (cfg.battery_fitted). A board without a divider (the as-built P4 perfboard)
+ *     reports reason "battery_not_fitted" permanently: an unsupported capability, distinct from "battery_unknown" (a
+ *     fitted divider without a valid, fresh reading: a temporary failure) and from "battery_low" (a measured low
+ *     voltage). No reading is ever accepted on such a board and no voltage, percentage or state is substituted, so
+ *     the battery-only condition can never be confirmed: monitoring, excitation and the actuator stay inhibited
+ *     (the diagnostic bench override, resistor fixtures only, is the sole exception, as before).
  * Every change from permitted to inhibited increments `epoch`; the sketch then stops the excitation at once,
  * discards the calibration and restarts acquisition from the zero step when the condition is met again, so no
  * stale inference or alert can resume across an interlock.
@@ -35,11 +42,12 @@ enum {
     PS_R_USB_UNKNOWN     = 1u << 2,   /* no / unreadable / inconsistent USB detection                   */
     PS_R_USB_SETTLING    = 1u << 3,   /* absent, but not yet for usb_absent_ms                          */
     PS_R_BATTERY_UNKNOWN = 1u << 4,   /* no valid, fresh, plausible battery reading (filter not full)   */
-    PS_R_BATTERY_LOW     = 1u << 5    /* filtered battery voltage low, or not yet recovered             */
+    PS_R_BATTERY_LOW     = 1u << 5,   /* filtered battery voltage low, or not yet recovered             */
+    PS_R_BATTERY_NOT_FITTED = 1u << 6 /* the board has no battery-voltage divider (capability absent)    */
 };
-#define PS_R_COUNT 6
+#define PS_R_COUNT 7
 static const char *const PS_REASON_NAMES[PS_R_COUNT] = {
-    "not_sensed", "usb_present", "usb_unknown", "usb_settling", "battery_unknown", "battery_low"
+    "not_sensed", "usb_present", "usb_unknown", "usb_settling", "battery_unknown", "battery_low", "battery_not_fitted"
 };
 
 typedef enum { PS_USB_UNKNOWN = 0, PS_USB_ABSENT, PS_USB_PRESENT } ps_usb;
@@ -52,6 +60,7 @@ typedef struct {
     uint32_t batt_release_ms;     /* ... for this long                                                      */
     uint32_t batt_min_mv, batt_max_mv;   /* plausibility of one reading (outside: invalid, filter cleared)  */
     uint32_t batt_stale_ms;       /* no valid reading for this long: unknown                                */
+    uint8_t battery_fitted;       /* 0: no battery divider on this board (capability, not a failure)        */
 } ps_config;
 
 /* PROVISIONAL defaults. 3.40 V is the P4 document's inhibit level; 100 mV hysteresis and 10 s dwell keep the
@@ -59,6 +68,7 @@ typedef struct {
 static inline void ps_default_config(ps_config *c) {
     c->usb_absent_ms = 2000u; c->batt_low_mv = 3400u; c->batt_release_mv = 3500u; c->batt_release_ms = 10000u;
     c->batt_min_mv = 2500u; c->batt_max_mv = 4500u; c->batt_stale_ms = 3000u;
+    c->battery_fitted = 1u;
 }
 
 typedef struct {
@@ -76,6 +86,7 @@ typedef struct {
     uint8_t permitted;                    /* reasons == 0 (bench override: always, reasons still reported)  */
     uint32_t epoch;                       /* number of permitted -> inhibited transitions                   */
     uint32_t usb_events, low_events, invalid_readings, host_conflicts;
+    uint32_t unfitted_readings;           /* readings offered although no divider is fitted (all refused)   */
 } power_safety;
 
 static inline void ps_init(power_safety *p, const ps_config *cfg, int sensed, int bench_override, uint32_t now_ms) {
@@ -84,7 +95,8 @@ static inline void ps_init(power_safety *p, const ps_config *cfg, int sensed, in
     if (cfg) p->cfg = *cfg;
     p->sensed = (uint8_t)(sensed != 0); p->bench_override = (uint8_t)(bench_override != 0);
     p->usb = PS_USB_UNKNOWN; p->batt_low = 1; p->batt_last_valid_ms = now_ms;
-    p->reasons = PS_R_NOT_SENSED | PS_R_USB_UNKNOWN | PS_R_BATTERY_UNKNOWN | PS_R_BATTERY_LOW;
+    p->reasons = PS_R_NOT_SENSED | PS_R_USB_UNKNOWN |
+                 (p->cfg.battery_fitted ? (PS_R_BATTERY_UNKNOWN | PS_R_BATTERY_LOW) : PS_R_BATTERY_NOT_FITTED);
 }
 
 /* One USB_DET reading: level 1 = VBUS present, 0 = absent, -1 = unreadable. host: 1 = a USB host is connected
@@ -105,6 +117,7 @@ static inline void ps_note_usb(power_safety *p, int level, int host, uint32_t no
 
 /* One battery reading in mV (the ADC average of one measurement burst); negative = ADC error. */
 static inline void ps_note_battery(power_safety *p, long mv, uint32_t now_ms) {
+    if (!p->cfg.battery_fitted) { p->unfitted_readings++; return; }   /* never a substitute value: refused */
     if (mv < 0 || (uint32_t)mv < p->cfg.batt_min_mv || (uint32_t)mv > p->cfg.batt_max_mv) {
         p->invalid_readings++; p->batt_n = 0; p->batt_head = 0; p->batt_have = 0; p->batt_above = 0;
         return;
@@ -134,16 +147,21 @@ static inline int ps_service(power_safety *p, uint32_t now_ms) {
     else if (p->usb == PS_USB_UNKNOWN || !p->usb_raw_seen) r |= PS_R_USB_UNKNOWN;
     else if ((uint32_t)(now_ms - p->usb_absent_since_ms) < p->cfg.usb_absent_ms) r |= PS_R_USB_SETTLING;
     if ((uint32_t)(now_ms - p->batt_last_valid_ms) >= p->cfg.batt_stale_ms) { p->batt_have = 0; p->batt_n = 0; p->batt_above = 0; }
-    if (!p->batt_have) r |= PS_R_BATTERY_UNKNOWN;
-    if (p->batt_low) r |= PS_R_BATTERY_LOW;
+    if (!p->cfg.battery_fitted) r |= PS_R_BATTERY_NOT_FITTED;   /* capability absent: inhibits permanently */
+    else {
+        if (!p->batt_have) r |= PS_R_BATTERY_UNKNOWN;
+        if (p->batt_low) r |= PS_R_BATTERY_LOW;
+    }
     int ok = p->bench_override ? 1 : r == 0;          /* bench: resistor fixtures only, reasons still reported */
     if (p->permitted && !ok) p->epoch++;
     p->reasons = r; p->permitted = (uint8_t)ok;
     return ok;
 }
 
-/* Battery state for reports: "unknown", "low", "recovering" (above release, dwell running), "ok". */
+/* Battery state for reports: "not_fitted" (no divider on this board), "unknown", "low", "recovering" (above release,
+   dwell running), "ok". */
 static inline const char *ps_battery_state(const power_safety *p) {
+    if (!p->cfg.battery_fitted) return "not_fitted";
     if (!p->batt_have) return "unknown";
     if (p->batt_low) return p->batt_above ? "recovering" : "low";
     return "ok";

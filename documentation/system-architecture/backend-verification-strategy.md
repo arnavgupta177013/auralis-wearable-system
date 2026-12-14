@@ -27,7 +27,7 @@ milestone. A synthetic or simulated measurement is never reported as physical de
 | historical BLE compatibility | protocol 1.0 vectors assessed and decoded (`test_ble_compatibility.py`, `test_wire_writers.py`); retired code 2 decoded but never admitted; newer minors only under the opt-in policy, with unknown enum values refused (`test_compatibility_policy_boundaries.py`) |
 | malformed input handling | fragments, CRC, lengths, unknown types, unknown event kinds, oversize, chunked and abandoned bodies, missing Host headers (`test_ble_stream.py`, `test_ble_gate.py`, `test_event_mapping.py`, `test_http_api.py`, `test_boundary_paths.py`) |
 | property-based tests | Hypothesis: gate random sequences, telemetry, status and hardware mutation agreement (derandomised, no example database) |
-| negative tests that show critical assertions detect defects | `tools/mutation_check.py`: 49 mutants of critical rules, each must be killed by its targeted tests (list in the test record) |
+| negative tests that show critical assertions detect defects | `tools/mutation_check.py`: 58 mutants of critical rules, each must be killed by its targeted tests (list in the test record) |
 | existing BLE and embedded regression | reference-client tests; selfcontained and full tiers of the repository runner |
 | lint, typing, security | ruff, mypy strict, bandit, pip-audit |
 

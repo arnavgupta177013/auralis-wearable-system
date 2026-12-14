@@ -238,6 +238,25 @@ static void test_conversion(void) {
     CHECK("p4_exact_inverse_recovers_fixture_resistances", ok_inv, "x");
     CHECK("p4_open_node_is_zero", p4_node_v(-1) == 0.0, "%g", p4_node_v(-1));
 
+    /* ---------------- 1b. as-built board (firmware hand-over, 14 Dec 2026). The hand-over REPORTS one bench reading,
+       a nominal 1 MOhm resistor with A0 = 0.770 V and A3 = 3.294 V; it is not an executed verification here. These
+       checks reproduce the arithmetic of that reading through the deployed frame path (0.770 V and 3.294 V are exact
+       ADS1115 codes 6160 and 26352 at 125 uV/LSB): 330k * (3.294 - 0.770) / 0.770 - 100k = 981714.2857 Ohm. */
+    {   const double r_handover = 330000.0 * (3.294 - 0.770) / 0.770 - 100000.0;
+        CHECK("as_built_handover_reading_formula_orientation",
+              fabs(eda_series_skin_ohm(0.770, 3.294, P4_RSENSE, P4_REXC) - 981714.2857142857) < 1e-6 && fabs(r_handover - 981714.2857142857) < 1e-6,
+              "%.6f", eda_series_skin_ohm(0.770, 3.294, P4_RSENSE, P4_REXC));
+        eda_sample hs = p4_frame_v(0.770, 3.294, 0, 25, 0.0f);
+        double g_h = 1.0e6 / 981714.2857142857;
+        CHECK("as_built_handover_reading_through_frame_path", hs.invalid == 0 && fabs(hs.conductance_us - g_h) / g_h < 1e-6,
+              "inv 0x%x g %.7f expected %.7f", (unsigned)hs.invalid, hs.conductance_us, g_h);
+        /* non-participant regression vector: a 2.2 MOhm resistor fixture with the 3.294 V supply of the hand-over,
+           node voltage from the independent forward model (ideal parts); tolerance 0.1 % of G as in section 2 */
+        p4_net nb = p4_ideal(); nb.vexc = 3.294;
+        eda_sample fs = p4_frame_v(p4_node_v_net(nb, 2.2e6), 3.294, 0, 25, 0.0f);
+        CHECK("as_built_fixture_2M2_at_3v294_supply", fs.invalid == 0 && fabs(fs.conductance_us - 1.0 / 2.2) / (1.0 / 2.2) < 0.001,
+              "inv 0x%x g %.6f", (unsigned)fs.invalid, fs.conductance_us); }
+
     /* ---------------- 2. quantised frames (synthetic, ideal parts). Tolerance fixed before running: 0.1 % of G.
        Basis: 0.5 LSB (62.5 uV) of the frame mean changes R by at most 0.032 % over 100 kOhm-4.7 MOhm (1 LSB = 0.064 %
        at 4.7 MOhm, the worst case), so 0.1 % leaves a 3x margin and still fails any formula or placement error. */
@@ -582,6 +601,29 @@ static void test_power(void) {
     power_safety b; ps_init(&b, NULL, 0, 1, 0); ps_note_usb(&b, 1, 1, 10);
     CHECK("bench_override_permits_but_reports", ps_service(&b, 20) && (b.reasons & PS_R_USB_PRESENT) && (b.reasons & PS_R_NOT_SENSED), "r 0x%x", (unsigned)b.reasons);
     CHECK("battery_state_names", !strcmp(ps_battery_state(&n), "low") || !strcmp(ps_battery_state(&n), "unknown") || !strcmp(ps_battery_state(&n), "ok"), "%s", ps_battery_state(&n));
+    /* no battery divider fitted (as-built P4): capability absent, distinct from a temporary failure (unknown) and from
+       a measured low voltage (low); readings are refused, never substituted, and the interlock is never released */
+    {   ps_config nf; ps_default_config(&nf); nf.battery_fitted = 0;
+        power_safety f; uint32_t u = 0; ps_init(&f, &nf, 1, 0, u);
+        CHECK("not_fitted_initial_reasons", (f.reasons & PS_R_BATTERY_NOT_FITTED) && !(f.reasons & (PS_R_BATTERY_UNKNOWN | PS_R_BATTERY_LOW)),
+              "r 0x%x", (unsigned)f.reasons);
+        int ever = 0;
+        for (int k = 0; k < 120; k++) { u += 500; ps_note_usb(&f, 0, 0, u); ps_note_battery(&f, 3900, u); if (ps_service(&f, u)) ever = 1; }
+        CHECK("not_fitted_never_permits_with_usb_absent", !ever && !f.permitted && f.reasons == PS_R_BATTERY_NOT_FITTED && f.epoch == 0,
+              "ever %d r 0x%x epoch %u", ever, (unsigned)f.reasons, (unsigned)f.epoch);
+        CHECK("not_fitted_refuses_every_reading", f.unfitted_readings == 120 && !f.batt_have && f.batt_n == 0 && f.batt_filtered_mv == 0 &&
+              f.invalid_readings == 0 && f.low_events == 0, "unfitted %u have %d n %d mv %u",
+              (unsigned)f.unfitted_readings, f.batt_have, f.batt_n, (unsigned)f.batt_filtered_mv);
+        CHECK("not_fitted_state_distinct_from_unknown_and_low", !strcmp(ps_battery_state(&f), "not_fitted"), "%s", ps_battery_state(&f));
+        u += 10; ps_note_usb(&f, 1, -1, u);
+        CHECK("not_fitted_usb_present_reports_both_reasons", !ps_service(&f, u) && (f.reasons & PS_R_USB_PRESENT) && (f.reasons & PS_R_BATTERY_NOT_FITTED),
+              "r 0x%x", (unsigned)f.reasons);
+        power_safety fb; ps_init(&fb, &nf, 1, 1, 0); ps_note_usb(&fb, 0, 0, 10);
+        CHECK("not_fitted_bench_override_permits_but_reports", ps_service(&fb, 20) && (fb.reasons & PS_R_BATTERY_NOT_FITTED) &&
+              !strcmp(ps_battery_state(&fb), "not_fitted"), "r 0x%x", (unsigned)fb.reasons);
+        power_safety g; ps_init(&g, NULL, 1, 0, 0); ps_note_battery(&g, 3900, 10); ps_service(&g, 20);
+        CHECK("fitted_board_never_reports_not_fitted", !(g.reasons & PS_R_BATTERY_NOT_FITTED) && (g.reasons & PS_R_BATTERY_UNKNOWN) &&
+              !strcmp(ps_battery_state(&g), "unknown") && g.unfitted_readings == 0, "r 0x%x %s", (unsigned)g.reasons, ps_battery_state(&g)); }
     /* 2^32 ms wrap */
     power_safety w; uint32_t tw = 0xFFFFF000u; ps_init(&w, NULL, 1, 0, tw);
     for (int k = 0; k < 30; k++) { tw += 500; ps_note_usb(&w, 0, 0, tw); if (k % 2 == 0) ps_note_battery(&w, 3900, tw); ps_service(&w, tw); }

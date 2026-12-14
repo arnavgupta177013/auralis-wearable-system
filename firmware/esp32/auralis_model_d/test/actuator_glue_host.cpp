@@ -250,8 +250,8 @@ int main(int argc, char **argv) {
     } else if (!strcmp(s, "pwm_init")) {             /* P4 PWM backend only */
         boot();
         CHECK("pwm_init_never_energises", F.energised_during_init == 0 && F.level == LOW && F.high_writes == 0);
-        CHECK("pwm_configured_with_approved_values", F.ledc_configured && F.ledc_freq == (uint32_t)AURALIS_P4_MOTOR_PWM_HZ &&
-              F.ledc_duty == (int)((1023u * (uint32_t)AURALIS_P4_MOTOR_DUTY_PERMILLE + 500u) / 1000u));
+        CHECK("pwm_configured_with_approved_values", F.ledc_configured && F.ledc_freq == (uint32_t)AURALIS_MOTOR_PWM_HZ &&
+              F.ledc_duty == (int)((1023u * (uint32_t)AURALIS_MOTOR_DUTY_PERMILLE + 500u) / 1000u));
         CHECK("pwm_duty_never_changed_while_routed", F.duty_set_while_routed == 0 && !F.routed_ledc);
         setAlertOutput(true); F.now += 500000; setAlertOutput(false);
         CHECK("pwm_off_reroutes_to_the_low_latch", !F.routed_ledc && F.latch == 0 && F.level == LOW && !F.armed);

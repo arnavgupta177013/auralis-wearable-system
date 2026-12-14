@@ -84,7 +84,7 @@ def test_admitted_records_carry_connection_and_session_provenance(harness):
     assert p.record_key == f"inf:{W.Info().boot_id:08x}:3"
     assert p.ble_session_id == 7
     assert p.connection_id == harness.link.conn.connection_id
-    assert p.protocol_minor == 2
+    assert p.protocol_minor == 3
     assert p.device_built_ms == 40_000
     assert p.snapshot is False
     assert rec.window_end.method == "receipt_bounded_provisional_delivery_limit"
@@ -118,6 +118,21 @@ def test_held_records_are_released_in_order_after_a_compatible_assessment(harnes
     assert harness.link.state is S.STREAMING
 
 
+def test_held_records_are_not_admitted_once_their_release_faults_the_connection(make_link):
+    """Records held before the assessment are released in order; if one of them exhausts the rejection budget and
+    faults the connection, the records still held behind it are refused, never admitted into a faulted session."""
+    h = make_link(limits=GateLimits(max_rejected_records=0))
+    h.connect()
+    h.session_start()
+    h.send(P.T_INFERENCE, W.inference_body(seq=0, threshold=0.25))  # contract violation once released
+    h.send(P.T_INFERENCE, W.inference_body(seq=1))  # valid, but behind the record that faults the connection
+    r = h.read_info(W.Info())
+    assert kinds(r) == ["session_start"]
+    assert reasons(r) == [RejectionReason.CONTRACT_VIOLATION, RejectionReason.NOT_ADMITTING]
+    assert h.link.state is S.FAULTED
+    assert h.link.conn.fault is FaultReason.REJECTED_RECORD_BUDGET_EXCEEDED
+
+
 def test_in_stream_device_info_triggers_the_assessment(harness):
     """Firmware order: SESSION_START, DEVICE_INFO, snapshot INFERENCE (the INFO characteristic is optional)."""
     harness.connect()
@@ -132,7 +147,7 @@ def test_in_stream_device_info_triggers_the_assessment(harness):
     [
         W.Info(model_digest=0x12345678),
         W.Info(board=2, hw_revision=2),
-        W.Info(minor=3),
+        W.Info(minor=4),
         W.Info(capabilities=W.caps("inference", "device_status", "events")),
     ],
     ids=["model", "retired_rev_c", "newer_minor", "no_lesc"],
@@ -309,7 +324,7 @@ def test_major_version_change_mid_stream_faults(harness):
 
 def test_changed_in_stream_device_info_faults(harness):
     harness.stream_up()
-    harness.send(P.T_DEVICE_INFO, W.Info(fw_version="0.7.0").body())
+    harness.send(P.T_DEVICE_INFO, W.Info(fw_version="0.8.0").body())
     assert harness.link.conn.fault is FaultReason.IDENTITY_CHANGED_MID_CONNECTION
 
 
@@ -323,7 +338,8 @@ def test_changed_info_characteristic_faults_and_an_identical_one_does_not(harnes
 
 def test_status_naming_another_board_faults(harness):
     harness.stream_up()
-    r = harness.send(P.T_DEVICE_STATUS, W.status_body(board=1, hw_revision=1))
+    # a coherent DevKit status record (battery not sensed) on an as-built connection
+    r = harness.send(P.T_DEVICE_STATUS, W.status_body("status_calibrating"))
     assert r.admitted == []
     assert harness.link.conn.fault is FaultReason.IDENTITY_INCONSISTENT_ACROSS_RECORDS
 
@@ -451,6 +467,19 @@ def test_sequence_jumps_become_gaps_and_snapshots_do_not(harness):
     )
     (egap,) = alert_event(harness, 5).gaps
     assert (egap.kind, egap.records_missing) == (GapKind.EVENT_SEQUENCE_GAP, 2)
+
+
+def test_a_late_window_neither_rewinds_the_sequence_nor_invents_a_gap(harness):
+    """A window delivered out of order (not a snapshot) is admitted without a gap; the highest sequence seen is kept,
+    so the next in-order window does not report the late window's successor as missing."""
+    harness.stream_up(next_inference_seq=5)
+    assert harness.send(P.T_INFERENCE, W.inference_body(seq=5)).gaps == []
+    (gap,) = harness.send(P.T_INFERENCE, W.inference_body(seq=7)).gaps
+    assert (gap.records_missing, gap.first_missing_seq, gap.last_missing_seq) == (1, 6, 6)
+    late = harness.send(P.T_INFERENCE, W.inference_body(seq=6))
+    assert (kinds(late), late.gaps, late.rejections) == (["inference_window"], [], [])
+    assert harness.send(P.T_INFERENCE, W.inference_body(seq=8)).gaps == []
+    assert harness.link.conn.last_inference_seq == 8
 
 
 def test_transport_sequence_gap_is_reported(harness):

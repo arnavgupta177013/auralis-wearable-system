@@ -60,7 +60,11 @@ INTERLOCK_NAMES: tuple[str, ...] = (
     "usb_settling",
     "battery_unknown",
     "battery_low",
+    "battery_not_fitted",
 )
+#: Boards without a battery-voltage divider: they report battery_state "not_fitted" (capability absent). Mirrors
+#: firmware/esp32/tools/telemetry_contract.py BOARDS_WITHOUT_BATTERY_SENSE.
+BOARDS_WITHOUT_BATTERY_SENSE: tuple[str, ...] = ("xiao_esp32c3_p4_as_built",)
 #: Alert inhibit bits 0-6 and 9 are permission conditions (alert_manager.h; AM_PERMISSION_MASK).
 ALERT_PERMISSION_MASK = 0x27F
 
@@ -202,9 +206,16 @@ class Power(ContractModel):
     sensed: bool
     usb: Literal["not_sensed", "unknown", "absent", "present"]
     battery_mv: int | None = Field(
-        ge=0, le=0xFFFE, description="Uncalibrated divider estimate (mV); not a battery percentage. Null when unknown."
+        ge=0,
+        le=0xFFFE,
+        description="Uncalibrated divider estimate (mV); not a battery percentage. Null when not sensed, not fitted or "
+        "unknown (never a substitute value).",
     )
-    battery_state: Literal["not_sensed", "unknown", "ok", "low", "recovering"]
+    battery_state: Literal["not_sensed", "unknown", "ok", "low", "recovering", "not_fitted"] = Field(
+        description="not_fitted: the board has no battery divider (capability absent, never a reading); not_sensed: no "
+        "power sensing configured; unknown: divider fitted, no valid fresh reading; ok / low / recovering: measured, "
+        "uncalibrated."
+    )
     interlock_active: bool = Field(description="Monitoring held: battery-only operation not confirmed.")
     interlock: list[str]
     interlock_raw: int = Field(ge=0, le=0xFFFF)
@@ -226,8 +237,15 @@ class EventButton(ContractModel):
 
 
 class Hardware(ContractModel):
-    board: Literal["esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc", "xiao_esp32c3_p1", "xiao_esp32c3_p4"]
-    hw_revision: Literal["breadboard_v0.3", "generic", "rev_c", "perfboard_p1", "perfboard_p4"]
+    board: Literal[
+        "esp32_devkit",
+        "xiao_esp32c3",
+        "xiao_esp32c3_revc",
+        "xiao_esp32c3_p1",
+        "xiao_esp32c3_p4",
+        "xiao_esp32c3_p4_as_built",
+    ]
+    hw_revision: Literal["breadboard_v0.3", "generic", "rev_c", "perfboard_p1", "perfboard_p4", "perfboard_p4_as_built"]
     pin_profile: str = Field(max_length=40)
     pins_confirmed: bool = Field(description="Set at build time by configuration; not a physical verification.")
     physical_verification: Literal["not_verified_by_firmware"]
@@ -319,6 +337,29 @@ def status_rule_violations(r: DeviceStatus) -> list[str]:
     return err
 
 
+def _battery_capability_violations(hw: Hardware) -> list[str]:
+    """Battery semantics: absent capability (not_fitted), no sensing (not_sensed), temporary failure (unknown) and a
+    measured value are distinct; a missing measurement is never a voltage, never "ok" and never releases the interlock
+    outside the bench configuration."""
+    err: list[str] = []
+    pw, perm, state, reasons = hw.power, hw.permissions, hw.power.battery_state, set(hw.power.interlock)
+    if (pw.battery_mv is None) != (state in ("unknown", "not_sensed", "not_fitted")):
+        err.append("battery_mv must be null exactly when the battery state is unknown, not sensed or not fitted")
+    if pw.sensed != (pw.usb != "not_sensed"):
+        err.append("power.sensed inconsistent with usb")
+    if state != "not_fitted" and pw.sensed != (state != "not_sensed"):
+        err.append("power.sensed inconsistent with battery_state")
+    if (state == "not_fitted") != (hw.board in BOARDS_WITHOUT_BATTERY_SENSE):
+        err.append("battery_state not_fitted must be reported exactly by the boards without a battery divider")
+    if ("battery_not_fitted" in reasons) != (state == "not_fitted"):
+        err.append("battery_not_fitted interlock reason inconsistent with battery_state")
+    if state == "not_fitted" and reasons & {"battery_unknown", "battery_low"}:
+        err.append("a board without a battery divider reported a battery reading failure or a measured low voltage")
+    if state == "not_fitted" and not perm.bench_only and not pw.interlock_active:
+        err.append("power interlock released without a battery measurement outside the bench configuration")
+    return err
+
+
 def _hardware_rule_violations(r: DeviceStatus, hw: Hardware) -> list[str]:
     err: list[str] = []
     rel, al = r.reliability, r.alert
@@ -338,10 +379,7 @@ def _hardware_rule_violations(r: DeviceStatus, hw: Hardware) -> list[str]:
             err.append("monitoring_ready while the power interlock is active")
         if "power_interlock" not in al.inhibit:
             err.append("power interlock active without the power_interlock alert inhibit")
-    if (pw.battery_mv is None) != (pw.battery_state in ("unknown", "not_sensed")):
-        err.append("battery_mv must be null exactly when the battery state is unknown or not sensed")
-    if pw.sensed != (pw.usb != "not_sensed") or pw.sensed != (pw.battery_state != "not_sensed"):
-        err.append("power.sensed inconsistent with usb / battery_state")
+    err += _battery_capability_violations(hw)
     if perm.bench_only and r.build != "diagnostic":
         err.append("bench_only configuration in a build that is not diagnostic")
     if perm.eda_excitation and not (perm.power_sense or perm.bench_only):

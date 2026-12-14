@@ -47,11 +47,11 @@ def warnings(a) -> set[Finding]:
 
 
 # ----------------------------------------------------------------------------------------- current firmware
-def test_current_p4_firmware_is_compatible_without_findings():
+def test_current_as_built_firmware_is_compatible_without_findings():
     a = assess(W.Info())
     assert a.compatible, a.findings
     assert a.findings == ()
-    assert a.hardware_line is HardwareLine.PERFBOARD_P4
+    assert a.hardware_line is HardwareLine.PERFBOARD_P4_AS_BUILT
     assert a.data_origin is DataOrigin.DEVICE_LIVE
     assert a.negotiated is False
     assert a.physical_verification == "not_verified"
@@ -71,7 +71,7 @@ def test_minimum_firmware_capabilities_are_compatible():
 
 
 def test_provisional_pin_profile_is_admitted_with_a_warning():
-    a = assess(W.Info(pin_profile="perfboard_p4_provisional"))
+    a = assess(W.Info(pin_profile="perfboard_p4_as_built_provisional"))
     assert a.compatible
     assert warnings(a) == {Finding.PIN_PROFILE_PROVISIONAL}
 
@@ -82,7 +82,9 @@ def test_assessment_is_deterministic():
 
 
 # ------------------------------------------------------------------------------------------- golden vectors
-@pytest.mark.parametrize("path", [W.VECTORS_V1_2, W.VECTORS_V1_1, W.VECTORS_V1_0], ids=["v1.2", "v1.1", "v1.0"])
+@pytest.mark.parametrize(
+    "path", [W.VECTORS_V1_3, W.VECTORS_V1_2, W.VECTORS_V1_1, W.VECTORS_V1_0], ids=["v1.3", "v1.2", "v1.1", "v1.0"]
+)
 def test_golden_device_info_vectors_are_synthetic_fixtures_and_fail_closed(path):
     """The golden vectors carry a placeholder model digest and no LE Secure Connections bit: the policy must refuse
     them rather than treat a decoder fixture as a device."""
@@ -114,14 +116,14 @@ def test_unknown_major_version_is_rejected(major):
 
 
 def test_newer_minor_is_rejected_by_default():
-    a = assess(W.Info(minor=3))
+    a = assess(W.Info(minor=4))
     assert rejections(a) == {Finding.UNSUPPORTED_MINOR_VERSION}
     assert a.identity is None
 
 
 def test_newer_minor_with_opt_in_interprets_known_fields_only():
     policy = CompatibilityPolicy(minor_version_policy="allow_newer_minor")
-    newer = W.Info(minor=3, capabilities=W.caps(*W.FIRMWARE_CAPS) | 1 << 20, trailing=b"\x01\x02\x03")
+    newer = W.Info(minor=4, capabilities=W.caps(*W.FIRMWARE_CAPS) | 1 << 20, trailing=b"\x01\x02\x03")
     a = assess(newer, policy=policy)
     assert a.compatible, a.findings
     assert warnings(a) == {Finding.NEWER_MINOR_VERSION_ACCEPTED, Finding.UNKNOWN_CAPABILITY_BITS_IGNORED}
@@ -130,7 +132,7 @@ def test_newer_minor_with_opt_in_interprets_known_fields_only():
 
 def test_newer_minor_with_opt_in_still_applies_every_other_rule():
     policy = CompatibilityPolicy(minor_version_policy="allow_newer_minor")
-    a = assess(W.Info(minor=3, model_digest=1), policy=policy)
+    a = assess(W.Info(minor=4, model_digest=1), policy=policy)
     assert Finding.MODEL_IDENTITY_MISMATCH in rejections(a)
 
 
@@ -189,25 +191,25 @@ def test_a_retired_p1_record_otherwise_perfect_is_still_refused():
     assert rejections(a) == {Finding.RETIRED_HARDWARE_PROFILE}
 
 
-@pytest.mark.parametrize("minor", [0, 1])
-def test_p4_codes_did_not_exist_before_v1_2(minor):
+@pytest.mark.parametrize("minor", [0, 1, 2])
+def test_as_built_codes_did_not_exist_before_v1_3(minor):
     a = assess(W.Info(minor=minor))
     assert Finding.INVALID_IDENTITY_COMBINATION in rejections(a)
     assert a.hardware_line is None
 
 
-def test_p4_is_the_only_perfboard_line_of_the_current_minor():
+def test_as_built_p4_is_the_only_perfboard_line_of_the_current_minor():
     current = IDENTITY_PAIRS[P.PROTO_MINOR]
-    assert current[("xiao_esp32c3_p4", "perfboard_p4")] is HardwareLine.PERFBOARD_P4
+    assert current[("xiao_esp32c3_p4_as_built", "perfboard_p4_as_built")] is HardwareLine.PERFBOARD_P4_AS_BUILT
     assert not set(current) & set(RETIRED_PAIRS)
     assert set(current.values()) == {
-        HardwareLine.PERFBOARD_P4,
+        HardwareLine.PERFBOARD_P4_AS_BUILT,
         HardwareLine.GENERIC_XIAO_ESP32C3,
         HardwareLine.DEVKIT_BREADBOARD_V0_3,
     }
 
 
-@pytest.mark.parametrize(("board", "hw"), [(5, 4), (4, 5), (255, 4), (4, 255)])
+@pytest.mark.parametrize(("board", "hw"), [(6, 5), (5, 6), (255, 5), (5, 255)])
 def test_unknown_identity_codes_are_rejected(board, hw):
     a = assess(W.Info(board=board, hw_revision=hw))
     assert rejections(a) == {Finding.UNKNOWN_IDENTITY_CODE}
@@ -249,6 +251,46 @@ def test_undefined_capability_bits_of_a_known_minor_are_rejected(bit):
 def test_each_mandatory_capability_is_required(missing):
     a = assess(W.Info(capabilities=W.caps(*(c for c in W.FIRMWARE_CAPS if c != missing))))
     assert rejections(a) == {Finding.MISSING_MANDATORY_CAPABILITY}
+
+
+@pytest.mark.parametrize("minor", KNOWN_PROTOCOL_MINORS)
+def test_retired_as_designed_p4_profile_is_rejected_in_every_minor(minor):
+    """Code 4 stays decodable (records of firmware 0.6.0 are interpreted as what they are) but is never admitted."""
+    a = assess(W.Info(minor=minor, board=4, hw_revision=4, pin_profile="perfboard_p4_wiring_confirmed"))
+    assert Finding.RETIRED_HARDWARE_PROFILE in rejections(a)
+    assert Finding.INVALID_IDENTITY_COMBINATION not in rejections(a)
+    assert a.hardware_line is HardwareLine.RETIRED_PERFBOARD_P4
+    detail = next(f.detail for f in a.rejections if f.code is Finding.RETIRED_HARDWARE_PROFILE)
+    assert "xiao_esp32c3_p4_as_built" in detail
+
+
+def test_a_retired_p4_record_otherwise_perfect_is_still_refused():
+    """The exact identity firmware 0.6.0 declared under protocol 1.2 (with battery_voltage): only the retirement."""
+    info = W.Info(
+        minor=2,
+        board=4,
+        hw_revision=4,
+        fw_version="0.6.0",
+        pin_profile="perfboard_p4_wiring_confirmed",
+        capabilities=W.caps(*W.FIRMWARE_CAPS, "battery_voltage"),
+    )
+    assert rejections(assess(info)) == {Finding.RETIRED_HARDWARE_PROFILE}
+
+
+def test_battery_voltage_declared_by_the_as_built_board_is_refused():
+    """The as-built board has no battery divider: a declared battery_voltage capability is a configuration the
+    firmware cannot produce, so the device is refused rather than trusted."""
+    a = assess(W.Info(capabilities=W.caps(*W.FIRMWARE_CAPS, "battery_voltage")))
+    assert rejections(a) == {Finding.UNSUPPORTED_CONFIGURATION}
+    assert "battery" in a.rejections[0].detail
+    # the same capability on a line that may have a divider is not refused by this rule
+    devkit = W.Info(
+        board=0,
+        hw_revision=0,
+        pin_profile="breadboard_schematic_v0.3",
+        capabilities=W.caps(*W.FIRMWARE_CAPS, "battery_voltage"),
+    )
+    assert Finding.UNSUPPORTED_CONFIGURATION not in rejections(assess(devkit))
 
 
 def test_finger_eda_configuration_is_refused():
@@ -425,7 +467,7 @@ info_fields = st.builds(
     board=st.integers(0, 5),
     hw_revision=st.integers(0, 5),
     window_s=st.sampled_from([30, 31]),
-    pin_profile=st.sampled_from(["perfboard_p4_wiring_confirmed", "compile_test"]),
+    pin_profile=st.sampled_from(["perfboard_p4_as_built_wiring_confirmed", "compile_test"]),
 )
 
 

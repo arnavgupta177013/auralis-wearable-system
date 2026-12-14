@@ -122,10 +122,11 @@
       "required": ["board", "hw_revision", "pin_profile", "pins_confirmed", "physical_verification", "permissions", "eda",
                    "power", "actuator", "status_led", "event_button"],
       "properties": {
-        "board": {"enum": ["esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc", "xiao_esp32c3_p1", "xiao_esp32c3_p4"],
-                  "description": "xiao_esp32c3_p4 = XIAO ESP32-C3 perfboard P4 (current). xiao_esp32c3_p1 = retired perfboard P1 and xiao_esp32c3_revc = retired provisional profile with a superseded EDA topology: both kept only so that earlier records stay valid; current firmware never reports them."},
-        "hw_revision": {"enum": ["breadboard_v0.3", "generic", "rev_c", "perfboard_p1", "perfboard_p4"],
-                        "description": "perfboard_p4 = P4 perfboard (assembly manual rev P4). perfboard_p1 = retired P1 perfboard (earlier records only). rev_c = retired provisional value of earlier records (NOT the future custom PCB, which has no firmware profile)."},
+        "board": {"enum": ["esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc", "xiao_esp32c3_p1", "xiao_esp32c3_p4",
+                           "xiao_esp32c3_p4_as_built"],
+                  "description": "xiao_esp32c3_p4_as_built = XIAO ESP32-C3 perfboard P4 as assembled (current; I2C GPIO5/10, LED GPIO2, no battery divider, no finger EDA). xiao_esp32c3_p4 = retired as-designed P4 pin map, xiao_esp32c3_p1 = retired perfboard P1 and xiao_esp32c3_revc = retired provisional profile with a superseded EDA topology: kept only so that earlier records stay valid; current firmware never reports them."},
+        "hw_revision": {"enum": ["breadboard_v0.3", "generic", "rev_c", "perfboard_p1", "perfboard_p4", "perfboard_p4_as_built"],
+                        "description": "perfboard_p4_as_built = the assembled P4 perfboard (P4 circuit; pin map and capabilities of the firmware hand-over of 14 Dec 2026; not a new hardware revision). perfboard_p4 = retired as-designed P4 pin map (earlier records only). perfboard_p1 = retired P1 perfboard (earlier records only). rev_c = retired provisional value of earlier records (NOT the future custom PCB, which has no firmware profile)."},
         "pin_profile": {"type": "string"},
         "pins_confirmed": {"type": "boolean"},
         "physical_verification": {"const": "not_verified_by_firmware"},
@@ -157,11 +158,13 @@
           "properties": {
             "sensed": {"type": "boolean"},
             "usb": {"enum": ["not_sensed", "unknown", "absent", "present"]},
-            "battery_mv": {"type": ["integer", "null"], "minimum": 0, "description": "Filtered, uncalibrated divider estimate."},
-            "battery_state": {"enum": ["not_sensed", "unknown", "ok", "low", "recovering"]},
+            "battery_mv": {"type": ["integer", "null"], "minimum": 0, "description": "Filtered, uncalibrated divider estimate. Null when the state is not_sensed, not_fitted or unknown (never a substitute value)."},
+            "battery_state": {"enum": ["not_sensed", "unknown", "ok", "low", "recovering", "not_fitted"],
+                              "description": "not_fitted = the board has no battery-voltage divider (capability absent; reported only by boards without one); not_sensed = no power sensing configured; unknown = divider fitted but no valid fresh reading (temporary); ok / low / recovering = measured (uncalibrated)."},
             "interlock_active": {"type": "boolean"},
             "interlock": {"type": "array", "uniqueItems": true,
-                          "items": {"enum": ["not_sensed", "usb_present", "usb_unknown", "usb_settling", "battery_unknown", "battery_low"]}},
+                          "items": {"enum": ["not_sensed", "usb_present", "usb_unknown", "usb_settling", "battery_unknown", "battery_low",
+                                             "battery_not_fitted"]}},
             "interlock_raw": {"$ref": "#/$defs/count"},
             "interlock_epoch": {"$ref": "#/$defs/count"}
           }

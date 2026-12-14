@@ -96,7 +96,7 @@ def test_runtime_in_restates_the_declared_runtime_dependencies() -> None:
     project = _pyproject()["project"]
     assert isinstance(project, dict)
     declared = _declared(project["dependencies"])
-    assert declared.pop(LOCAL_PACKAGE) == "==1.2.0"
+    assert declared.pop(LOCAL_PACKAGE) == "==1.3.0"
     assert _in_file("runtime.in") == declared
 
 
@@ -133,8 +133,8 @@ def test_the_reference_client_version_is_the_pinned_one() -> None:
     text = (CLIENT / "auralis_ble" / "__init__.py").read_text(encoding="utf-8")
     m = re.search(r'^__version__ = "([^"]+)"', text, re.M)
     assert m
-    assert m.group(1) == "1.2.0"
-    assert metadata.version(LOCAL_PACKAGE) == "1.2.0"
+    assert m.group(1) == "1.3.0"
+    assert metadata.version(LOCAL_PACKAGE) == "1.3.0"
 
 
 def test_the_installed_environment_is_the_development_lock() -> None:

@@ -1,4 +1,4 @@
-# BLE communication: protocol v1.2 and peripheral design
+# BLE communication: protocol v1.3 and peripheral design
 
 Status: **implemented, host-tested and compile-verified; not run on hardware.** No device was flashed and no
 radio, pairing, encryption, phone or PC client was exercised. Every physical result in this document is
@@ -30,7 +30,7 @@ BLE is **off by default**: every existing build is BLE-free and keeps its behavi
 
 ```
 python firmware/esp32/tools/firmware_build.py --ble                       # XIAO ESP32-C3, normal + diagnostic
-python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p4 --ble
+python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p4_as_built --ble
 ```
 
 `--ble` sets `AURALIS_BLE_ENABLED=1`, builds into `firmware/esp32/build/<board>-ble/` (the default artifacts are
@@ -142,14 +142,29 @@ Threats and residual risks:
 
 ## 5. Wire format
 
-**Version 1.2** (perfboard P4 reconciliation): the only change from 1.1 is one new code in each of the two identity
+**Version 1.3** (perfboard P4 as-built reconciliation, 14 Dec 2026): three additive code-table entries and nothing
+else — `board` code 5 = `xiao_esp32c3_p4_as_built` and `hw_revision` code 5 = `perfboard_p4_as_built` (the assembled
+board: I²C GPIO5/10, LED GPIO2, no battery divider, no finger EDA); battery-state code 5 = `not_fitted` (the board has
+no battery divider: a capability that is absent, distinct from `unknown`, a temporary failure, and from `low`, a
+measured value); power-interlock bit 6 = `battery_not_fitted`. Code 4 (`xiao_esp32c3_p4` / `perfboard_p4`, the
+as-designed P4 pin map) is retired: still decoded, refused at gateway admission, never reused. A `not_fitted` record
+always carries a null battery voltage (`0xFFFF`), never 0, full or healthy, and DEVICE_INFO from the as-built board
+never sets the `battery_voltage` capability. Every record layout, size, field order and CRC rule is unchanged; the
+minor version byte is now 3; firmware 0.7.0; reference client 1.3.0. A 1.2 client rejects code 5 in DEVICE_INFO /
+STATUS and the unknown battery code. Golden vectors: `ble_protocol_vectors_v1.json` (1.3, 22 vectors; new
+`status_battery_not_fitted`; `status_power_interlock` now from the as-built board; `status_calibrating` from the
+DevKit), `ble_protocol_vectors_v1_2_historical.json` (byte-exact 1.2 set, LF bytes,
+SHA-256 `bea3a4e93f780bc766a4deeb296ba9facfc4b40cfbd424354ab861cfe68354bc`), and the 1.1 and 1.0 historical sets; all
+four are decoded by the client tests.
+
+**Version 1.2** (perfboard P4 reconciliation, historical): the only change from 1.1 is one new code in each of the two identity
 code tables — `board` code 4 = `xiao_esp32c3_p4` and `hw_revision` code 4 = `perfboard_p4`. Code 3 (`xiao_esp32c3_p1`
 / `perfboard_p1`, the retired P1 perfboard) and code 2 (`xiao_esp32c3_revc` / `rev_c`) keep their meaning so 1.0 and
 1.1 records stay decodable; neither is ever reused. Decoding a retired code is not admission: the gateway refuses
 codes 2 and 3 (`retired_hardware_profile`, [ble-session-compatibility.md](ble-session-compatibility.md)). Every record
 layout, size, field order and CRC rule is unchanged; the minor version byte is now 2. A 1.1 client decodes every 1.2
 record except that it rejects the unknown code 4 in DEVICE_INFO / STATUS. Golden vectors: `ble_protocol_vectors_v1.json`
-(1.2), `ble_protocol_vectors_v1_1_historical.json` (byte-exact 1.1 set) and `ble_protocol_vectors_v1_0_historical.json`
+(then the 1.2 set; now kept as `ble_protocol_vectors_v1_2_historical.json`), `ble_protocol_vectors_v1_1_historical.json` (byte-exact 1.1 set) and `ble_protocol_vectors_v1_0_historical.json`
 (byte-exact 1.0 set); all three are decoded by the client tests. Against the 1.1 set the 1.2 vectors differ only in the
 header minor byte, the CRC, the two identity codes of the P4 status vector, the pin-profile text and `fw_version`
 0.6.0; every length is unchanged.
@@ -165,18 +180,20 @@ Compatibility matrix (host-tested with the reference client; no radio):
 
 | combination | behaviour | evidence |
 |---|---|---|
-| pre-P1 firmware (1.0) → 1.2 client | every 1.0 record decodes as before; code 2 = `xiao_esp32c3_revc` / `rev_c` (historical) | `test_protocol_1_0_records_still_decode` (21 vectors, file byte-identical to the 1.0 set), `test_code_2_keeps_its_historical_meaning` |
-| P1 firmware (1.1) → 1.2 client | every 1.1 record decodes as before; code 3 = `xiao_esp32c3_p1` / `perfboard_p1` (retired; refused at gateway admission) | `test_protocol_1_1_records_still_decode` (21 vectors, file byte-identical to the 1.1 set), `test_historical_vector_files_are_byte_exact` |
-| P4 firmware (1.2) → 1.2 client | decodes; P4 = code 4 / 4 | golden vectors (1.2), serial ↔ BLE parity |
-| P4 firmware (1.2) → 1.1 client | DEVICE_INFO and STATUS raise `ProtocolError` ("board code 4 unknown"); no board is guessed; records without an identity code decode | `test_historical_1_1_client_rejects_p4_identity_explicitly` |
+| pre-P1 firmware (1.0) → 1.3 client | every 1.0 record decodes as before; code 2 = `xiao_esp32c3_revc` / `rev_c` (historical) | `test_protocol_1_0_records_still_decode` (21 vectors, file byte-identical to the 1.0 set), `test_code_2_keeps_its_historical_meaning` |
+| P1 firmware (1.1) → 1.3 client | every 1.1 record decodes as before; code 3 = `xiao_esp32c3_p1` / `perfboard_p1` (retired; refused at gateway admission) | `test_protocol_1_1_records_still_decode` (21 vectors, file byte-identical to the 1.1 set), `test_historical_vector_files_are_byte_exact` |
+| as-designed P4 firmware (1.2) → 1.3 client | every 1.2 record decodes as before; code 4 = `xiao_esp32c3_p4` / `perfboard_p4` (retired; refused at gateway admission) | `test_protocol_1_2_records_still_decode`, `test_historical_vector_files_are_byte_exact` |
+| as-built firmware (1.3) → 1.3 client | decodes; as built = code 5 / 5; battery `not_fitted`, voltage null | golden vectors (1.3), `test_as_built_status_reports_battery_not_fitted_never_a_value`, serial ↔ BLE parity |
+| as-built firmware (1.3) → 1.2 client | DEVICE_INFO and STATUS raise `ProtocolError` (code 5 unknown); nothing is guessed | `test_historical_1_2_client_rejects_as_built_identity_explicitly` |
+| P4 firmware (1.2) → 1.1 client | DEVICE_INFO and STATUS raise `ProtocolError` ("board code 4 unknown"); no board is guessed; records without an identity code decode | `test_historical_1_1_client_rejects_later_identity_explicitly` |
 | P4 firmware (1.2) → 1.0 client | the same, for codes 3 and 4 | `test_historical_1_0_client_rejects_later_identity_explicitly` |
-| DevKit / generic XIAO firmware (1.2) → 1.0 / 1.1 client | codes 0 / 1 are unchanged, so identity records decode | code tables unchanged below 4 (`test_p4_codes_are_new_and_old_codes_unchanged`) |
+| DevKit / generic XIAO firmware (1.3) → 1.0 / 1.1 / 1.2 client | codes 0 / 1 are unchanged, so identity records decode | code tables unchanged below 5 (`test_as_built_codes_are_new_and_old_codes_unchanged`) |
 | major version ≠ 1 | rejected: `unsupported_version` | vector `unsupported_major_version` |
-| newer minor (1.x, x > 2) | accepted; trailing bytes ignored; unknown codes are still rejected | `test_unknown_type_and_newer_minor_are_tolerated` |
-| unknown identity code (≥ 5) | rejected with `ProtocolError` (reported with kind `length` and the text "code N unknown"); no fallback name | `test_unknown_identity_code_is_rejected_not_guessed` |
+| newer minor (1.x, x > 3) | accepted; trailing bytes ignored; unknown codes are still rejected | `test_unknown_type_and_newer_minor_are_tolerated` |
+| unknown identity code (≥ 6) | rejected with `ProtocolError` (reported with kind `length` and the text "code N unknown"); no fallback name | `test_unknown_identity_code_is_rejected_not_guessed` |
 | unknown message type | skipped and counted, not an error | vector `unknown_message_type` |
-| discovery / version negotiation | none: the GATT registry states `protocol_version` 1.2; the client reads DEVICE_INFO (protocol major.minor) and checks the major only | `ble-gatt-registry-v1.json` |
-| initial snapshot, reconnect, gap accounting, pairing window, encryption gating, read-only commands, queue accounting | unchanged by 1.1 and 1.2 (only the two code tables and their length constant `BLP_BOARD_CODES` changed in `ble_protocol.h` / `ble_records.h`) | `ble_tests.c` link / commands / integration groups; BLE mutants (all killed) |
+| discovery / version negotiation | none: the GATT registry states `protocol_version` 1.3; the client reads DEVICE_INFO (protocol major.minor) and checks the major only | `ble-gatt-registry-v1.json` |
+| initial snapshot, reconnect, gap accounting, pairing window, encryption gating, read-only commands, queue accounting | unchanged by 1.1, 1.2 and 1.3 (only code tables and their length constants `BLP_BOARD_CODES` / `BLP_BATTERY_CODES` changed in `ble_protocol.h` / `ble_records.h`) | `ble_tests.c` link / commands / integration groups; BLE mutants (all killed) |
 
 All integers little-endian. `float32` IEEE 754; a missing value (null) is the canonical NaN `0x7FC00000`, and any
 non-finite value is sent as that NaN. Strings: length byte + ASCII, never truncated (too long = encoding error).
