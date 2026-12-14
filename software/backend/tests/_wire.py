@@ -22,7 +22,8 @@ from typing import Any
 from auralis_ble import protocol as P
 
 REPO = Path(__file__).resolve().parents[3]
-VECTORS_V1_2 = REPO / "firmware" / "esp32" / "verification" / "ble_protocol_vectors_v1.json"
+VECTORS_V1_3 = REPO / "firmware" / "esp32" / "verification" / "ble_protocol_vectors_v1.json"
+VECTORS_V1_2 = REPO / "firmware" / "esp32" / "verification" / "ble_protocol_vectors_v1_2_historical.json"
 VECTORS_V1_1 = REPO / "firmware" / "esp32" / "verification" / "ble_protocol_vectors_v1_1_historical.json"
 VECTORS_V1_0 = REPO / "firmware" / "esp32" / "verification" / "ble_protocol_vectors_v1_0_historical.json"
 
@@ -31,11 +32,11 @@ MODEL_D_DIGEST = 0xF52D357A
 OP1_THRESHOLD = 0.06438760147309143
 
 
-def load_vectors(path: Path = VECTORS_V1_2) -> dict[str, dict[str, Any]]:
+def load_vectors(path: Path = VECTORS_V1_3) -> dict[str, dict[str, Any]]:
     return {v["name"]: v for v in json.loads(path.read_text(encoding="utf-8"))["vectors"]}
 
 
-def golden_body(name: str, path: Path = VECTORS_V1_2) -> bytes:
+def golden_body(name: str, path: Path = VECTORS_V1_3) -> bytes:
     return P.parse_message(bytes.fromhex(load_vectors(path)[name]["hex"])).body
 
 
@@ -48,7 +49,8 @@ def caps(*names: str) -> int:
     return sum(1 << P.CAP_NAMES.index(n) for n in names)
 
 
-#: Capabilities the current firmware declares on the P4 board with every optional peripheral present.
+#: Capabilities the current firmware declares on the as-built P4 board with every optional peripheral present
+#: (no battery_voltage: the as-built board has no battery divider).
 FIRMWARE_CAPS = (
     "inference",
     "device_status",
@@ -60,17 +62,16 @@ FIRMWARE_CAPS = (
     "le_secure_connections",
     "bonding_window",
     "motion_diagnostic",
-    "battery_voltage",
     "event_button",
 )
 
 
 @dataclass(frozen=True)
 class Info:
-    """DEVICE_INFO fields. The defaults describe current firmware on the P4 perfboard (normal build)."""
+    """DEVICE_INFO fields. The defaults describe current firmware on the as-built P4 perfboard (normal build)."""
 
     major: int = 1
-    minor: int = 2
+    minor: int = 3
     diagnostic: int = 0
     security: int = 1
     capabilities: int = field(default_factory=lambda: caps(*FIRMWARE_CAPS))
@@ -81,8 +82,8 @@ class Info:
     model_digest: int = MODEL_D_DIGEST
     boot_id: int = 0xB0071D01
     reset_reason: int = 0
-    board: int = 4
-    hw_revision: int = 4
+    board: int = 5
+    hw_revision: int = 5
     window_s: int = 30
     step_s: int = 5
     status_period_s: int = 10
@@ -92,10 +93,10 @@ class Info:
     reserved_c: int = 0
     reserved_d: int = 0
     fw_name: str = "auralis_model_d"
-    fw_version: str = "0.6.0"
+    fw_version: str = "0.7.0"
     model_config: str = "D"
     feature_spec: str = "stepc-1"
-    pin_profile: str = "perfboard_p4_wiring_confirmed"
+    pin_profile: str = "perfboard_p4_as_built_wiring_confirmed"
     trailing: bytes = b""
 
     def body(self) -> bytes:
@@ -139,7 +140,7 @@ class Info:
 
 
 #: The golden DEVICE_INFO vectors' fields (synthetic fixtures: placeholder model digest, no LE Secure Connections).
-GOLDEN_INFO_V1_2 = Info(
+GOLDEN_INFO_V1_3 = Info(
     capabilities=caps("inference", "device_status", "events", "cmd_query"),
     model_digest=0x12345678,
     boot_id=0xCAFEF00D,
@@ -147,8 +148,9 @@ GOLDEN_INFO_V1_2 = Info(
     hw_revision=1,
     pin_profile="compile_test",
 )
-GOLDEN_INFO_V1_1 = GOLDEN_INFO_V1_2.with_(minor=1, fw_version="0.5.0")
-GOLDEN_INFO_V1_0 = GOLDEN_INFO_V1_2.with_(minor=0, fw_version="0.4.0")
+GOLDEN_INFO_V1_2 = GOLDEN_INFO_V1_3.with_(minor=2, fw_version="0.6.0")
+GOLDEN_INFO_V1_1 = GOLDEN_INFO_V1_3.with_(minor=1, fw_version="0.5.0")
+GOLDEN_INFO_V1_0 = GOLDEN_INFO_V1_3.with_(minor=0, fw_version="0.4.0")
 
 
 def session_start_body(
@@ -242,8 +244,11 @@ def withheld_body(*, seq: int) -> bytes:
 STATUS_HW_OFFSET = 184
 
 
-def status_body(name: str = "status_calibrating", *, board: int | None = None, hw_revision: int | None = None) -> bytes:
-    """A golden DEVICE_STATUS body, optionally naming another board or revision."""
+def status_body(
+    name: str = "status_battery_not_fitted", *, board: int | None = None, hw_revision: int | None = None
+) -> bytes:
+    """A golden DEVICE_STATUS body (default: the as-built board, interlock held), optionally naming another board or
+    revision."""
     b = bytearray(golden_body(name))
     if board is not None:
         b[STATUS_HW_OFFSET] = board
@@ -253,7 +258,7 @@ def status_body(name: str = "status_calibrating", *, board: int | None = None, h
 
 
 # --------------------------------------------------------------------------------------------------- framing
-def message(type_: int, body: bytes, *, t_ms: int = 0, flags: int = 0, minor: int = 2, major: int = 1) -> bytes:
+def message(type_: int, body: bytes, *, t_ms: int = 0, flags: int = 0, minor: int = 3, major: int = 1) -> bytes:
     return P.build_message(type_, body, t_ms, flags, minor, major)
 
 

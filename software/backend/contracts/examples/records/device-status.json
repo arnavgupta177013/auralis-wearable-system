@@ -12,7 +12,7 @@
     "device_built_ms": 600000,
     "diagnostic_build": false,
     "origin": "simulated",
-    "protocol_minor": 2,
+    "protocol_minor": 3,
     "received_at": "2026-12-01T09:12:00Z",
     "record_key": "sts:b0071d01:600000:0f1e2d3c4b5a6978",
     "record_type": "device_status",

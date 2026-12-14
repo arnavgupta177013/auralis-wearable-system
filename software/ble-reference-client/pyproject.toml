@@ -12,7 +12,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "auralis-ble-reference-client"
 dynamic = ["version"]
-description = "Reference decoder and client for the AURALIS BLE protocol v1.2 (decodes v1.0 and v1.1 records too)"
+description = "Reference decoder and client for the AURALIS BLE protocol v1.3 (decodes v1.0, v1.1 and v1.2 records too)"
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = []

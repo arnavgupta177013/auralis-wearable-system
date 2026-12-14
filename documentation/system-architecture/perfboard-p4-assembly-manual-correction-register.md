@@ -6,6 +6,18 @@ outside the repository and has not been modified. Every page footer and the cove
 title metadata still says "(rev P1)". **P4 is authoritative**; the metadata title is recorded here as a discrepancy
 (item P4-09), nothing else.
 
+**As-built addendum, 14 Dec 2026.** The assembled board differs from the manual's pin map and lacks two capabilities
+(*Auralis perfboard prototype: firmware hand-over*, 14 Dec 2026, 5 pages, SHA-256
+`e26d61cfafd2a1352b9af58f6fed69225abb23a638e24aad0cba3bd54c324e4f`). Items P4-10 to P4-17 record it; the firmware
+target is now the as-built profile `xiao_esp32c3_p4_as_built` (BLE protocol 1.3, code 5), and the as-designed profile
+`xiao_esp32c3_p4` is retired. The manual remains authoritative for the circuit; the hand-over is authoritative for the
+pin map and fitted parts of this one assembled board, as reported by the hardware owner and not independently
+measured. Details: [perfboard-p4-as-built-hardware-reconciliation.md](perfboard-p4-as-built-hardware-reconciliation.md).
+Items C01 to P4-09 name the flags of the retired as-designed profile (`AURALIS_P4_*`); on the as-built board the
+corresponding flags are `AURALIS_P4_AS_BUILT_*` (`_POWER_SENSE_` became `_USB_DETECT_`; the finger and battery flags do
+not exist). The consolidated blocker register (P4-10, C11, P4-03 and the gating condition P4-01) is section 7 of that
+document.
+
 This register replaces the P1 register, which was removed from the working tree once this register restated every
 item it needs (section "Items carried forward"); the P1 register and P1 integration document remain in the Git
 history at commit `3437875`, and the P1 test record
@@ -95,6 +107,14 @@ ADS1115 channel assignment, EDA network and formula, NTC network, battery divide
 | P4-07 | Bench sketches S5 / S6 at 20 kHz, boot buzz | Medium | Accepted (bench sketches only); see C13, C14 |
 | P4-08 | "Firmware unchanged" statement for the new divider | Low | Accepted with a condition (P4-01) |
 | P4-09 | PDF metadata title "(rev P1)" | Low | Open (documentation) |
+| P4-10 | Battery-voltage divider not fitted (as built) | Critical | Closed (software: fail closed, `not_fitted`); **Blocker** (monitoring on this board) |
+| P4-11 | Damaged pads GPIO6, GPIO7 (stuck 3.3 V) and GPIO21 (stuck 0 V) | High | Closed (software); Open (hardware) |
+| P4-12 | Status LED moved to GPIO2, a strapping pin | Medium | Closed (software); Open (hardware: level at reset) |
+| P4-13 | I²C moved to GPIO5 / GPIO10 (former finger EDA pins) | Medium | Closed (software); Open (hardware: R5/R6 disconnected) |
+| P4-14 | Finger EDA unavailable | Low | Closed (software) |
+| P4-15 | Hand-over: "the firmware formula assumes the opposite divider orientation" | Medium | Closed (already implemented; re-verified) |
+| P4-16 | Hand-over motor PWM 20 kHz / 8-bit; "drain < 0.3 V" criterion | High | Accepted (bench sketch only, not adopted); C11 **Blocker** unchanged |
+| P4-17 | Button held at power-up on battery: GPIO8 and GPIO9 both LOW | Medium | Open (hardware: boot check) |
 
 ## Items carried forward from P1 (C01–C27)
 
@@ -267,7 +287,8 @@ tests and mutation names.
 
   The 30 / 60 kΩ columns are assumptions. 10 kΩ is marginal against the 0.8 V minimum threshold if R_PU is low;
   4.7 kΩ keeps the margin and costs 0.70 mA while the gate is driven high.
-- **Blocker:** the motor must not be confirmed (`AURALIS_P4_MOTOR_CONFIRMED`) or operated until the hardware owner
+- **Blocker:** the motor must not be confirmed (`AURALIS_P4_MOTOR_CONFIRMED`; as built:
+  `AURALIS_P4_AS_BUILT_MOTOR_CONFIRMED`) or operated until the hardware owner
   has measured the gate during power-on, reset, boot, USB flashing and a forced panic (motor disconnected or replaced
   by a resistor) and decided on the mitigation. **This reconciliation authorises no motor operation.**
 - **Evidence:** `P4StaticSafety` (call order, pull-down, no driver enabled); source mutant `motor_gate_left_pulled_up`.
@@ -573,6 +594,79 @@ Superseded by P4-01 (the divider changed).
 - **Documentation correction:** update the metadata title in the next revision.
 - **Closure:** Open (documentation).
 
+## New items (P4 as built, firmware hand-over of 14 Dec 2026)
+
+### P4-10. Battery-voltage divider not fitted
+
+- **Finding:** the divider VBAT_SW – 200 k – GPIO2 – 200 k ∥ 100 nF – GND is not fitted; GPIO2 now drives the status
+  LED. Battery voltage cannot be measured on this board.
+- **Risk:** the battery-only interlock (C19, P4-01) needs a measured, adequate battery voltage. Treating the missing
+  reading as zero, full or "unknown" would either fake a measurement or hide a permanent condition behind a
+  temporary one.
+- **Firmware correction:** battery state `not_fitted` (BLE code 5) and interlock reason `battery_not_fitted` (bit 6),
+  distinct from `unknown` (temporary failure) and `low` (measured). Readings are refused and counted; the voltage is
+  always null; the interlock is never released, so monitoring, normal-build excitation and the motor are
+  permanently inhibited. DEVICE_INFO never announces `battery_voltage`. No bypass; the diagnostic resistor-bench
+  excitation flag remains the only exception and still reports the reason. Validator, schema and gateway enforce it.
+- **Closure:** Closed (software). **Blocker** for monitoring until a divider (on a pin that is neither GPIO2 nor a
+  damaged pad) is fitted and confirmed, or an alternative interlock design is approved.
+
+### P4-11. Damaged pads GPIO6, GPIO7 and GPIO21
+
+- **Finding (reported):** D4 (GPIO6) and D5 (GPIO7) stay at 3.3 V and D6 (GPIO21) stays at 0 V whatever the firmware
+  drives; reflow and cleaning did not help. Cause not known.
+- **Firmware correction:** none of them may be assigned (`static_assert`); GPIO21 is released to input without pulls
+  after boot. The ROM boot log drives U0TXD (GPIO21) during reset, which firmware cannot prevent.
+- **Closure:** Closed (software). Open (hardware): whether the faults load the 3V3 rail, in particular GPIO21 while
+  the boot log drives it high.
+
+### P4-12. Status LED on GPIO2
+
+- **Finding:** active HIGH, red LED through a reported 290 Ω (about 4.5 mA). The hand-over says the LED path does not
+  pull GPIO2 down at reset; this is not measured. GPIO2 does not select the boot mode by itself (C15).
+- **Firmware correction:** LED pin only under `AURALIS_P4_AS_BUILT_STATUS_LED_CONFIRMED`; level follows
+  `AURALIS_STATUS_LED_ACTIVE_HIGH`; GPIO2 is never an ADC input.
+- **Closure:** Closed (software); Open (hardware): GPIO2 level during reset and a normal boot with the LED fitted.
+
+### P4-13. I²C on GPIO5 / GPIO10
+
+- **Finding:** SDA GPIO5 (D3), SCL GPIO10 (D10), 2.2 kΩ to 3V3; scan finds 0x48, 0x57, 0x68. An earlier test sketch that
+  called `pinMode()` on the bus pins after `Wire.begin()` read all zeros.
+- **Firmware correction:** I²C pins exclusive (`i2c_pins_exclusive`); no `pinMode()` on them; a mutant adding one is
+  killed.
+- **Closure:** Closed (software); Open (hardware): confirm R5/R6 of the finger network are disconnected from the bus.
+
+### P4-14. Finger EDA unavailable
+
+- **Firmware correction:** finger pins `-1`; `AURALIS_P4_AS_BUILT_FINGER_EDA_CONFIRMED` is a compile error.
+- **Closure:** Closed (software).
+
+### P4-15. Hand-over statement on the EDA formula orientation
+
+- **Finding:** the hand-over says the firmware formula assumes the opposite divider orientation. The repository
+  firmware already uses R_skin = R4·(V_A3 − V_A0)/V_A0 − R3 (C02); the statement refers to an earlier sketch.
+- **Verification:** the hand-over reading (A0 0.770 V, A3 3.294 V, 1 MΩ) gives 981,714.29 Ω; the opposite orientation
+  gives 674 Ω; a 2.2 MΩ fixture vector passes within 0.1 %. Resistor values only.
+- **Closure:** Closed.
+
+### P4-16. Motor PWM 20 kHz / 8-bit and the drain criterion
+
+- **Finding:** the Stage 7 bench sketch uses `ledcAttach(20, 20000, 8)` with a resistor load; the hand-over asks for a
+  drain voltage under 0.3 V at full duty before a motor is attached.
+- **Decision:** bench-sketch value (as P4-07), not adopted; the as-built profile has no frequency or duty default. A
+  drain voltage under 0.3 V is necessary but not sufficient (reset behaviour C11, gate drive C12, motor current and
+  ratings, flyback with the real motor, brown-out). The missing battery sense (P4-10) additionally keeps the motor
+  inhibited in every normal build.
+- **Closure:** Accepted (bench sketch only). C11 remains a **Blocker**.
+
+### P4-17. Button held at power-up on battery
+
+- **Finding:** GPIO8 reads LOW on battery (USB_DET); holding the event button holds GPIO9 LOW. GPIO8 = GPIO9 = 0 is
+  not a valid ESP32-C3 strapping combination, so the board may fail to start (the hand-over describes the USB case:
+  holding the button enters the bootloader).
+- **Closure:** Open (hardware): boot check without USB, once a battery-side supply is approved (P4-03). See also
+  P4-01 ("Boot and strapping"), which records the same strapping combination for download mode.
+
 ## Superseded statements in this repository
 
 | Earlier statement | Where | Status |
@@ -581,6 +675,8 @@ Superseded by P4-01 (the divider changed).
 | USB_DET 68 kΩ / 100 kΩ, 2.976 V | P1 documents, `board_config.h` comment | Superseded by 200 kΩ / 330 kΩ (P4-01) |
 | "MPU6500" as the only motion device; motion configuration written without read-back | sketch, P1 documents | Superseded by `motion_sensor.h` (P4-02) |
 | BLE protocol 1.1 as the current protocol | firmware, reference client 1.1.0, backend | Superseded by 1.2 (code 4); 1.1 vectors kept byte-exact as historical |
+| Perfboard P4 as designed is the current target; `AURALIS_HW_P4`, `xiao_esp32c3_p4`, `perfboard_p4`; I²C GPIO6/7, LED GPIO21, battery sense GPIO2 | firmware, tools, docs up to commit `72ed46a` | Superseded by the as-built profile (P4-10 to P4-14); refused by the build; BLE code 4 refused at admission |
+| BLE protocol 1.2 as the current protocol; firmware 0.6.0; reference client 1.2.0 | firmware, client, backend up to `72ed46a` | Superseded by 1.3 (code 5, `not_fitted`), 0.7.0, 1.3.0; 1.2 vectors kept byte-exact as `ble_protocol_vectors_v1_2_historical.json` |
 
 The superseded P1 design documents (`perfboard-p1-hardware-integration.md`,
 `perfboard-p1-assembly-manual-correction-register.md`) were removed from the working tree; they remain in the Git

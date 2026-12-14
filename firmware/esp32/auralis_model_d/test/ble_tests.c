@@ -83,16 +83,17 @@ static void test_protocol(void) {
     blr_event ev; memset(&ev, 0, sizeof ev);
     CHECK("event_body_size", blr_event_body(body, sizeof body, 1, &ev) == BLP_BODY_EVENT, "size");
     blr_device_info di; memset(&di, 0, sizeof di);
-    di.fw_name = "auralis_model_d"; di.fw_version = "0.6.0"; di.model_config = "D"; di.feature_spec = "stepc-1";
-    di.pin_profile = "perfboard_p4_wiring_confirmed"; di.reset_reason = "power_on"; di.board = "xiao_esp32c3_p4"; di.hw_revision = "perfboard_p4";
+    di.fw_name = "auralis_model_d"; di.fw_version = "0.7.0"; di.model_config = "D"; di.feature_spec = "stepc-1";
+    di.pin_profile = "perfboard_p4_as_built_wiring_confirmed"; di.reset_reason = "power_on"; di.board = "xiao_esp32c3_p4_as_built"; di.hw_revision = "perfboard_p4_as_built";
     bn = blr_info_body(body, sizeof body, &di);
-    CHECK("p4_board_and_revision_codes_are_4_and_retired_codes_kept",
-          BLP_BOARD_CODES == 5 && BLP_PROTO_MINOR == 2 &&
+    CHECK("as_built_board_and_revision_codes_are_5_and_retired_codes_kept",
+          BLP_BOARD_CODES == 6 && BLP_PROTO_MINOR == 3 &&
+          blp_code(BLP_BOARD_NAMES, BLP_BOARD_CODES, "xiao_esp32c3_p4_as_built") == 5 && blp_code(BLP_HW_REVISION_NAMES, BLP_BOARD_CODES, "perfboard_p4_as_built") == 5 &&
           blp_code(BLP_BOARD_NAMES, BLP_BOARD_CODES, "xiao_esp32c3_p4") == 4 && blp_code(BLP_HW_REVISION_NAMES, BLP_BOARD_CODES, "perfboard_p4") == 4 &&
           blp_code(BLP_BOARD_NAMES, BLP_BOARD_CODES, "xiao_esp32c3_p1") == 3 && blp_code(BLP_HW_REVISION_NAMES, BLP_BOARD_CODES, "perfboard_p1") == 3 &&
           blp_code(BLP_BOARD_NAMES, BLP_BOARD_CODES, "xiao_esp32c3_revc") == 2 && blp_code(BLP_HW_REVISION_NAMES, BLP_BOARD_CODES, "rev_c") == 2 &&
           blp_code(BLP_BOARD_NAMES, BLP_BOARD_CODES, "rev_c_pcb") == 0xFF && blp_code(BLP_BOARD_NAMES, BLP_BOARD_CODES, "xiao_esp32c3_p2") == 0xFF &&
-          body[0] == BLP_PROTO_MAJOR && body[1] == 2 && body[25] == 4 && body[26] == 4,
+          body[0] == BLP_PROTO_MAJOR && body[1] == 3 && body[25] == 5 && body[26] == 5,
           "minor %d board %d rev %d", body[1], body[25], body[26]);
     CHECK("device_info_body_within_limit", bn >= BLP_BODY_DEVICE_INFO_MIN && bn + BLP_MSG_OVERHEAD <= BLP_MAX_MESSAGE, "%d", bn);
     blp_command c; uint8_t cm[64];
@@ -897,8 +898,14 @@ static void fill_hw_pair(blr_hw_status *b, dv_hw_status *d, int variant, uint8_t
         b->eda_topology = "fixed_divider"; b->excitation_state = "not_present"; b->excitation_fault = "none"; b->finger_status = "not_present";
         b->usb = "not_sensed"; b->battery_mv = -1; b->battery_state = "not_sensed"; b->actuator_backend = "gpio"; b->actuator_fault = "none";
         b->led_pattern = "not_configured"; b->button_events = -1;
-    } else {              /* P4, every function confirmed (compile-only values) */
-        b->board = "xiao_esp32c3_p4"; b->hw_revision = "perfboard_p4"; b->pin_profile = "perfboard_p4_wiring_confirmed"; b->pins_confirmed = 1;
+    } else if (variant == 2) {   /* DevKit with the GPIO alert output compiled in (AURALIS_ACTUATOR_ENABLED) */
+        b->board = "esp32_devkit"; b->hw_revision = "breadboard_v0.3"; b->pin_profile = "breadboard_schematic_v0.3";
+        b->eda_topology = "fixed_divider"; b->excitation_state = "not_present"; b->excitation_fault = "none"; b->finger_status = "not_present";
+        b->usb = "not_sensed"; b->battery_mv = -1; b->battery_state = "not_sensed"; b->actuator_backend = "gpio"; b->actuator_configured = 1;
+        b->actuator_fault = "none"; b->led_pattern = "not_configured"; b->button_events = -1;
+    } else {              /* P4 as built, every function confirmed (compile-only values); no battery divider fitted, so the
+                             caller passes battery_state "not_fitted", battery_mv -1 and an interlock that is always held */
+        b->board = "xiao_esp32c3_p4_as_built"; b->hw_revision = "perfboard_p4_as_built"; b->pin_profile = "perfboard_p4_as_built_wiring_confirmed"; b->pins_confirmed = 1;
         b->perm_eda_excitation = 1; b->perm_power_sense = 1; b->perm_status_led = 1; b->perm_motor = 1;
         b->eda_topology = "switched"; b->excitation_state = power_inhibit ? "idle" : "wrist"; b->excitation_fault = "none";
         b->excitation_selects = 3; b->excitation_discarded = 17; b->wrist_last_valid = !power_inhibit; b->finger_status = "not_permitted";
@@ -923,8 +930,8 @@ static void emit_status_pair(sim *s, int variant, const char *usb, const char *b
     progress_watchdog pw; pw_init(&pw, PW_CP_ACQUISITION, 500); pw.feeds = 1234; pw.max_gap_ms[0] = 21; pw.max_gap_ms[1] = 252;
     dv_wdt_info dw = { 1, 5, "power_on" }; blr_wdt_info bw; bw.subscribed = 1; bw.timeout_s = 5; bw.reset_reason = "power_on";
     blr_hw_status bh; dv_hw_status dh;
-    uint32_t il = s->rm.power_inhibit ? (uint32_t)PS_R_USB_PRESENT : 0u;
-    if (!strcmp(bstate, "low")) il |= PS_R_BATTERY_LOW;
+    uint32_t il = (s->rm.power_inhibit && !strcmp(usb, "present")) ? (uint32_t)PS_R_USB_PRESENT : 0u;
+    if (!strcmp(bstate, "not_fitted")) il |= PS_R_BATTERY_NOT_FITTED;
     fill_hw_pair(&bh, &dh, variant, s->rm.power_inhibit, il, usb, bstate, mv);
     long wi = s->got || s->last.window_index ? (long)s->last.window_index : -1;
     dv_emit_device_status(&o, &s->rm, &s->ip, &s->am, &pw, &dw, "normal", "live", 0, 0, wi, sm_now(s), &dh);
@@ -945,21 +952,23 @@ static void run_parity(void) {
     emit_status_pair(&s, 0, "not_sensed", "not_sensed", -1, NAN);               /* boot, DevKit */
     sm_step(&s, NULL, NULL); rel_set_startup_complete(&s.rm, &s.ip, sm_now(&s));
     uint32_t seq = 0; int k = 0;
+    /* monitoring states on the DevKit (the as-built P4 cannot monitor: no battery divider, interlock always held) */
     for (int i = 0; i < 4 * 700; i++) {
-        if (i == 4 * 200) emit_status_pair(&s, 1, "absent", "ok", 3912, 31.25f);  /* calibrating */
+        if (i == 4 * 200) emit_status_pair(&s, 2, "not_sensed", "not_sensed", -1, 31.25f);  /* calibrating */
         if (i == 4 * 400) { s.hr = 112; s.scr_every = 5; s.scr_amp = 0.15; }
         if (i == 4 * 520) s.bvp_ok = 0;
         if (i == 4 * 530) s.bvp_ok = 1;
         if (sm_step(&s, NULL, NULL) && (k++ % 7 == 0 || s.last.inference != AURALIS_INFERENCE_VALID || s.last.smoothed_alert)) emit_tm_pair(&s.last, seq);
         if (s.got) seq++;
-        if (i == 4 * 450) emit_status_pair(&s, 1, "absent", "ok", 3900, 31.5f);  /* alert active */
+        if (i == 4 * 450) emit_status_pair(&s, 2, "not_sensed", "not_sensed", -1, 31.5f);  /* alert active */
     }
+    /* as-built P4: held by the interlock in every state (USB present, and battery-only without a battery measurement) */
     rel_set_power_inhibit(&s.rm, &s.ip, 1, sm_now(&s)); sm_step(&s, NULL, NULL);
-    emit_status_pair(&s, 1, "present", "ok", 4100, 31.5f);                      /* USB inserted: interlock */
+    emit_status_pair(&s, 1, "present", "not_fitted", -1, 31.5f);                /* USB present */
     rel_set_power_inhibit(&s.rm, &s.ip, 0, sm_now(&s)); rel_set_power_inhibit(&s.rm, &s.ip, 1, sm_now(&s)); sm_step(&s, NULL, NULL);
-    emit_status_pair(&s, 1, "absent", "low", 3350, NAN);                        /* low battery */
+    emit_status_pair(&s, 1, "absent", "not_fitted", -1, NAN);                   /* battery only, no battery measurement */
     am_dismiss(&s.am, sm_now(&s)); sm_step(&s, NULL, NULL);
-    emit_status_pair(&s, 1, "absent", "low", 3350, NAN);
+    emit_status_pair(&s, 1, "absent", "not_fitted", -1, NAN);
 }
 
 /* ================================================================== golden vectors */
@@ -993,20 +1002,27 @@ static void run_vectors(void) {
     progress_watchdog pw; pw_init(&pw, PW_CP_ACQUISITION, 0);
     blr_wdt_info wd; wd.subscribed = 1; wd.timeout_s = 5; wd.reset_reason = "power_on";
     blr_diag_meas dm; dm.skin_temp_c = 31.25f; dm.supply_v = 3.3f;
-    blr_hw_status hw; dv_hw_status dh; fill_hw_pair(&hw, &dh, 1, 0, 0, "absent", "ok", 3912);
+    blr_hw_status hw; dv_hw_status dh; fill_hw_pair(&hw, &dh, 2, 0, 0, "not_sensed", "not_sensed", -1);
     n = blr_status_body(body, sizeof body, &s.rm, &s.ip, &s.am, &pw, &wd, (long)s.last.window_index, sm_now(&s), &dm, &hw);
     ml = blp_msg_build(m, sizeof m, BLP_T_DEVICE_STATUS, BLP_F_SYNTHETIC, sm_now(&s), body, n);
     {   char e[256]; snprintf(e, sizeof e, "{\"type\": 3, \"reliability_state\": \"calibrating\", \"calibration_valid\": false, \"progress_permille\": %d, "
-                              "\"board\": \"xiao_esp32c3_p4\", \"battery_mv\": 3912, \"skin_temp_c\": 31.25, \"interlock_active\": false}",
+                              "\"board\": \"esp32_devkit\", \"battery_mv\": null, \"skin_temp_c\": 31.25, \"interlock_active\": false}",
                               (int)blr__permille(ip_calibration_progress(&s.ip)));
         vec("status_calibrating", m, ml, e); }
-    /* P4 power interlock (USB present) */
+    /* as-built P4 power interlock (USB present; no battery divider fitted) */
     rel_set_power_inhibit(&s.rm, &s.ip, 1, sm_now(&s)); sm_step(&s, NULL, NULL);
-    fill_hw_pair(&hw, &dh, 1, 1, PS_R_USB_PRESENT, "present", "ok", 4105);
+    fill_hw_pair(&hw, &dh, 1, 1, PS_R_USB_PRESENT | PS_R_BATTERY_NOT_FITTED, "present", "not_fitted", -1);
     n = blr_status_body(body, sizeof body, &s.rm, &s.ip, &s.am, &pw, &wd, (long)s.last.window_index, sm_now(&s), &dm, &hw);
     ml = blp_msg_build(m, sizeof m, BLP_T_DEVICE_STATUS, BLP_F_SYNTHETIC, sm_now(&s), body, n);
-    vec("status_power_interlock", m, ml, "{\"type\": 3, \"interlock_active\": true, \"usb\": \"present\", \"interlock\": [\"usb_present\"], "
-        "\"faults_include\": \"power_interlock\", \"actuator_commanded\": false, \"inhibit_include\": \"power_interlock\"}");
+    vec("status_power_interlock", m, ml, "{\"type\": 3, \"interlock_active\": true, \"usb\": \"present\", \"interlock\": [\"usb_present\", \"battery_not_fitted\"], "
+        "\"board\": \"xiao_esp32c3_p4_as_built\", \"faults_include\": \"power_interlock\", \"actuator_commanded\": false, \"inhibit_include\": \"power_interlock\"}");
+    /* as-built P4 on battery only: still held, because no battery measurement exists (never a substitute voltage) */
+    fill_hw_pair(&hw, &dh, 1, 1, PS_R_BATTERY_NOT_FITTED, "absent", "not_fitted", -1);
+    n = blr_status_body(body, sizeof body, &s.rm, &s.ip, &s.am, &pw, &wd, (long)s.last.window_index, sm_now(&s), &dm, &hw);
+    ml = blp_msg_build(m, sizeof m, BLP_T_DEVICE_STATUS, BLP_F_SYNTHETIC, sm_now(&s), body, n);
+    vec("status_battery_not_fitted", m, ml, "{\"type\": 3, \"interlock_active\": true, \"usb\": \"absent\", \"interlock\": [\"battery_not_fitted\"], "
+        "\"battery_state\": \"not_fitted\", \"battery_mv\": null, \"board\": \"xiao_esp32c3_p4_as_built\", \"faults_include\": \"power_interlock\", "
+        "\"actuator_commanded\": false}");
     /* device faults: latched + sensor fault */
     static reliability_manager rm; static inference_pipeline ip; static alert_manager am;
     ip_config c; ip_default_config(&c); ip_init(&ip, &c);
@@ -1063,10 +1079,10 @@ static void run_vectors(void) {
     blr_device_info di; memset(&di, 0, sizeof di);
     di.security_level = BLP_SEC_LESC_JUST_WORKS_BONDED; di.capabilities = BLP_CAP_INFERENCE | BLP_CAP_DEVICE_STATUS | BLP_CAP_EVENTS | BLP_CAP_CMD_QUERY;
     di.source_digest32 = 0x2dc81df1u; di.model_digest = 0x12345678u; di.boot_id = 0xCAFEF00Du; di.reset_reason = "power_on";
-    di.board = "xiao_esp32c3"; di.hw_revision = "generic"; di.pin_profile = "compile_test"; di.fw_name = "auralis_model_d"; di.fw_version = "0.6.0";
+    di.board = "xiao_esp32c3"; di.hw_revision = "generic"; di.pin_profile = "compile_test"; di.fw_name = "auralis_model_d"; di.fw_version = "0.7.0";
     di.model_config = "D"; di.feature_spec = "stepc-1"; di.window_s = 30; di.step_s = 5; di.status_period_s = 10; di.diag_period_s = 30; di.cal_duration_s = 300;
     n = blr_info_body(body, sizeof body, &di); ml = blp_msg_build(m, sizeof m, BLP_T_DEVICE_INFO, BLP_F_SYNTHETIC, 1500u, body, n);
-    vec("device_info", m, ml, "{\"type\": 1, \"protocol\": \"1.2\", \"board\": \"xiao_esp32c3\", \"fw_version\": \"0.6.0\", \"model_config\": \"D\", "
+    vec("device_info", m, ml, "{\"type\": 1, \"protocol\": \"1.3\", \"board\": \"xiao_esp32c3\", \"fw_version\": \"0.7.0\", \"model_config\": \"D\", "
         "\"window_s\": 30, \"step_s\": 5, \"capabilities_include\": \"inference\", \"cmd_recalibrate\": false}");
     /* unknown / unsupported protocol data */
     uint8_t b0[4] = { 1, 2, 3, 4 };

@@ -1,6 +1,6 @@
 """Device identity as declared in DEVICE_INFO, and the gateway's registered-device view.
 
-Identity limits of protocol v1 (minors 1.0 to 1.2; ble-session-compatibility.md, "Identity limits"):
+Identity limits of protocol v1 (minors 1.0 to 1.3; ble-session-compatibility.md, "Identity limits"):
 
 * DEVICE_INFO carries no device-unique hardware identifier. The gateway binds a device to its bonded BLE peer
   (the identity address the operating system reports for the bond). Two units with identical firmware are
@@ -18,8 +18,15 @@ from pydantic import Field
 from .common import ContractModel, DataOrigin, DeviceId, Hex32, UtcTimestamp
 from .sessions import CompatibilityReport, ConnectionState
 
-Board = Literal["esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc", "xiao_esp32c3_p1", "xiao_esp32c3_p4"]
-HwRevision = Literal["breadboard_v0.3", "generic", "rev_c", "perfboard_p1", "perfboard_p4"]
+Board = Literal[
+    "esp32_devkit",
+    "xiao_esp32c3",
+    "xiao_esp32c3_revc",
+    "xiao_esp32c3_p1",
+    "xiao_esp32c3_p4",
+    "xiao_esp32c3_p4_as_built",
+]
+HwRevision = Literal["breadboard_v0.3", "generic", "rev_c", "perfboard_p1", "perfboard_p4", "perfboard_p4_as_built"]
 CapabilityName = Literal[
     "inference",
     "device_status",

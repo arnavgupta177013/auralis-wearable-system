@@ -7,3 +7,5 @@ software/ml-models/wesad_edge_model/feature_spec.json            text eol=crlf
 #   NOTES.md records the LF-bytes fingerprint of the round 2 compute engine:
 software/ml-models/wesad_edge_model/src/round2_variants.py       text eol=lf
 *.joblib binary
+#   the historical BLE protocol vector files record the LF-bytes SHA-256 of each frozen protocol version:
+firmware/esp32/verification/ble_protocol_vectors_v1_*_historical.json text eol=lf

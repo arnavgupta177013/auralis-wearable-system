@@ -158,7 +158,8 @@
             "xiao_esp32c3",
             "xiao_esp32c3_revc",
             "xiao_esp32c3_p1",
-            "xiao_esp32c3_p4"
+            "xiao_esp32c3_p4",
+            "xiao_esp32c3_p4_as_built"
           ],
           "title": "Board",
           "type": "string"
@@ -246,7 +247,8 @@
             "generic",
             "rev_c",
             "perfboard_p1",
-            "perfboard_p4"
+            "perfboard_p4",
+            "perfboard_p4_as_built"
           ],
           "title": "Hw Revision",
           "type": "string"

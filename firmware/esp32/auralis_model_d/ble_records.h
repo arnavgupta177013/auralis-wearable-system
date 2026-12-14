@@ -57,7 +57,8 @@ static inline uint16_t blr_inference_body(uint8_t *out, uint16_t cap, const aura
 /* ---- DEVICE_STATUS (234..274 bytes) ---- */
 /* Hardware object: same fields and the same string values as the serial device-status record (dv_hw_status in
    device_verification.h), filled by the sketch from the same expressions. Values describe what the firmware
-   configured and commanded; battery_mv is the only measurement (uncalibrated ADC estimate). */
+   configured and commanded; battery_mv is the only measurement (uncalibrated ADC estimate; null when unknown, not
+   sensed or not fitted - never a substitute value). */
 typedef struct {
     const char *board, *hw_revision, *pin_profile;
     uint8_t pins_confirmed;
@@ -145,7 +146,7 @@ static inline uint16_t blr_status_body(uint8_t *out, uint16_t cap, const reliabi
     blp_u8(&w, blp_code(BLP_TOPOLOGY_NAMES, 2, hw->eda_topology)); blp_u8(&w, blp_code(BLP_EXCITATION_NAMES, 4, hw->excitation_state));
     blp_u8(&w, blp_code(BLP_EXC_FAULT_NAMES, 4, hw->excitation_fault)); blp_u8(&w, hw->wrist_last_valid ? 1u : 0u);
     blp_u8(&w, blp_code(BLP_FINGER_NAMES, 3, hw->finger_status)); blp_u8(&w, hw->power_sensed ? 1u : 0u);
-    blp_u8(&w, blp_code(BLP_USB_NAMES, 4, hw->usb)); blp_u8(&w, blp_code(BLP_BATTERY_NAMES, 5, hw->battery_state));
+    blp_u8(&w, blp_code(BLP_USB_NAMES, 4, hw->usb)); blp_u8(&w, blp_code(BLP_BATTERY_NAMES, BLP_BATTERY_CODES, hw->battery_state));
     blp_u8(&w, hw->interlock_active ? 1u : 0u); blp_u8(&w, 0); blp_u16(&w, hw->interlock_raw);
     blp_u16(&w, (hw->battery_mv >= 0 && hw->battery_mv < 0xFFFF) ? (uint32_t)hw->battery_mv : 0xFFFFu); blp_u16(&w, 0);
     blp_u32(&w, hw->interlock_epoch); blp_u32(&w, hw->excitation_selects); blp_u32(&w, hw->excitation_discarded);

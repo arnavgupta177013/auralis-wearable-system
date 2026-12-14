@@ -3,8 +3,9 @@
     python firmware/esp32/tools/firmware_build.py                         # XIAO ESP32-C3, both builds + manifest
     python firmware/esp32/tools/firmware_build.py --mode diagnostic
     python firmware/esp32/tools/firmware_build.py --board esp32_devkit    # legacy breadboard board
-    python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p4     # XIAO ESP32-C3 perfboard P4 profile
-    python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p4 --define AURALIS_P4_WIRING_CONFIRMED=1
+    python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p4_as_built   # the assembled P4 perfboard
+    python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p4_as_built \
+        --define AURALIS_P4_AS_BUILT_WIRING_CONFIRMED=1
                                                      # explicit compile-only override: build/custom/<board>,
                                                      # recorded as "explicit_override" in the manifest
     python firmware/esp32/tools/firmware_build.py --ble                   # BLE communication compiled in (AURALIS_BLE_ENABLED=1)
@@ -16,8 +17,11 @@
 Boards (BOARDS below; each with a fully pinned FQBN, every menu option stated):
   xiao_esp32c3   Seeed Studio XIAO ESP32-C3, perfboard prototype           PRIMARY (default)
   esp32_devkit   generic ESP32 Dev Module, breadboard schematic v0.3       legacy, comparison builds only
-  xiao_esp32c3_p4  XIAO ESP32-C3 perfboard P4 (AURALIS_HW_P4=1; assembly manual rev P4): same FQBN as the XIAO;
-                 every P4 output disabled until its confirmation flag is set (board_config.h)
+  xiao_esp32c3_p4_as_built  XIAO ESP32-C3 perfboard P4 as assembled (AURALIS_HW_P4_AS_BUILT=1; firmware hand-over of
+                 14 Dec 2026): same FQBN as the XIAO; I2C GPIO5/10, LED GPIO2, no battery divider, no finger EDA;
+                 every output disabled until its confirmation flag is set (board_config.h)
+  xiao_esp32c3_p4  RETIRED (as-designed P4 pin map; the assembled board differs): refused with a migration message;
+                 historical builds are reproducible from commit 72ed46a.
   xiao_esp32c3_p1  RETIRED (perfboard P1, replaced by P4): refused with a migration message; historical builds are
                  reproducible from commit 3437875.
   xiao_esp32c3_revc  RETIRED (provisional profile with the superseded EDA topology): refused with a migration
@@ -91,24 +95,31 @@ BOARDS = {
         "actuator_macro": "AURALIS_DEVKIT_ACTUATOR_CONFIRMED",
     },
 }
-BOARDS["xiao_esp32c3_p4"] = {
+BOARDS["xiao_esp32c3_p4_as_built"] = {
     **BOARDS["xiao_esp32c3"],
-    "label": "Seeed Studio XIAO ESP32-C3, perfboard P4 profile",
-    "role": "current prototype (perfboard assembly manual rev P4, 12 Dec 2026; assembled board not physically confirmed)",
-    "board_defines": ["AURALIS_HW_P4=1"],
-    "actuator_macro": "AURALIS_P4_MOTOR_CONFIRMED",
+    "label": "Seeed Studio XIAO ESP32-C3, perfboard P4 as built",
+    "role": ("current prototype (P4 circuit, assembly manual rev P4; pin map and capabilities as reported in the "
+             "firmware hand-over of 14 Dec 2026; not independently verified)"),
+    "board_defines": ["AURALIS_HW_P4_AS_BUILT=1"],
+    "actuator_macro": "AURALIS_P4_AS_BUILT_MOTOR_CONFIRMED",
 }
 # Board ids that are no longer built. No alias: a retired id is refused, never silently mapped to another profile.
 RETIRED_BOARDS = {
     "xiao_esp32c3_revc": ("the provisional 'Rev C perfboard' profile is retired: it assumed the superseded EDA topology "
-                          "(EXC-330k-node-skin-100k-RET). Build the P4 perfboard with --board xiao_esp32c3_p4 "
-                          "(AURALIS_P4_* confirmation flags; earlier AURALIS_REVC_* confirmations do not carry over). "
+                          "(EXC-330k-node-skin-100k-RET). Build the assembled perfboard with --board "
+                          "xiao_esp32c3_p4_as_built (AURALIS_P4_AS_BUILT_* confirmation flags; earlier AURALIS_REVC_* "
+                          "confirmations do not carry over). "
                           "Historical artifacts: check out commit 54f14a0. 'Rev C' now names the future custom PCB, "
                           "which has no firmware profile."),
     "xiao_esp32c3_p1": ("the perfboard P1 profile is retired: perfboard P4 replaced it (assembly manual rev P4: USB_DET "
-                        "divider 200k / 330k, MPU6500 or MPU6050 module). Build with --board xiao_esp32c3_p4 "
-                        "(AURALIS_P4_* confirmation flags; AURALIS_P1_* confirmations do not carry over and are refused "
-                        "by board_config.h). Historical P1 artifacts: check out commit 3437875."),
+                        "divider 200k / 330k, MPU6500 or MPU6050 module). Build with --board xiao_esp32c3_p4_as_built "
+                        "(AURALIS_P4_AS_BUILT_* confirmation flags; AURALIS_P1_* confirmations do not carry over and are "
+                        "refused by board_config.h). Historical P1 artifacts: check out commit 3437875."),
+    "xiao_esp32c3_p4": ("the as-designed P4 profile is retired: the assembled board differs from the P4 manual's pin map "
+                        "(I2C on GPIO5 / GPIO10, status LED on GPIO2, no battery-voltage divider, no finger EDA; "
+                        "GPIO6, GPIO7 and GPIO21 unusable on its XIAO). Build with --board xiao_esp32c3_p4_as_built "
+                        "(AURALIS_P4_AS_BUILT_* confirmation flags; AURALIS_P4_* confirmations do not carry over and are "
+                        "refused by board_config.h). Historical P4 artifacts: check out commit 72ed46a."),
 }
 DEFAULT_BOARD = "xiao_esp32c3"
 DEFINE_RE = re.compile(r"^AURALIS_[A-Z0-9_]+=-?\d+$")
@@ -177,12 +188,13 @@ auralis_probe enabled 0
 #endif
 auralis_probe AURALIS_XIAO AURALIS_XIAO_ACTUATOR_CONFIRMED
 auralis_probe AURALIS_DEVKIT AURALIS_DEVKIT_ACTUATOR_CONFIRMED
-auralis_probe AURALIS_P4_MOTOR AURALIS_P4_MOTOR_CONFIRMED
+auralis_probe AURALIS_P4_AS_BUILT_MOTOR AURALIS_P4_AS_BUILT_MOTOR_CONFIRMED
 """
 
 # Hardware functions and effective permissions as the firmware is compiled (labels are not macros).
 HARDWARE_PROBE = """#include "board_config.h"
-auralis_hw hw_p4 AURALIS_HW_P4
+auralis_hw p4_family AURALIS_P4_FAMILY
+auralis_hw battery_not_fitted AURALIS_BATTERY_SENSE_NOT_FITTED
 auralis_hw eda_switched AURALIS_EDA_SWITCHED
 auralis_hw wiring_confirmed AURALIS_PINS_CONFIRMED
 auralis_hw eda_excitation AURALIS_P4_EXCITATION_PERMITTED
@@ -190,8 +202,8 @@ auralis_hw finger_eda AURALIS_P4_FINGER_PERMITTED
 auralis_hw power_sense AURALIS_P4_POWER_SENSE
 auralis_hw bench_only AURALIS_P4_BENCH_ONLY
 auralis_hw actuator_pwm AURALIS_ACTUATOR_PWM
-auralis_hw motor_pwm_hz AURALIS_P4_MOTOR_PWM_HZ
-auralis_hw motor_duty_permille AURALIS_P4_MOTOR_DUTY_PERMILLE
+auralis_hw motor_pwm_hz AURALIS_MOTOR_PWM_HZ
+auralis_hw motor_duty_permille AURALIS_MOTOR_DUTY_PERMILLE
 auralis_hw pin_eda_exc_w AURALIS_PIN_EDA_EXC_W
 auralis_hw pin_eda_ret_w AURALIS_PIN_EDA_RET_W
 auralis_hw pin_eda_exc_f AURALIS_PIN_EDA_EXC_F
@@ -205,7 +217,7 @@ auralis_hw_s hw_revision AURALIS_HW_REVISION
 """
 HW_INT_RE = re.compile(r"^\s*auralis_hw\s+(\w+)\s+\(*\s*(-?\d+)\s*\)*\s*$", re.M)
 HW_STR_RE = re.compile(r'^\s*auralis_hw_s\s+(\w+)\s+"([^"]*)"\s*$', re.M)
-HW_KEYS = ("hw_p4", "eda_switched", "wiring_confirmed", "eda_excitation", "finger_eda", "power_sense", "bench_only",
+HW_KEYS = ("p4_family", "battery_not_fitted", "eda_switched", "wiring_confirmed", "eda_excitation", "finger_eda", "power_sense", "bench_only",
            "actuator_pwm", "motor_pwm_hz", "motor_duty_permille", "pin_eda_exc_w", "pin_eda_ret_w", "pin_eda_exc_f",
            "pin_eda_ret_f", "pin_vbat", "pin_usb_det", "pin_status_led", "pin_button", "pin_alert")
 
@@ -251,7 +263,12 @@ def parse_hardware_probe(text: str, overrides=()) -> dict:
     pin = lambda k: ints[k] if ints[k] >= 0 else None
     return {
         "hw_revision": strs["hw_revision"], "eda_topology": "switched" if ints["eda_switched"] else "fixed_divider",
-        "p4_profile": bool(ints["hw_p4"]),
+        "p4_family_profile": bool(ints["p4_family"]),
+        "battery_voltage_sense": ("not fitted: no battery divider on this board; battery voltage, percentage and the "
+                                  "battery-only interlock condition are unavailable (monitoring, normal-build "
+                                  "excitation and motor operation stay inhibited at run time)"
+                                  if ints["battery_not_fitted"] else
+                                  "fitted" if ints["pin_vbat"] >= 0 else "not sensed (no power sensing configured)"),
         "eda_conversion": ("series_sense (EXC-100k-skin-node-330k-RET; R_skin = 330k*(Vref-V)/V - 100k)"
                            if ints["eda_switched"] else "fixed_divider (3V3-330k-node-skin-GND)"),
         "permissions": {"pin_map_confirmed": bool(ints["wiring_confirmed"]), "eda_excitation": bool(ints["eda_excitation"]),
@@ -263,11 +280,16 @@ def parse_hardware_probe(text: str, overrides=()) -> dict:
         "motor_pwm": ({"frequency_hz": ints["motor_pwm_hz"], "duty_permille": ints["motor_duty_permille"],
                        "source": "compile_only_override" if overrides else "board_config.h",
                        "status": motor_pwm_status(bool(overrides)),
-                       "physical_verification": "not performed", "authorisation": NOT_ESTABLISHED}
+                       "physical_verification": "not performed", "authorisation": NOT_ESTABLISHED,
+                       **({"runtime_limitation": "battery voltage not fitted: the battery-only interlock can never be "
+                           "satisfied, so the firmware never commands the motor on this board"}
+                          if ints["battery_not_fitted"] else {})}
                       if ints["actuator_pwm"] and ints["pin_alert"] >= 0 else None),
-        "finger_eda_acquisition": "disabled (acquisition budget; see the P4 perfboard integration document)",
+        "finger_eda_acquisition": ("not available (as-built board: the finger pins carry the I2C bus)"
+                                   if ints["battery_not_fitted"] and ints["eda_switched"] else
+                                   "disabled (acquisition budget; see the P4 perfboard integration document)"),
         "basis": "compile-time configuration",
-        "physical_verification": "not performed by this tool (hardware validation guide, P4 perfboard section)",
+        "physical_verification": "not performed by this tool (hardware validation guide, as-built P4 perfboard section)",
     }
 
 

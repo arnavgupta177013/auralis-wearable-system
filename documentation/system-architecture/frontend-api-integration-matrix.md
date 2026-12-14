@@ -15,14 +15,16 @@ from raw records or decides compatibility.
 **Product wording rules.** These apply to every screen and are not optional styling. AURALIS indicates
 *stress-like physiological patterns resembling a laboratory stressor response*. It does not detect panic attacks,
 anxiety disorders or any clinical condition. The score is an uncalibrated logit: show the decision state, never a
-percentage or "stress level %". Missing or withheld data is shown as missing, never as calm. The wearable's own
+percentage or "stress level %". Missing or withheld data is shown as missing, never as calm. A capability the device does not have (for example
+battery voltage on the as-built P4 perfboard, `not_fitted`) is shown as "not available on this device", never as
+zero, full, healthy or validated. The wearable's own
 vibration alert and the application's notifications are different things (section 2.9).
 
 ## 1. Classification and abbreviations
 
 | class | meaning |
 |---|---|
-| **P4** | supported by current P4 contracts: the device provides the data and the contract defines it |
+| **P4** | supported by current P4 contracts (the as-built P4 perfboard, BLE protocol 1.3): the device provides the data and the contract defines it |
 | **BE** | requires backend implementation (every planned operation; nothing beyond health is served yet) |
 | **FE** | frontend-only implementation |
 | **FW** | requires an additional firmware capability (not available on P4) |
@@ -58,7 +60,7 @@ milestone, and the verification that must pass before the feature counts as done
 
 | feature | class | operations | data fields | realtime | scope | loading / empty | errors / recovery | offline / stale | sim | firmware dependency | milestone | verification |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| battery information | P4 · BE · PV | `get_device_health` | `battery_mv_uncalibrated` (mV, nullable), `status.hardware.power.battery_state` (`ok`/`low`/`unknown`/`not_sensed`/`recovering`), `usb` | `device_status` | read | null → "battery not measured" (never 0 %, never a percentage) | - | stale badge after 2 × status period | S09 | power sensing on P4 (exists, uncalibrated) | GW, PHY | battery reading calibration against a meter (PHY); no percentage anywhere (review) |
+| battery information | P4 · BE · PV | `get_device_health` | `battery_mv_uncalibrated` (mV, nullable), `status.hardware.power.battery_state` (`ok`/`low`/`unknown`/`not_sensed`/`recovering`/`not_fitted`), `usb` | `device_status` | read | null → "battery not measured" (never 0 %, never a percentage); `not_fitted` (as-built P4 perfboard: no battery divider) → "Battery voltage: not available on this device", never 0 %, 0 V, full, healthy, a battery-level icon or a validated value, and with it the interlock reason `battery_not_fitted` → "monitoring unavailable on this device"; `unknown` (temporary) → "battery reading unavailable" | - | stale badge after 2 × status period | S09 | power sensing on P4 (exists, uncalibrated) | GW, PHY | battery reading calibration against a meter (PHY); no percentage anywhere (review) |
 | firmware version | P4 · BE | `get_device` | `last_device_info.fw_name`, `fw_version`, `source_digest32`, `build` | `compatibility_assessed` | read | - | `build_identity_unknown` warning → "unofficial build" note | last known with time | S01 | none | GW | display test |
 | hardware revision | P4 · BE | `get_device` | `last_device_info.board`, `hw_revision`, `pin_profile`; `hardware_line` | - | read | - | `pin_profile_provisional` → "wiring not confirmed" | - | S01 | none | GW | display test |
 | protocol version | P4 · BE | `get_device` | `protocol_major`, `protocol_minor` | - | read | - | `legacy_protocol_minor` note | - | S01 | none | GW | display test |
@@ -151,7 +153,7 @@ preferences do not change it.
 | application-level events | P4 · BE | `list_notifications`, `acknowledge_notification` | `AppNotification.kind`, `code`, `severity` (`info`/`attention`), `created_at`, `acknowledged_at` | `sync_changed` (planned notification event: added with the API milestone) | read; write (ack) | empty → nothing | - | cached | - | none | APP | - |
 | connection and recovery | P4 · BE | same | `kind = connection` | `connection_state_changed` | read | - | - | - | S15, S16 | none | APP | - |
 | calibration and signal quality | P4 · BE | same | `kind = calibration`, `signal_quality` | `device_event` | read | - | - | - | S04, S08 | none | APP | - |
-| battery and device health | P4 · BE · PV | same | `kind = device_health` | `device_status` | read | - | - | - | S09, S10 | uncalibrated battery | APP, PHY | low-battery threshold needs measurement (PHY) |
+| battery and device health | P4 · BE · PV | same | `kind = device_health` | `device_status` | read | - | - | - | S09, S10 | uncalibrated battery; none on the as-built P4 perfboard (`not_fitted`: never a battery notification) | APP, PHY | low-battery threshold needs measurement (PHY) |
 | stress-related events | P4 · BE | same | `kind = model_alert`, `severity = info` | `device_event` (`alert_state`) | read | - | wording: "the wearable signalled a pattern resembling a laboratory stressor response" | - | S06 | none | APP | wording review; severity never above `attention` |
 | wearable alert behaviour | P4 (device) · PV | read-only: `get_live_snapshot` | `status.alert.*` | `device_status` | read | - | **no control** | - | S11 | motor safety blocker active; actuator disabled by default | PHY | separate approval; not a software feature |
 
@@ -234,7 +236,7 @@ $env:AURALIS_BACKEND_PROFILE = "simulator"   # planned setting: this release ref
 |---|---|---|---|
 | S01 | `normal_session` | advertise, connect, P4 DEVICE_INFO, SESSION_START, 30 min of windows and status | `streaming`; records admitted with origin `simulated` |
 | S02 | `pairing_failure` | the simulated transport reports a pairing/encryption failure before DATA subscription | `connecting → disconnected` with reason; no records |
-| S03 | `incompatible_device` | DEVICE_INFO with a retired, unknown or mismatched identity (variants: Rev C code 2, protocol 1.2, model digest ≠ Model D, missing GATT DATA) | `incompatible` with the expected finding; nothing admitted |
+| S03 | `incompatible_device` | DEVICE_INFO with a retired, unknown or mismatched identity (variants: Rev C code 2, as-designed P4 code 4, protocol 1.2, model digest ≠ Model D, missing GATT DATA) | `incompatible` with the expected finding; nothing admitted |
 | S04 | `calibration` | warm-up, calibration progress, accepted and (variant) rejected calibration with flags | calibration states and events |
 | S05 | `valid_non_alert` | valid windows with `smoothed_alert = false` | valid windows; analytics denominators |
 | S06 | `valid_model_alert` | valid windows crossing OP1 with 4-of-5 smoothing true | alert episode in analytics; `model_alert` notification |

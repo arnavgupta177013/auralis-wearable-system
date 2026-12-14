@@ -30,7 +30,7 @@ refused in code, and no setting enables it, until authentication is implemented 
 
 ```mermaid
 flowchart LR
-    subgraph device["Wearable (P4 perfboard, protocol v1.2)"]
+    subgraph device["Wearable (P4 perfboard as built, protocol v1.3)"]
         FW["Model D pipeline\n+ BLE peripheral"]
     end
     subgraph backend["auralis_backend (one process)"]

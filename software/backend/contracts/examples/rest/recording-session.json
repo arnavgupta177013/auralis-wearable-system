@@ -15,14 +15,14 @@
     }
   },
   "device_id": "dev_0000000000examplep4dev",
-  "firmware_version": "0.6.0",
+  "firmware_version": "0.7.0",
   "first_received_at": "2026-12-01T09:00:00Z",
-  "hardware_line": "perfboard_p4",
+  "hardware_line": "perfboard_p4_as_built",
   "last_received_at": "2026-12-01T09:12:00Z",
   "local_utc_offset_minutes": null,
   "model_identity": "D/stepc-1/f52d357a",
   "open": true,
   "origin": "simulated",
-  "protocol_version": "1.2",
+  "protocol_version": "1.3",
   "session_id": "ses_0000000000examplesession"
 }

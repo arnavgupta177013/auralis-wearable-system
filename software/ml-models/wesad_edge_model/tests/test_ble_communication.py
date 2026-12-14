@@ -47,8 +47,12 @@ VECTORS = REPO / "firmware" / "esp32" / "verification" / "ble_protocol_vectors_v
 VECTORS_1_0 = REPO / "firmware" / "esp32" / "verification" / "ble_protocol_vectors_v1_0_historical.json"
 # Byte-exact copy of the protocol 1.1 vectors (firmware 0.5.0, retired perfboard P1 profile): never regenerated.
 VECTORS_1_1 = REPO / "firmware" / "esp32" / "verification" / "ble_protocol_vectors_v1_1_historical.json"
+# Byte-exact copy of the protocol 1.2 vectors (firmware 0.6.0, retired as-designed P4 pin map): never regenerated.
+VECTORS_1_2 = REPO / "firmware" / "esp32" / "verification" / "ble_protocol_vectors_v1_2_historical.json"
+# LF bytes (pinned by .gitattributes, so that the digests verify under any core.autocrlf setting)
 HISTORICAL_SHA256 = {VECTORS_1_0: "63deae7e1a30da774714e4ad17970e6ffad9bce1f7fd5519f2384bde891a4928",
-                     VECTORS_1_1: "08e9ad3849d5c945074e228fabf56d2f6c68a02a2e468761b6f4bacec352517b"}
+                     VECTORS_1_1: "08e9ad3849d5c945074e228fabf56d2f6c68a02a2e468761b6f4bacec352517b",
+                     VECTORS_1_2: "bea3a4e93f780bc766a4deeb296ba9facfc4b40cfbd424354ab861cfe68354bc"}
 REGISTRY = REPO / "documentation" / "system-architecture" / "telemetry" / "ble-gatt-registry-v1.json"
 TM_SCHEMA = REPO / "documentation" / "system-architecture" / "telemetry" / "telemetry-v1.schema.json"
 DS_SCHEMA = REPO / "documentation" / "system-architecture" / "telemetry" / "device-status-v1.schema.json"
@@ -200,24 +204,58 @@ class BleGoldenVectors(unittest.TestCase):
         self.assertEqual((m.major, m.minor), (1, 1))
         self.assertEqual(P.decode(m)["hardware"]["board"], "xiao_esp32c3_p1")
 
+    def test_protocol_1_2_records_still_decode(self):
+        """Backward compatibility: every 1.2 vector (as-designed P4 pin map, firmware 0.6.0) decodes exactly as before.
+        Decoding is not admission: the backend refuses the retired code 4 identity (retired_hardware_profile)."""
+        doc = json.loads(VECTORS_1_2.read_text(encoding="utf-8"))
+        self.assertEqual(doc["protocol_version"], "1.2")
+        for v in doc["vectors"]:
+            with self.subTest(vector=v["name"]):
+                self.assertEqual(check_vector(v), [])
+        status = next(v for v in doc["vectors"] if v["name"] == "status_calibrating")
+        self.assertEqual(status["expect"]["board"], "xiao_esp32c3_p4")
+        m = P.parse_message(bytes.fromhex(status["hex"]))
+        self.assertEqual((m.major, m.minor), (1, 2))
+        d = P.decode(m)
+        self.assertEqual((d["hardware"]["board"], d["hardware"]["power"]["battery_state"]), ("xiao_esp32c3_p4", "ok"))
+
     def test_historical_vector_files_are_byte_exact(self):
         import hashlib
         for path, digest in HISTORICAL_SHA256.items():
             with self.subTest(path.name):
                 self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest)
 
-    def test_p4_codes_are_new_and_old_codes_unchanged(self):
-        self.assertEqual((P.PROTO_MAJOR, P.PROTO_MINOR), (1, 2))
-        self.assertEqual(P.BOARD[:4], ["esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc", "xiao_esp32c3_p1"])
-        self.assertEqual(P.HW_REVISION[:4], ["breadboard_v0.3", "generic", "rev_c", "perfboard_p1"])
-        self.assertEqual((P.BOARD.index("xiao_esp32c3_p4"), P.HW_REVISION.index("perfboard_p4")), (4, 4))
-        self.assertEqual((len(P.BOARD), len(P.HW_REVISION)), (5, 5))
+    def test_as_built_codes_are_new_and_old_codes_unchanged(self):
+        self.assertEqual((P.PROTO_MAJOR, P.PROTO_MINOR), (1, 3))
+        self.assertEqual(P.BOARD[:5], ["esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc", "xiao_esp32c3_p1", "xiao_esp32c3_p4"])
+        self.assertEqual(P.HW_REVISION[:5], ["breadboard_v0.3", "generic", "rev_c", "perfboard_p1", "perfboard_p4"])
+        self.assertEqual((P.BOARD.index("xiao_esp32c3_p4_as_built"), P.HW_REVISION.index("perfboard_p4_as_built")), (5, 5))
+        self.assertEqual((len(P.BOARD), len(P.HW_REVISION)), (6, 6))
+        # battery and interlock tables: additive only (existing codes and bits keep their meaning)
+        self.assertEqual(P.BATTERY, ["not_sensed", "unknown", "ok", "low", "recovering", "not_fitted"])
+        self.assertEqual(P.INTERLOCK, ["not_sensed", "usb_present", "usb_unknown", "usb_settling", "battery_unknown",
+                                       "battery_low", "battery_not_fitted"])
         doc = json.loads(VECTORS.read_text(encoding="utf-8"))
-        self.assertEqual(doc["protocol_version"], "1.2")
+        self.assertEqual(doc["protocol_version"], "1.3")
         boards = {v["expect"].get("board") for v in doc["vectors"]}
-        self.assertIn("xiao_esp32c3_p4", boards)
-        self.assertNotIn("xiao_esp32c3_p1", boards)
-        self.assertNotIn("xiao_esp32c3_revc", boards)
+        self.assertIn("xiao_esp32c3_p4_as_built", boards)
+        for retired in ("xiao_esp32c3_p4", "xiao_esp32c3_p1", "xiao_esp32c3_revc"):
+            self.assertNotIn(retired, boards)
+
+    def test_as_built_status_reports_battery_not_fitted_never_a_value(self):
+        """The as-built board has no battery divider: battery_mv is null (never 0 or a substitute), the state is
+        not_fitted (not unknown, not low) and the interlock is held with the battery_not_fitted reason."""
+        for name in ("status_power_interlock", "status_battery_not_fitted"):
+            with self.subTest(vector=name):
+                d = P.decode(self._vector(name))
+                pw = d["hardware"]["power"]
+                self.assertEqual(d["hardware"]["board"], "xiao_esp32c3_p4_as_built")
+                self.assertIsNone(pw["battery_mv"])
+                self.assertEqual(pw["battery_state"], "not_fitted")
+                self.assertIn("battery_not_fitted", pw["interlock"])
+                self.assertNotIn("battery_unknown", pw["interlock"])
+                self.assertNotIn("battery_low", pw["interlock"])
+                self.assertTrue(pw["interlock_active"])
 
     # ---- version compatibility matrix (documented in ble-communication-protocol.md, section 5)
     def _vector(self, name, path=VECTORS):
@@ -232,40 +270,56 @@ class BleGoldenVectors(unittest.TestCase):
         return P.parse_message(P.build_message(m.type, bytes(body), m.t_ms, m.flags, minor=m.minor))
 
     def test_historical_1_0_client_rejects_later_identity_explicitly(self):
-        """A 1.0 client (code tables of length 3) reading P1 or P4 firmware: an explicit ProtocolError naming the unknown
-        code, never a misidentified board; records without an identity code still decode."""
+        """A 1.0 client (code tables of length 3) reading P1, P4 or as-built P4 firmware: an explicit ProtocolError naming
+        the unknown code, never a misidentified board; records without an identity code still decode."""
         from unittest import mock
         with mock.patch.object(P, "BOARD", P.BOARD[:3]), mock.patch.object(P, "HW_REVISION", P.HW_REVISION[:3]):
-            for name, m, code in (("status_calibrating_p4", self._vector("status_calibrating"), 4),
+            for name, m, code in (("status_power_interlock_as_built", self._vector("status_power_interlock"), 5),
                                   ("device_info_p1", self._device_info_with(3, 3), 3),
-                                  ("device_info_p4", self._device_info_with(4, 4), 4)):
+                                  ("device_info_p4", self._device_info_with(4, 4), 4),
+                                  ("device_info_as_built", self._device_info_with(5, 5), 5)):
                 with self.subTest(record=name):
                     with self.assertRaises(P.ProtocolError) as cm:
                         P.decode(m)
                     self.assertIn(f"code {code} unknown", str(cm.exception))
-            identity = {"device_info", "status_calibrating", "status_power_interlock", "status_faults_latched",
-                        "status_maximum_size"}
+            identity = {"device_info", "status_calibrating", "status_power_interlock", "status_battery_not_fitted",
+                        "status_faults_latched", "status_maximum_size"}
             for v in json.loads(VECTORS.read_text(encoding="utf-8"))["vectors"]:
                 if v["name"] in identity or "error" in v["expect"]:
                     continue
                 with self.subTest(unaffected=v["name"]):
                     self.assertEqual(check_vector(v), [])
 
-    def test_historical_1_1_client_rejects_p4_identity_explicitly(self):
-        """A 1.1 client (code tables of length 4) reading P4 firmware: an explicit ProtocolError naming code 4, never a
-        misidentified board (in particular never 'xiao_esp32c3_p1'); records without an identity code still decode."""
+    def test_historical_1_1_client_rejects_later_identity_explicitly(self):
+        """A 1.1 client (code tables of length 4) reading P4 or as-built P4 firmware: an explicit ProtocolError naming
+        the unknown code, never a misidentified board (in particular never 'xiao_esp32c3_p1')."""
         from unittest import mock
         with mock.patch.object(P, "BOARD", P.BOARD[:4]), mock.patch.object(P, "HW_REVISION", P.HW_REVISION[:4]):
-            for name, m in (("status_calibrating", self._vector("status_calibrating")),
-                            ("device_info_p4", self._device_info_with(4, 4))):
+            for name, m, code in (("device_info_p4", self._device_info_with(4, 4), 4),
+                                  ("device_info_as_built", self._device_info_with(5, 5), 5),
+                                  ("status_power_interlock_as_built", self._vector("status_power_interlock"), 5)):
                 with self.subTest(record=name):
                     with self.assertRaises(P.ProtocolError) as cm:
                         P.decode(m)
-                    self.assertIn("code 4 unknown", str(cm.exception))
+                    self.assertIn(f"code {code} unknown", str(cm.exception))
+
+    def test_historical_1_2_client_rejects_as_built_identity_explicitly(self):
+        """A 1.2 client (identity tables of length 5, battery table of length 5) reading as-built firmware: an explicit
+        ProtocolError naming code 5, never the as-designed 'xiao_esp32c3_p4' and never a battery value."""
+        from unittest import mock
+        with mock.patch.object(P, "BOARD", P.BOARD[:5]), mock.patch.object(P, "HW_REVISION", P.HW_REVISION[:5]), \
+                mock.patch.object(P, "BATTERY", P.BATTERY[:5]), mock.patch.object(P, "INTERLOCK", P.INTERLOCK[:6]):
+            for name, m in (("device_info_as_built", self._device_info_with(5, 5)),
+                            ("status_power_interlock", self._vector("status_power_interlock")),
+                            ("status_battery_not_fitted", self._vector("status_battery_not_fitted"))):
+                with self.subTest(record=name):
+                    with self.assertRaises(P.ProtocolError) as cm:
+                        P.decode(m)
+                    self.assertIn("code 5 unknown", str(cm.exception))
 
     def test_unknown_identity_code_is_rejected_not_guessed(self):
-        """1.2 client, a future code 5 for the board or the hardware revision: explicit error, no fallback name."""
-        for board, rev in ((5, 4), (4, 5), (5, 5), (255, 4)):
+        """1.3 client, a future code 6 for the board or the hardware revision: explicit error, no fallback name."""
+        for board, rev in ((6, 5), (5, 6), (6, 6), (255, 5)):
             with self.subTest(board=board, hw_revision=rev):
                 with self.assertRaises(P.ProtocolError) as cm:
                     P.decode(self._device_info_with(board, rev))
@@ -278,6 +332,8 @@ class BleGoldenVectors(unittest.TestCase):
         self.assertEqual((d["board"], d["hw_revision"]), ("xiao_esp32c3_p1", "perfboard_p1"))
         d = P.decode(self._device_info_with(4, 4))
         self.assertEqual((d["board"], d["hw_revision"]), ("xiao_esp32c3_p4", "perfboard_p4"))
+        d = P.decode(self._device_info_with(5, 5))
+        self.assertEqual((d["board"], d["hw_revision"]), ("xiao_esp32c3_p4_as_built", "perfboard_p4_as_built"))
 
     def test_every_valid_device_vector_is_synthetic(self):
         for v in json.loads(VECTORS.read_text(encoding="utf-8"))["vectors"]:
@@ -642,7 +698,7 @@ class BleBuildTool(unittest.TestCase):
     def test_ble_builds_have_their_own_folder(self):
         self.assertEqual(self.fb.build_dir("xiao_esp32c3", "normal", ble=True).parent.name, "xiao_esp32c3-ble")
         self.assertEqual(self.fb.build_dir("xiao_esp32c3", "normal").parent.name, "xiao_esp32c3")
-        self.assertEqual(self.fb.build_dir("xiao_esp32c3_p4", "diagnostic", True, True).parent.parent.name, "custom")
+        self.assertEqual(self.fb.build_dir("xiao_esp32c3_p4_as_built", "diagnostic", True, True).parent.parent.name, "custom")
         cmd = self.fb.upload_command("arduino-cli", None, "xiao_esp32c3", "normal", "COM9", ble=True)
         self.assertIn(str(self.fb.build_dir("xiao_esp32c3", "normal", ble=True)), cmd)
 

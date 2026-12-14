@@ -358,7 +358,46 @@ The boot line shows `Board esp32_devkit`, `alert output held LOW (diagnostic bui
    python firmware/esp32/tools/firmware_build.py --board esp32_devkit --clean
    ```
 
+## Perfboard P4 as built (current target)
+
+The assembled board (firmware hand-over of 14 Dec 2026) differs from the P4 manual's pin map. Design and decisions:
+`documentation/system-architecture/perfboard-p4-as-built-hardware-reconciliation.md`; register items P4-10 to P4-17.
+The steps of the next section ("Perfboard P4") still apply, with these substitutions. Every rule of that section
+applies unchanged, and every result is **NOT RUN** until it has been run on the assembled board.
+
+| What | As built (use this) | Replaces |
+|---|---|---|
+| build | `python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p4_as_built --clean` (and `--ble`) | `--board xiao_esp32c3_p4` (refused, exit 2) |
+| evidence manifest | `firmware/esp32/build/xiao_esp32c3_p4_as_built/build_manifest.json` | `.../xiao_esp32c3_p4/...` |
+| flags in `board_config.h` | `AURALIS_P4_AS_BUILT_WIRING_CONFIRMED`, `_USB_DETECT_CONFIRMED`, `_STATUS_LED_CONFIRMED`, `_EDA_EXCITATION_CONFIRMED`, `_BENCH_EXCITATION`, `_MOTOR_CONFIRMED`, `_MOTOR_PWM_HZ`, `_MOTOR_DUTY_PERMILLE` | `AURALIS_P4_*` (compile error); `_POWER_SENSE_CONFIRMED` and `_FINGER_EDA_CONFIRMED` do not exist on this board (compile error) |
+| boot identity | `hw_revision perfboard_p4_as_built`, profile `perfboard_p4_as_built_provisional`, `hardware.board xiao_esp32c3_p4_as_built` | `perfboard_p4`, `perfboard_p4_provisional` |
+| I²C | GPIO5 (SDA, D3), GPIO10 (SCL, D10) | GPIO6 / GPIO7 |
+| status LED | GPIO2 (D0), active HIGH, 290 Ω reported | GPIO21 |
+| unusable pads | GPIO6, GPIO7 (reported stuck at 3.3 V), GPIO21 (reported stuck at 0 V): never driven; measure only | - |
+| battery sense | **not fitted**: `battery_state not_fitted`, `battery_mv` null, interlock reason `battery_not_fitted` in every record; the interlock never releases, so monitoring never starts and normal-build excitation never runs | GPIO2 divider; step P4-P3 does not apply |
+| finger EDA | not available (GPIO5 / GPIO10 are the bus) | Stage 9 |
+
+Additional as-built checks (record each; none is a validation):
+
+- **AB-0 pin map** (unpowered): continuity for every row above; R5/R6 of the finger network disconnected from GPIO5
+  and GPIO10 (P4-13); nothing connected to GPIO6, 7 or 21.
+- **AB-1 default build**: expected at boot `POWER INTERLOCK (startup): monitoring and EDA excitation held [not_sensed, usb_unknown, battery_not_fitted]`; `u`:
+  `battery_state not_fitted`, `battery_mv null`, every permission false, `interlock_active true`. During reset and
+  boot, measure GPIO2 (LED fitted: P4-12), GPIO8, GPIO9, GPIO20 (motor gate, C11) and GPIO21; record the 3V3 current
+  during the boot log (GPIO21 fault loading, P4-11).
+- **AB-P strapping** (replaces P4-P2): boot on USB with the button released and held. Boots without USB (GPIO8 LOW;
+  with the button held GPIO8 = GPIO9 = 0, P4-17) need a battery-side supply: only with a current-limited bench supply
+  in place of the cell and the hardware owner's approval (the cell stays disconnected, P4-03).
+- **AB-E EDA** (P4-E with the as-built flags): the hand-over's reading (1 MΩ: A0 0.770 V, A3 3.294 V, 981.7 kΩ) is
+  one data point; run the full sweep. `_BENCH_EXCITATION` is the only configuration that excites the electrodes on
+  this board, diagnostic build, resistor fixtures only.
+- **AB-T NTC** (temperature is not a model input): procedure in the reconciliation document, section 8.
+- **AB-M motor**: blocked (C11, P4-16) and inhibited by the missing battery sense (P4-10) in every normal build. The
+  hand-over's 20 kHz / 8-bit and "drain < 0.3 V" are bench-sketch values, not approval.
+
 ## Perfboard P4 (XIAO ESP32-C3; series-sense EDA, power interlock, PWM motor)
+
+> As designed (retired pin map). Use the steps with the substitutions of the previous section.
 
 Design: `documentation/system-architecture/perfboard-p4-hardware-integration.md`. Open items and their source pages in
 the P4 assembly manual (rev P4, 12 Dec 2026): `documentation/system-architecture/perfboard-p4-assembly-manual-correction-register.md`
@@ -554,8 +593,8 @@ Rules for every BLE step:
 
 | step | what | pass criterion |
 |---|---|---|
-| B1 | build `--ble` (normal + diagnostic); keep the manifest | 0 warnings; manifest `communication.ble_enabled` true, protocol 1.2 |
-| B2 | flash the BLE diagnostic build (XIAO / P4) or BLE normal build (DevKit) | identity line `BLE compiled in (protocol 1.2; …)`; boot line `BLE: advertising as "Auralis" …`, not `INITIALISATION FAILED` |
+| B1 | build `--ble` (normal + diagnostic); keep the manifest | 0 warnings; manifest `communication.ble_enabled` true, protocol 1.3 |
+| B2 | flash the BLE diagnostic build (XIAO / P4) or BLE normal build (DevKit) | identity line `BLE compiled in (protocol 1.3; …)`; boot line `BLE: advertising as "Auralis" …`, not `INITIALISATION FAILED` |
 | B3 | serial `k` (diagnostic) / `n` (normal) right after boot | link state `advertising`; counters all 0 except `adv_starts` |
 | B4 | `python -m auralis_ble scan` | the device appears with name `Auralis` and the service UUID; record RSSI at 1 m |
 | B5 | inspect the advertisement with the scan output | only the name and the service UUID; no other data |

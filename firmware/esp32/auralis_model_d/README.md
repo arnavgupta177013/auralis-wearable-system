@@ -62,15 +62,19 @@ Pins come only from `board_config.h`, selected by the board in the FQBN:
 |---|---|---|---|
 | XIAO ESP32-C3 | `compile_test` until the perfboard wiring is confirmed | GPIO6 / GPIO7 (D4 / D5, the board default; **not confirmed**) | **disabled** |
 | ESP32 DevKit | `breadboard_schematic_v0.3` | GPIO21 / GPIO22 | GPIO25, 330 Ω + LED |
-| XIAO ESP32-C3, P4 (`AURALIS_HW_P4=1`) | `perfboard_p4_provisional` until confirmed | GPIO6 / GPIO7 (**not confirmed**) | PWM motor GPIO20, **disabled** until confirmed with approved frequency and duty |
+| XIAO ESP32-C3, P4 as built (`AURALIS_HW_P4_AS_BUILT=1`) | `perfboard_p4_as_built_provisional` until confirmed | GPIO5 / GPIO10 (D3 / D10; reported by the hardware owner, **not confirmed**) | PWM motor GPIO20, **disabled** until confirmed with approved frequency and duty; inhibited in every normal build because no battery divider is fitted |
 
-The P4 profile (assembly manual rev P4, 12 Dec 2026; same pin map as P1) adds switched wrist EDA (EXC GPIO3 → R3
-100 kΩ → electrode E1 ~ skin ~ E2 = node/AIN0 → R4 330 kΩ → RET GPIO4, series-sense conversion), a finger channel
-(GPIO5/10, never excited), battery and USB sensing with a power interlock (GPIO2; GPIO8 with the 200 kΩ / 330 kΩ USB
-divider, no internal pull), a status LED (GPIO21) and an event button (GPIO9). Every function stays inactive (pin -1)
-until its `AURALIS_P4_*_CONFIRMED` flag is set; unsafe flag combinations do not compile, and any retired
-`AURALIS_HW_P1` / `AURALIS_P1_*` or `AURALIS_HW_REVC` / `AURALIS_REVC_*` definition is a compile error. Design,
-conversion, timing budget and limits:
+The as-built P4 profile (the assembled board, firmware hand-over of 14 Dec 2026; circuit from assembly manual rev P4)
+has switched wrist EDA (EXC GPIO3 → R3 100 kΩ → electrode E1 ~ skin ~ E2 = node/AIN0 → R4 330 kΩ → RET GPIO4,
+series-sense conversion), USB sensing with a power interlock (GPIO8 with the 200 kΩ / 330 kΩ divider, no internal
+pull), a status LED (GPIO2, active HIGH) and an event button (GPIO9). It has **no battery divider** (battery state
+`not_fitted`: the interlock never releases, so monitoring and normal-build excitation never start) and **no finger
+EDA** (GPIO5/10 are the I²C bus). GPIO6, GPIO7 and GPIO21 are damaged on this XIAO and are never assigned or driven.
+Every function stays inactive (pin -1) until its `AURALIS_P4_AS_BUILT_*_CONFIRMED` flag is set; unsafe flag
+combinations do not compile, and any retired `AURALIS_HW_P4` / `AURALIS_P4_*`, `AURALIS_HW_P1` / `AURALIS_P1_*` or
+`AURALIS_HW_REVC` / `AURALIS_REVC_*` definition is a compile error. Decisions:
+[perfboard-p4-as-built-hardware-reconciliation.md](../../../documentation/system-architecture/perfboard-p4-as-built-hardware-reconciliation.md);
+circuit, conversion, timing budget and limits:
 [perfboard-p4-hardware-integration.md](../../../documentation/system-architecture/perfboard-p4-hardware-integration.md).
 
 The confirmed XIAO pins are entered at the top of `board_config.h` (`AURALIS_XIAO_CONFIRMED_*`,
@@ -130,8 +134,8 @@ Commands: `c` recalibrate · `z` redo the zero step (restarts the pipeline) · `
 ```
 python firmware/esp32/tools/firmware_build.py --clean                       # XIAO ESP32-C3 (default)
 python firmware/esp32/tools/firmware_build.py --board esp32_devkit --clean  # legacy DevKit
-python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p4 --clean     # P4 perfboard (provisional pin profile)
-python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p4 --define AURALIS_P4_WIRING_CONFIRMED=1 ...
+python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p4_as_built --clean   # P4 perfboard as built
+python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p4_as_built --define AURALIS_P4_AS_BUILT_WIRING_CONFIRMED=1 ...
                                                                             # compile-only check of flag sets
 ```
 `--define` builds go to `firmware/esp32/build/custom/<board>/`, are labelled `explicit_override` in their manifest and

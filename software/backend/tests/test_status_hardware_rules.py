@@ -1,9 +1,12 @@
 """The DEVICE_STATUS hardware rules: interlock, EDA excitation, actuator and indicator permissions.
 
 No telemetry fixture carries a ``hardware`` block, so the bases here are golden DEVICE_STATUS vectors decoded by the
-reference client (one restated to be coherent, see ``_coherent_devkit``). Each targeted case breaks one rule and
-requires that the domain model names that rule and that the firmware's reference validator also refuses the record;
-the property test requires the two to agree on random hardware mutations in both directions.
+reference client (one restated to be coherent, see ``_coherent_devkit``). The battery-measuring P4 base comes from the
+byte-exact protocol 1.2 vectors (retired as-designed P4, firmware 0.6.0): no current board measures its battery, and
+the rules for such records must keep holding for earlier logs. The as-built bases (no battery divider) are current.
+Each targeted case breaks one rule and requires that the domain model names that rule and that the firmware's
+reference validator also refuses the record; the property test requires the two to agree on random hardware
+mutations in both directions.
 """
 
 from __future__ import annotations
@@ -24,8 +27,8 @@ from test_domain_contracts import _set, domain_accepts_status, reference_accepts
 VECTORS = W.load_vectors()
 
 
-def _serial(name: str) -> dict[str, Any]:
-    m = P.parse_message(bytes.fromhex(VECTORS[name]["hex"]))
+def _serial(name: str, vectors: dict[str, dict[str, Any]] = VECTORS) -> dict[str, Any]:
+    m = P.parse_message(bytes.fromhex(vectors[name]["hex"]))
     return P.to_device_status(m, P.decode(m), 0)
 
 
@@ -36,13 +39,31 @@ def _coherent_devkit() -> dict[str, Any]:
     return r
 
 
-P4, INTERLOCK, DEVKIT = "status_calibrating", "status_power_interlock", "devkit_latched_fault"
-BASES = {P4: _serial(P4), INTERLOCK: _serial(INTERLOCK), DEVKIT: _coherent_devkit()}
+P4, INTERLOCK, AS_BUILT, DEVKIT = (
+    "p4_v1_2_calibrating",
+    "status_power_interlock",
+    "status_battery_not_fitted",
+    "devkit_latched_fault",
+)
+BASES = {
+    P4: _serial("status_calibrating", W.load_vectors(W.VECTORS_V1_2)),
+    INTERLOCK: _serial(INTERLOCK),
+    AS_BUILT: _serial(AS_BUILT),
+    DEVKIT: _coherent_devkit(),
+}
 
 
 def test_bases_carry_hardware_and_are_accepted_by_both():
-    assert {b["hardware"]["board"] for b in BASES.values()} == {"xiao_esp32c3_p4", "esp32_devkit"}
+    assert {b["hardware"]["board"] for b in BASES.values()} == {
+        "xiao_esp32c3_p4",
+        "xiao_esp32c3_p4_as_built",
+        "esp32_devkit",
+    }
     assert BASES[INTERLOCK]["hardware"]["power"]["interlock_active"] is True
+    for name in (INTERLOCK, AS_BUILT):
+        pw = BASES[name]["hardware"]["power"]
+        assert (pw["battery_state"], pw["battery_mv"], pw["interlock_active"]) == ("not_fitted", None, True)
+        assert "battery_not_fitted" in pw["interlock"]
     for name, r in BASES.items():
         assert reference_accepts_status(r), name
         assert domain_accepts_status(r), name
@@ -57,7 +78,7 @@ def test_codec_extreme_vectors_are_refused_by_both_as_records(name):
 
 
 CASES = [
-    (P4, {"hardware.power.interlock_raw": 1 << 6}, "interlock_raw has unknown bits"),
+    (P4, {"hardware.power.interlock_raw": 1 << 7}, "interlock_raw has unknown bits"),
     (P4, {"hardware.power.interlock": ["usb_present"]}, "interlock does not equal the bits of interlock_raw"),
     (P4, {"hardware.power.interlock_active": True}, "interlock_active inconsistent with the power_interlock fault"),
     (INTERLOCK, {"hardware.eda.excitation": "wrist"}, "EDA excited while the power interlock is active"),
@@ -65,7 +86,32 @@ CASES = [
     (INTERLOCK, {"reliability.state": "monitoring_ready"}, "monitoring_ready while the power interlock is active"),
     (INTERLOCK, {"alert.inhibit": []}, "power interlock active without the power_interlock alert inhibit"),
     (P4, {"hardware.power.battery_mv": None}, "battery_mv must be null exactly when"),
-    (P4, {"hardware.power.sensed": False}, "power.sensed inconsistent with usb / battery_state"),
+    (P4, {"hardware.power.sensed": False}, "power.sensed inconsistent with usb"),
+    (
+        P4,
+        {"hardware.power.sensed": False, "hardware.power.usb": "not_sensed"},
+        "power.sensed inconsistent with battery_state",
+    ),
+    (
+        AS_BUILT,
+        {"hardware.board": "xiao_esp32c3_p4"},
+        "battery_state not_fitted must be reported exactly by the boards",
+    ),
+    (
+        AS_BUILT,
+        {"hardware.power.interlock": [], "hardware.power.interlock_raw": 0},
+        "battery_not_fitted interlock reason inconsistent with battery_state",
+    ),
+    (
+        AS_BUILT,
+        {"hardware.power.interlock": ["battery_unknown", "battery_not_fitted"], "hardware.power.interlock_raw": 0x50},
+        "a board without a battery divider reported a battery reading failure",
+    ),
+    (
+        AS_BUILT,
+        {"hardware.power.interlock_active": False},
+        "power interlock released without a battery measurement outside the bench configuration",
+    ),
     (P4, {"hardware.permissions.bench_only": True}, "bench_only configuration in a build that is not diagnostic"),
     (P4, {"hardware.permissions.power_sense": False}, "EDA excitation permitted without power sensing"),
     (DEVKIT, {"hardware.permissions.finger_eda": True}, "finger EDA permitted without EDA excitation"),
@@ -95,16 +141,22 @@ def test_each_hardware_rule_is_enforced_and_agrees_with_the_reference(base, chan
 def test_every_hardware_rule_has_a_targeted_case():
     """A rule added to the domain without a case here would be enforced by nothing but the property test."""
     source = (W.REPO / "software/backend/src/auralis_backend/domain/device_status.py").read_text(encoding="utf-8")
-    body = source.split("def _hardware_rule_violations", 1)[1]
+    body = source.split("def _battery_capability_violations", 1)[1]  # battery rules, then the other hardware rules
     assert body.count("err.append(") == len(CASES)
 
 
 HARDWARE_MUTATIONS = st.lists(
     st.one_of(
         st.tuples(st.just("hardware.power.interlock_active"), st.booleans()),
-        st.tuples(st.just("hardware.power.interlock_raw"), st.integers(0, 1 << 7)),
+        st.tuples(st.just("hardware.power.interlock_raw"), st.integers(0, 1 << 8)),
         st.tuples(st.just("hardware.power.battery_mv"), st.one_of(st.none(), st.integers(2800, 4300))),
-        st.tuples(st.just("hardware.power.battery_state"), st.sampled_from(["not_sensed", "unknown", "ok", "low"])),
+        st.tuples(
+            st.just("hardware.power.battery_state"),
+            st.sampled_from(["not_sensed", "unknown", "ok", "low", "not_fitted"]),
+        ),
+        st.tuples(
+            st.just("hardware.board"), st.sampled_from(["esp32_devkit", "xiao_esp32c3_p4", "xiao_esp32c3_p4_as_built"])
+        ),
         st.tuples(st.just("hardware.power.usb"), st.sampled_from(["not_sensed", "unknown", "absent", "present"])),
         st.tuples(st.just("hardware.power.sensed"), st.booleans()),
         st.tuples(st.just("hardware.permissions.eda_excitation"), st.booleans()),

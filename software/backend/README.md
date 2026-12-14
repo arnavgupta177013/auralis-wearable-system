@@ -1,6 +1,6 @@
 # AURALIS backend gateway
 
-The local-first gateway between the AURALIS wearable (BLE protocol 1.0, 1.1 and 1.2) and the application. This release
+The local-first gateway between the AURALIS wearable (BLE protocol 1.0 to 1.3) and the application. This release
 contains the foundation only:
 
 - the BLE session compatibility gate: admission, identity, stale-state rejection, reassembly and reconnect policy

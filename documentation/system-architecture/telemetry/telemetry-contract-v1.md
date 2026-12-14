@@ -103,7 +103,7 @@ It contains these groups:
 - **alert:** idle / active / inhibited / dismissed / cooldown; inhibit reasons; `actuator_permitted`,
   `policy_output` and `actuator_commanded`; the cooldown remaining or null.
 - **watchdog** and **reset**.
-- **hardware** (optional, additive; perfboard milestone, now emitted by the P4 profile `xiao_esp32c3_p4` / `perfboard_p4`; the retired values `xiao_esp32c3_p1` / `perfboard_p1` and `xiao_esp32c3_revc` / `rev_c` stay valid for earlier records): board, hardware revision, pin profile, whether the pins are
+- **hardware** (optional, additive; perfboard milestone, now emitted by the as-built P4 profile `xiao_esp32c3_p4_as_built` / `perfboard_p4_as_built`; the retired values `xiao_esp32c3_p4` / `perfboard_p4`, `xiao_esp32c3_p1` / `perfboard_p1` and `xiao_esp32c3_revc` / `rev_c` stay valid for earlier records; battery state `not_fitted` with interlock reason `battery_not_fitted` and a null voltage is reported exactly by boards without a battery divider): board, hardware revision, pin profile, whether the pins are
   confirmed, `physical_verification` (always `not_verified_by_firmware`), compile-time permissions, EDA topology and
   excitation state, power interlock (USB, battery estimate in mV or null, battery state, active reasons and their raw
   bits, epoch), actuator backend and fault (`output_basis` always `commanded_not_measured`), status LED pattern and

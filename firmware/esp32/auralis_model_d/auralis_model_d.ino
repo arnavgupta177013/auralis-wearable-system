@@ -4,14 +4,16 @@
   The model is validated on WESAD wrist data only; on this prototype it is UNVALIDATED.
 
   Boards and pins: board_config.h (the only place GPIO numbers are defined).
-    Seeed Studio XIAO ESP32-C3 (perfboard prototype, primary target): pin profile "compile_test" until the
-      perfboard wiring is confirmed - I2C on the board-default D4/D5 (GPIO6/7), alert / haptic output DISABLED.
+    Generic Seeed Studio XIAO ESP32-C3: pin profile "compile_test" - I2C on the board-default D4/D5 (GPIO6/7),
+      alert / haptic output DISABLED.
     Generic ESP32 DevKit (breadboard schematic v0.3, legacy): I2C SDA 21 / SCL 22, alert LED GPIO25.
-    XIAO ESP32-C3 P4 perfboard (AURALIS_HW_P4=1, PROVISIONAL): switched wrist / finger EDA (eda_excitation.h),
-      USB / battery interlock (power_safety.h), status LED, event button, PWM haptic motor. Every P4 output stays
-      unconfigured until its confirmation flag in board_config.h is set; the default P4 build drives no GPIO and
-      never leaves the power-interlock hold. Integration document:
-      documentation/system-architecture/perfboard-rev-c-hardware-integration.md
+    XIAO ESP32-C3 perfboard P4 as built (AURALIS_HW_P4_AS_BUILT=1, primary target, PROVISIONAL): I2C on GPIO5 /
+      GPIO10, switched wrist EDA (eda_excitation.h), USB interlock (power_safety.h; NO battery divider, so the
+      battery-only condition is never confirmed), status LED GPIO2, event button, PWM haptic motor. No finger EDA.
+      Every output stays unconfigured until its confirmation flag in board_config.h is set; the default build drives
+      no GPIO and never leaves the power-interlock hold. Integration documents:
+      documentation/system-architecture/perfboard-p4-as-built-hardware-reconciliation.md and
+      documentation/system-architecture/perfboard-p4-hardware-integration.md
   I2C devices (one bus):
     MAX30100 pulse board  0x57, part ID 0x11          + 2.2k pull-ups to 3V3 (breadboard R5/R6)
     MPU6500 (GY-521)      0x68, ID 0x70               motion: calibration check + diagnostics only
@@ -101,7 +103,7 @@
 #else
 #define BLE_ONLY(x)
 #endif
-#if AURALIS_HW_P4
+#if AURALIS_P4_FAMILY
 #include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "esp_rom_gpio.h"
@@ -133,7 +135,8 @@ const float R_EDA_EXC_OHM   = EDA_P4_R_EXC_OHM;     // R3 100 kOhm, EXC to elect
 const float R_EDA_OHM       = 330000.0f;    // fixed divider (DevKit breadboard v0.3): 3V3 -- 330k -- node
 const float R_EDA_EXC_OHM   = 0.0f;         // fixed divider: no excitation resistor
 #endif
-// P4 battery divider (VBAT -- R_top -- GPIO2 -- R_bottom -- GND), nominal 200k / 200k: measure and enter.
+// Battery divider of a board that has one (VBAT -- R_top -- ADC pin -- R_bottom -- GND), nominal 200k / 200k: measure
+// and enter. The as-built perfboard has NO divider (AURALIS_PIN_VBAT is -1): no ADC pin is ever configured or sampled.
 const float VBAT_R_TOP_OHM = 200000.0f, VBAT_R_BOTTOM_OHM = 200000.0f;
 const float R_NTC_FIXED_OHM = 10000.0f;
 const float NTC_R0_OHM      = 10000.0f;
@@ -209,7 +212,7 @@ static void actPinHigh() {
 static int actuatorBackendInit() {
   ledc_timer_config_t t = {};
   t.speed_mode = LEDC_LOW_SPEED_MODE; t.duty_resolution = LEDC_TIMER_10_BIT; t.timer_num = LEDC_TIMER_0;
-  t.freq_hz = AURALIS_P4_MOTOR_PWM_HZ; t.clk_cfg = LEDC_AUTO_CLK;
+  t.freq_hz = AURALIS_MOTOR_PWM_HZ; t.clk_cfg = LEDC_AUTO_CLK;
   int rc = ledc_timer_config(&t);
   if (rc != ESP_OK) return rc;
   ledc_channel_config_t c = {};
@@ -218,7 +221,7 @@ static int actuatorBackendInit() {
   rc = ledc_channel_config(&c);
   actPinLow();
   if (rc != ESP_OK) return rc;
-  rc = ledc_set_duty(LEDC_LOW_SPEED_MODE, MOTOR_LEDC_CH, (1023u * (uint32_t)AURALIS_P4_MOTOR_DUTY_PERMILLE + 500u) / 1000u);
+  rc = ledc_set_duty(LEDC_LOW_SPEED_MODE, MOTOR_LEDC_CH, (1023u * (uint32_t)AURALIS_MOTOR_DUTY_PERMILLE + 500u) / 1000u);
   if (rc != ESP_OK) return rc;
   return ledc_update_duty(LEDC_LOW_SPEED_MODE, MOTOR_LEDC_CH);
 }
@@ -319,6 +322,17 @@ static uint32_t lastBtnMs = 0;
 [[maybe_unused]] static long battMv = -1;                      // last battery measurement (mV at the cell), -1 = none / invalid
 [[maybe_unused]] static int ledLevel = -1;
 static uint32_t powerHoldEntries = 0;
+// Battery reporting: one expression for the STATUS line, the serial device-status record and the BLE record, so they
+// always agree. A board without a divider reports "not_fitted" and a null voltage: never a substitute value.
+[[maybe_unused]] static const char *batteryStateName() {
+  return AURALIS_BATTERY_SENSE_NOT_FITTED ? "not_fitted" : AURALIS_P4_POWER_SENSE ? ps_battery_state(&PWR) : "not_sensed";
+}
+[[maybe_unused]] static long batteryMvReport() {
+  return (!AURALIS_BATTERY_SENSE_NOT_FITTED && AURALIS_P4_POWER_SENSE && PWR.batt_have) ? (long)PWR.batt_filtered_mv : -1;
+}
+// Bit of a pin for a gpio_config() mask: 0 for an unassigned pin (-1), so an absent function never adds a pin (and
+// no negative shift is ever evaluated).
+[[maybe_unused]] static uint64_t pinBit(int pin) { return pin >= 0 ? (1ULL << pin) : 0ULL; }
 static uint8_t wristLastValid = 0;            // latest wrist EDA sample valid (device status)
 #if AURALIS_EDA_SWITCHED
 // ESP-IDF GPIO calls with error codes (the Arduino wrappers return nothing). Pins are first set up by gpio_config()
@@ -354,9 +368,9 @@ static const edx_hal edxHal = { edxSetLatch, edxDrive, edxRelease, edxReadPad };
 #endif
 }
 
-// P4 safe-state normalisation: the second statement of setup() (right after alertOutputInit(), which acts only when
-// the motor is confirmed; this function acts on the motor pin only when it is not), in every P4 build.
-// It never enables an output driver; it only makes two pins passive that the ROM leaves in an unsafe state:
+// As-built P4 safe-state normalisation: the second statement of setup() (right after alertOutputInit(), which acts
+// only when the motor is confirmed; this function acts on the motor pin only when it is not), in every build of the
+// as-built profile. It never enables an output driver; it only makes pins passive that the ROM leaves unsafe:
 //   GPIO20 (motor gate, 2N7000 via R13 100 ohm, R14 100k to GND): after reset it is U0RXD with the internal weak
 //     pull-up (~45 kOhm) enabled, which with R14 = 100k holds the gate near 3.3 * 100 / 145 = 2.3 V, inside the 2N7000
 //     threshold range (0.8-3.0 V): the motor may conduct partially during boot and, without this function, for as
@@ -368,20 +382,28 @@ static const edx_hal edxHal = { edxSetLatch, edxDrive, edxRelease, edxReadPad };
 //     Restarts: ESP-IDF v5.3.2 esp_restart_noos() (panic, task-watchdog panic, brownout interrupt) performs a CPU
 //     reset that does NOT reset LEDC or the GPIO matrix; until setup() runs again the pin keeps its last routing
 //     (LOW latch, or the motor PWM if the crash happened while the motor was on). Not controllable by this sketch.
-//   GPIO21 (status LED, 330 ohm): after reset it is U0TXD, an output idling HIGH, so the LED lights continuously.
-//     When the LED is not confirmed the pin is released to a high-impedance input without pulls (LED off); when it
-//     is confirmed, p4HardwareInit() configures it as an output driven LOW.
+//   GPIO21 (U0TXD, pad D6): reported stuck at 0 V on this XIAO, and no function is assigned to it. After the boot
+//     log the ROM leaves the UART TX driver idling HIGH on that pad; it is released to a high-impedance input without
+//     pulls, so the firmware does not keep driving a pad that reads 0 V. The boot-log drive before setup() cannot be
+//     prevented by firmware.
+//   GPIO2 (status LED, strapping pin, active HIGH): floating input at reset. When the LED is not confirmed it is made
+//     a high-impedance input without pulls (LED off); when it is confirmed, p4HardwareInit() drives it LOW (off).
+//   GPIO6 / GPIO7 (pads reported unusable) are never configured.
 static void p4SafeStateInit() {
-#if AURALIS_HW_P4
+#if AURALIS_P4_FAMILY
 #if AURALIS_PIN_ALERT < 0
   gpio_config_t m = {};
-  m.pin_bit_mask = 1ULL << AURALIS_P4_PIN_MOTOR; m.mode = GPIO_MODE_INPUT;
+  m.pin_bit_mask = 1ULL << AURALIS_P4_AS_BUILT_PIN_MOTOR; m.mode = GPIO_MODE_INPUT;
   m.pull_up_en = GPIO_PULLUP_DISABLE; m.pull_down_en = GPIO_PULLDOWN_ENABLE; m.intr_type = GPIO_INTR_DISABLE;
   (void)gpio_config(&m);
 #endif
+  gpio_config_t u = {};
+  u.pin_bit_mask = 1ULL << AURALIS_P4_AS_BUILT_UNUSABLE_GPIO_C; u.mode = GPIO_MODE_INPUT;
+  u.pull_up_en = GPIO_PULLUP_DISABLE; u.pull_down_en = GPIO_PULLDOWN_DISABLE; u.intr_type = GPIO_INTR_DISABLE;
+  (void)gpio_config(&u);
 #if AURALIS_PIN_STATUS_LED < 0
   gpio_config_t l = {};
-  l.pin_bit_mask = 1ULL << AURALIS_P4_PIN_LED; l.mode = GPIO_MODE_INPUT;
+  l.pin_bit_mask = 1ULL << AURALIS_P4_AS_BUILT_PIN_LED; l.mode = GPIO_MODE_INPUT;
   l.pull_up_en = GPIO_PULLUP_DISABLE; l.pull_down_en = GPIO_PULLDOWN_DISABLE; l.intr_type = GPIO_INTR_DISABLE;
   (void)gpio_config(&l);
 #endif
@@ -391,22 +413,25 @@ static void p4SafeStateInit() {
 // Called once in setup() before the sensors. Only confirmed functions touch their pins.
 static void p4HardwareInit() {
   uint32_t ms = millis();
-  ps_init(&PWR, NULL, AURALIS_P4_POWER_SENSE, AURALIS_P4_BENCH_ONLY, ms);
+  ps_config pc; ps_default_config(&pc);
+  pc.battery_fitted = AURALIS_BATTERY_SENSE_NOT_FITTED ? 0u : 1u;   // as-built: no divider, reported as not_fitted
+  ps_init(&PWR, &pc, AURALIS_P4_POWER_SENSE, AURALIS_P4_BENCH_ONLY, ms);
   eb_init(&BTN);
 #if AURALIS_EDA_SWITCHED
   int cfgRc = 0;
 #if AURALIS_PIN_EDA_EXC_W >= 0
   gpio_config_t g = {};
-  g.pin_bit_mask = (1ULL << AURALIS_PIN_EDA_EXC_W) | (1ULL << AURALIS_PIN_EDA_RET_W) | (1ULL << AURALIS_PIN_EDA_EXC_F) |
-                   (1ULL << AURALIS_PIN_EDA_RET_F);
+  // Only assigned pins: on the as-built board the finger pins are -1 (GPIO5 / GPIO10 are SDA / SCL and must never be
+  // reconfigured after Wire.begin()), so the mask holds the wrist EXC / RET pins only.
+  g.pin_bit_mask = pinBit(AURALIS_PIN_EDA_EXC_W) | pinBit(AURALIS_PIN_EDA_RET_W) | pinBit(AURALIS_PIN_EDA_EXC_F) |
+                   pinBit(AURALIS_PIN_EDA_RET_F);
   g.mode = GPIO_MODE_INPUT; g.pull_up_en = GPIO_PULLUP_DISABLE; g.pull_down_en = GPIO_PULLDOWN_DISABLE;
   g.intr_type = GPIO_INTR_DISABLE;
   cfgRc = gpio_config(&g);
 #endif
   edx_pins w = { AURALIS_PIN_EDA_EXC_W, AURALIS_PIN_EDA_RET_W };
-  // Finger EDA: the pins are configured above as high-impedance inputs and are NEVER given to the excitation module,
-  // whatever AURALIS_P4_FINGER_EDA_CONFIRMED says (finger acquisition is disabled: timing budget, and the finger
-  // channel is not a model input). A confirmed finger network only changes the reported status.
+  // Finger EDA: NEVER given to the excitation module (finger acquisition is disabled: timing budget, and the finger
+  // channel is not a model input). The as-built board has no finger channel at all.
   edx_pins f = { -1, -1 };
   edx_init(&EXC, &edxHal, w, f, EDX_SETTLE_US_DEFAULT);
   if (cfgRc) edx__fault(&EXC, EDX_FAULT_GPIO, cfgRc);
@@ -421,7 +446,8 @@ static void p4HardwareInit() {
   analogSetPinAttenuation(AURALIS_PIN_VBAT, ADC_11db);
 #endif
 #if AURALIS_PIN_STATUS_LED >= 0
-  pinMode(AURALIS_PIN_STATUS_LED, OUTPUT); digitalWrite(AURALIS_PIN_STATUS_LED, LOW); ledLevel = 0;
+  pinMode(AURALIS_PIN_STATUS_LED, OUTPUT); digitalWrite(AURALIS_PIN_STATUS_LED, AURALIS_STATUS_LED_ACTIVE_HIGH ? LOW : HIGH);
+  ledLevel = 0;                                  // off
 #endif
 #if AURALIS_PIN_BUTTON >= 0
   pinMode(AURALIS_PIN_BUTTON, INPUT);            // strapping pin: no internal pull is added by the firmware
@@ -473,7 +499,7 @@ void reliabilityService(int64_t nowUs);
 }
 
 static void powerService(int64_t now) {
-#if AURALIS_HW_P4
+#if AURALIS_P4_FAMILY
   uint32_t ms = millis();
 #if AURALIS_PIN_USB_DET >= 0
   if ((uint32_t)(ms - lastUsbMs) >= 10u) { lastUsbMs = ms; ps_note_usb(&PWR, digitalRead(AURALIS_PIN_USB_DET) ? 1 : 0, usbHostSeen(), ms); }
@@ -511,7 +537,7 @@ static void boardIoService() {
   uint32_t ms = millis();
 #if AURALIS_PIN_STATUS_LED >= 0
   int lvl = si_level(statusLedPattern(), ms);
-  if (lvl != ledLevel) { digitalWrite(AURALIS_PIN_STATUS_LED, lvl ? HIGH : LOW); ledLevel = lvl; }
+  if (lvl != ledLevel) { digitalWrite(AURALIS_PIN_STATUS_LED, (lvl != 0) == (AURALIS_STATUS_LED_ACTIVE_HIGH != 0) ? HIGH : LOW); ledLevel = lvl; }
 #endif
 #if AURALIS_PIN_BUTTON >= 0
   if ((uint32_t)(ms - lastBtnMs) >= 5u) {
@@ -889,10 +915,10 @@ void printStatus() {
   Serial.printf(" | inhibit 0x%lX | actuator %s%s | watchdog %s | resets in a row %lu\n", (unsigned long)AM.inhibit,
                 AM.commanded_on ? "ON" : "off", actuatorNote(),
                 wdtSubscribed ? "active" : "inactive", (unsigned long)REL.consecutive_abnormal_resets);
-#if AURALIS_HW_P4
+#if AURALIS_P4_FAMILY
   Serial.printf("  POWER interlock %s [", PWR.permitted ? "clear" : "ACTIVE"); printPowerReasons(PWR.reasons);
-  Serial.printf("] usb %s battery %s", AURALIS_P4_POWER_SENSE ? PS_USB_NAMES[PWR.usb] : "not_sensed", ps_battery_state(&PWR));
-  if (PWR.batt_have) Serial.printf(" %lu mV (uncalibrated)", (unsigned long)PWR.batt_filtered_mv);
+  Serial.printf("] usb %s battery %s", AURALIS_P4_POWER_SENSE ? PS_USB_NAMES[PWR.usb] : "not_sensed", batteryStateName());
+  if (batteryMvReport() >= 0) Serial.printf(" %ld mV (uncalibrated)", batteryMvReport());
   Serial.printf(" | EDA excitation %s%s, %lu discarded conversions\n", EDX_CHANNEL_NAMES[EXC.active],
                 EXC.fault != EDX_FAULT_NONE ? " (FAULT)" : "", (unsigned long)EXC.discarded);
 #endif
@@ -924,13 +950,15 @@ void printIdentity() {
                 AURALIS_PIN_PROFILE, AURALIS_PINS_CONFIRMED ? "wiring confirmed" : "wiring NOT confirmed",
                 PIN_SDA, PIN_SCL, PIN_ALERT < 0 ? "DISABLED (no pin)" : AURALIS_DIAGNOSTIC_BUILD ? "held LOW (diagnostic build)"
                 : AURALIS_ACTUATOR_ENABLED ? "enabled (bounded pattern, esp_timer off-timer)" : "held LOW (actuator not confirmed)");
-#if AURALIS_HW_P4
+#if AURALIS_P4_FAMILY
   Serial.printf("Hardware revision %s (PROVISIONAL, physical wiring and electrical safety NOT verified by firmware): "
-                "wiring %s, EDA excitation %s, finger EDA %s, power sense %s, status LED %s, motor %s\n", AURALIS_HW_REVISION,
-                AURALIS_P4_WIRING_CONFIRMED ? "confirmed" : "NOT confirmed",
-                AURALIS_P4_EXCITATION_PERMITTED ? "permitted" : "DISABLED", AURALIS_P4_FINGER_PERMITTED ? "wired (acquisition disabled)" : "DISABLED",
-                AURALIS_P4_POWER_SENSE ? "enabled" : "DISABLED", AURALIS_PIN_STATUS_LED >= 0 ? "enabled" : "DISABLED",
-                AURALIS_ACTUATOR_ENABLED ? "PWM permitted" : "DISABLED");
+                "wiring %s, EDA excitation %s, finger EDA %s, USB detection %s, battery voltage %s, status LED %s, motor %s\n",
+                AURALIS_HW_REVISION, AURALIS_PINS_CONFIRMED ? "confirmed" : "NOT confirmed",
+                AURALIS_P4_EXCITATION_PERMITTED ? "permitted" : "DISABLED", AURALIS_P4_FINGER_PERMITTED ? "wired (acquisition disabled)" : "NOT AVAILABLE",
+                AURALIS_P4_POWER_SENSE ? "enabled" : "DISABLED",
+                AURALIS_BATTERY_SENSE_NOT_FITTED ? "NOT FITTED (battery-only operation can never be confirmed)" : AURALIS_P4_POWER_SENSE ? "enabled" : "DISABLED",
+                AURALIS_PIN_STATUS_LED >= 0 ? "enabled" : "DISABLED",
+                AURALIS_ACTUATOR_ENABLED ? "PWM configured (never commanded without a confirmed battery-only condition)" : "DISABLED");
 #if AURALIS_P4_BENCH_ONLY
   Serial.println("*** BENCH-ONLY EXCITATION CONFIGURATION: resistor fixtures only. NEVER connect a person. ***");
 #endif
@@ -962,9 +990,9 @@ static void bleFillHw(blr_hw_status *h) {
   h->finger_status = !AURALIS_EDA_SWITCHED ? "not_present" : AURALIS_P4_FINGER_PERMITTED ? "disabled_acquisition_budget" : "not_permitted";
   h->power_sensed = AURALIS_P4_POWER_SENSE;
   h->usb = AURALIS_P4_POWER_SENSE ? PS_USB_NAMES[PWR.usb] : "not_sensed";
-  h->battery_mv = (AURALIS_P4_POWER_SENSE && PWR.batt_have) ? (long)PWR.batt_filtered_mv : -1;
-  h->battery_state = AURALIS_P4_POWER_SENSE ? ps_battery_state(&PWR) : "not_sensed";
-  h->interlock_active = REL.power_inhibit; h->interlock_raw = AURALIS_HW_P4 ? PWR.reasons : 0u; h->interlock_epoch = PWR.epoch;
+  h->battery_mv = batteryMvReport();
+  h->battery_state = batteryStateName();
+  h->interlock_active = REL.power_inhibit; h->interlock_raw = AURALIS_P4_FAMILY ? PWR.reasons : 0u; h->interlock_epoch = PWR.epoch;
   h->actuator_backend = PIN_ALERT < 0 ? "none" : AURALIS_ACTUATOR_PWM ? "pwm" : "gpio";
   h->actuator_fault = actuatorFaultId();
 #if AURALIS_PIN_ALERT >= 0 && AURALIS_ACTUATOR_ENABLED && !AURALIS_DIAGNOSTIC_BUILD
@@ -1047,7 +1075,7 @@ static void bleStart(uint32_t bootId) {
   d.diagnostic_build = AURALIS_DIAGNOSTIC_BUILD; d.security_level = BLP_SEC_LESC_JUST_WORKS_BONDED;
   d.capabilities = BLP_CAP_INFERENCE | BLP_CAP_DEVICE_STATUS | BLP_CAP_HARDWARE_STATUS | BLP_CAP_EVENTS | BLP_CAP_COMM_DIAG |
                    BLP_CAP_CMD_QUERY | BLP_CAP_SKIN_TEMP_UNCALIBRATED | BLP_CAP_SECURE_CONNECTIONS | BLP_CAP_BONDING_WINDOW |
-                   (mpuOk ? (uint32_t)BLP_CAP_MOTION_DIAG : 0u) | (AURALIS_P4_POWER_SENSE ? (uint32_t)BLP_CAP_BATTERY_VOLTAGE : 0u) |
+                   (mpuOk ? (uint32_t)BLP_CAP_MOTION_DIAG : 0u) | ((AURALIS_P4_POWER_SENSE && !AURALIS_BATTERY_SENSE_NOT_FITTED) ? (uint32_t)BLP_CAP_BATTERY_VOLTAGE : 0u) |
                    (AURALIS_PIN_BUTTON >= 0 ? (uint32_t)BLP_CAP_EVENT_BUTTON : 0u);
   // state-changing commands are advertised only if they could ever be accepted (never with Just Works pairing)
   d.source_digest32 = AURALIS_SOURCE_DIGEST; d.model_digest = auralis_model_digest(); d.boot_id = bootId;
@@ -1078,7 +1106,7 @@ static void bleService() {
   blk_service(&BLE_LINK, ms);
   if (!BLE_LINK.init_ok) return;
   blr_event ev[BLR_WATCH_MAX];
-  int n = blr_watch_poll(&bleWatch, &REL, &AM, AURALIS_HW_P4 ? PWR.reasons : 0u,
+  int n = blr_watch_poll(&bleWatch, &REL, &AM, AURALIS_P4_FAMILY ? PWR.reasons : 0u,
                          blp_code(BLP_ACT_FAULT_NAMES, 5, actuatorFaultId()), ms, ev);
   for (int i = 0; i < n; i++) blk_offer_event(&BLE_LINK, &ev[i], ms);
   if (n || blk_wants_status(&BLE_LINK)) bleOfferStatus(n == 0);
@@ -1294,7 +1322,7 @@ void setup() {
   eda_tick_reset(&edaClock, EDA_TICK_US);
   startPipeline();
   sketchPhase = ZEROING; phaseStartUs = esp_timer_get_time();
-#if AURALIS_HW_P4
+#if AURALIS_P4_FAMILY
   enterPowerHold(phaseStartUs, "startup");             // P4: no excitation until battery-only is confirmed
 #else
   Serial.println("\n[1/4] ZERO: keep the EDA electrodes OFF the skin and apart (3 s)...");

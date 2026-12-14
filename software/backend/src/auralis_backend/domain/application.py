@@ -155,7 +155,9 @@ class DeviceHealth(ContractModel):
     status: DeviceStatus | None = Field(description="Latest admitted DEVICE_STATUS; null before the first.")
     status_received_at: UtcTimestamp | None
     battery_mv_uncalibrated: int | None = Field(
-        ge=0, description="Uncalibrated ADC estimate in mV; never a percentage. Null when not sensed or unknown."
+        ge=0,
+        description="Uncalibrated ADC estimate in mV; never a percentage. Null when not sensed, not fitted (no "
+        "battery divider on the board) or unknown; null is never zero, full or healthy.",
     )
     compatibility: CompatibilityReport | None
 

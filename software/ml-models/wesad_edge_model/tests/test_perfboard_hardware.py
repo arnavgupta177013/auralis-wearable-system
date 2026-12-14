@@ -1,9 +1,12 @@
 """
-Tests for the XIAO ESP32-C3 perfboard P4 integration (perfboard assembly manual rev P4, 12 Dec 2026; the assembled
-board is NOT confirmed): switched wrist EDA excitation, the series-sense conductance conversion
-(EXC - 100k - skin - node - 330k - RET), acquisition timing budget, USB / battery power interlock, PWM motor backend,
-status LED, event button, compile-time board guards (including the refusal of the retired provisional profile), the
-P4 safe-state initialisation and the device-status hardware object.
+Tests for the XIAO ESP32-C3 perfboard P4 AS BUILT (circuit: assembly manual rev P4, 12 Dec 2026; pin map and
+capabilities: firmware hand-over of 14 Dec 2026, reported by the hardware owner, NOT confirmed by these tests):
+I2C on GPIO5 / GPIO10, status LED on GPIO2 (active HIGH), no battery-voltage divider, no finger EDA, pads GPIO6 / 7 / 21
+unusable. Covered: switched wrist EDA excitation, the series-sense conductance conversion
+(EXC - 100k - skin - node - 330k - RET), acquisition timing budget, the USB interlock with an absent battery
+measurement (battery_state "not_fitted": the interlock is never released outside the bench configuration), PWM motor
+backend, status LED, event button, compile-time board guards (including the refusal of the retired as-designed P4,
+P1 and provisional profiles), the safe-state initialisation and the device-status hardware object.
 
     PerfboardHostGroups   host-compiled C checks (test/perfboard_tests.c) on production headers with a simulated GPIO
                           and SYNTHETIC signals: excitation invariants after every GPIO operation, known-resistor
@@ -11,14 +14,15 @@ P4 safe-state initialisation and the device-status hardware object.
     P4ActuatorGlue      the sketch's actuator glue (PWM backend) under the P4 board_config.h
     BoardConfigGuards     board_config.h accepts the safe flag combinations and rejects every unsafe one at compile time
     HardwareProbe         firmware_build.py reads the effective P4 configuration from the header
-    P4DeviceStatus      device-status records with the hardware object from a live host session pass the contract;
-                          corrupted records are refused
+    P4DeviceStatus      records of the retired as-designed P4 (battery divider fitted) still pass the contract
+    AsBuiltDeviceStatus   as-built records (battery not fitted, interlock held) pass; every battery mis-report is refused
     P4NameTables        C name tables == schema enums; the validator's permission mask == alert_manager.h
     P4IndependentFixtures exact-fraction (Python) derivation of the P4 network vs the manual's bench table and the
                           firmware constants; independent of the C model
     P4ProfileIdentity     board id / hardware revision / pin profile and actuator enablement per define set
-    P4StaticSafety        source checks: safe-state order in setup(), motor-gate pull-down, finger pins never excited,
-                          series-sense configuration on P4, retired profile not built
+    P4StaticSafety        source checks: safe-state order in setup(), motor-gate pull-down, GPIO21 released, finger pins
+                          never excited, I2C pins never reconfigured, GPIO2 never an ADC input, LED polarity,
+                          battery capability never advertised without a divider, series-sense configuration
 
 Synthetic and compile-time checks only. Nothing here is evidence about the assembled board, its wiring, electrical
 behaviour, skin or physiology; physical results stay NOT RUN until hardware execution.
@@ -46,10 +50,14 @@ FW = EB.FIRMWARE
 TOOLS = REPO / "firmware" / "esp32" / "tools"
 SCHEMA = REPO / "documentation" / "system-architecture" / "telemetry" / "device-status-v1.schema.json"
 
-P4 = ("ARDUINO_XIAO_ESP32C3", "AURALIS_HW_P4=1")
-WIRED = P4 + ("AURALIS_P4_WIRING_CONFIRMED=1",)
-MOTOR = ("AURALIS_P4_POWER_SENSE_CONFIRMED=1", "AURALIS_P4_MOTOR_CONFIRMED=1",
-         "AURALIS_P4_MOTOR_PWM_HZ=1000", "AURALIS_P4_MOTOR_DUTY_PERMILLE=650")   # compile-only values, not approved
+P4 = ("ARDUINO_XIAO_ESP32C3", "AURALIS_HW_P4_AS_BUILT=1")           # the as-built P4 perfboard (current target)
+RETIRED_P4 = ("ARDUINO_XIAO_ESP32C3", "AURALIS_HW_P4=1")             # as-designed P4 pin map: refused
+WIRED = P4 + ("AURALIS_P4_AS_BUILT_WIRING_CONFIRMED=1",)
+USB = "AURALIS_P4_AS_BUILT_USB_DETECT_CONFIRMED=1"
+EXC = "AURALIS_P4_AS_BUILT_EDA_EXCITATION_CONFIRMED=1"
+LED = "AURALIS_P4_AS_BUILT_STATUS_LED_CONFIRMED=1"
+MOTOR = (USB, "AURALIS_P4_AS_BUILT_MOTOR_CONFIRMED=1",
+         "AURALIS_P4_AS_BUILT_MOTOR_PWM_HZ=1000", "AURALIS_P4_AS_BUILT_MOTOR_DUTY_PERMILLE=650")   # compile-only, not approved
 
 
 def _load(name: str):
@@ -108,7 +116,7 @@ def _host_batch(jobs: dict, source: str, mode: str) -> dict:
 @host_compiler
 class PerfboardHostGroups(unittest.TestCase):
     # exact number of CHECK statements per group (a smaller count means checks were silently skipped)
-    MIN_CHECKS = {"excitation": 25, "conversion": 35, "schedule": 7, "power": 20, "io": 15, "pipeline": 4}
+    MIN_CHECKS = {"excitation": 25, "conversion": 38, "schedule": 7, "power": 27, "io": 15, "pipeline": 4}
 
     @classmethod
     def setUpClass(cls):
@@ -135,7 +143,11 @@ class PerfboardHostGroups(unittest.TestCase):
         self.assertGreaterEqual(int(re.search(r"steady (\d+)", worst).group(1)), 19, worst)
 
     def test_power_interlock_and_battery_hysteresis(self):
-        self._group("power")
+        r = self._group("power")
+        names = {n for n in r["pass"]}
+        for need in ("not_fitted_never_permits_with_usb_absent", "not_fitted_refuses_every_reading",
+                     "not_fitted_state_distinct_from_unknown_and_low", "fitted_board_never_reports_not_fitted"):
+            self.assertIn(need, names)
 
     def test_status_led_and_event_button(self):
         self._group("io")
@@ -155,7 +167,7 @@ class P4ActuatorGlue(unittest.TestCase):
     PWM = {"pwm_init": 4, "pwm_timer_config_fail": 3, "pwm_channel_config_fail": 3, "pwm_duty_fail": 3}
     HELD = {"p4_default": P4 + ("AURALIS_DIAGNOSTIC_BUILD=0",),
             "p4_diagnostic": P4 + ("AURALIS_DIAGNOSTIC_BUILD=1",),
-            "p4_wired_no_motor": WIRED + ("AURALIS_DIAGNOSTIC_BUILD=0", "AURALIS_P4_POWER_SENSE_CONFIRMED=1"),
+            "p4_wired_no_motor": WIRED + ("AURALIS_DIAGNOSTIC_BUILD=0", USB),
             "p4_motor_diagnostic": WIRED + MOTOR + ("AURALIS_DIAGNOSTIC_BUILD=1",)}
 
     def _run(self, exe, scenario, n):
@@ -185,34 +197,51 @@ class BoardConfigGuards(unittest.TestCase):
         "p4_default": P4,
         "p4_default_diagnostic": P4 + ("AURALIS_DIAGNOSTIC_BUILD=1",),
         "p4_wired": WIRED,
-        "p4_power": WIRED + ("AURALIS_P4_POWER_SENSE_CONFIRMED=1",),
-        "p4_excitation": WIRED + ("AURALIS_P4_POWER_SENSE_CONFIRMED=1", "AURALIS_P4_EDA_EXCITATION_CONFIRMED=1"),
-        "p4_finger": WIRED + ("AURALIS_P4_POWER_SENSE_CONFIRMED=1", "AURALIS_P4_EDA_EXCITATION_CONFIRMED=1",
-                                "AURALIS_P4_FINGER_EDA_CONFIRMED=1"),
-        "p4_led": WIRED + ("AURALIS_P4_STATUS_LED_CONFIRMED=1",),
+        "p4_usb_detect": WIRED + (USB,),
+        "p4_excitation": WIRED + (USB, EXC),
+        "p4_led": WIRED + (LED,),
         "p4_motor": WIRED + MOTOR,
-        "p4_bench_diagnostic": WIRED + ("AURALIS_DIAGNOSTIC_BUILD=1", "AURALIS_P4_EDA_EXCITATION_CONFIRMED=1",
-                                          "AURALIS_P4_BENCH_EXCITATION=1"),
+        "p4_every_function": WIRED + MOTOR + (EXC, LED),
+        "p4_every_function_diagnostic": WIRED + MOTOR + (EXC, LED, "AURALIS_DIAGNOSTIC_BUILD=1"),
+        "p4_bench_diagnostic": WIRED + ("AURALIS_DIAGNOSTIC_BUILD=1", EXC, "AURALIS_P4_AS_BUILT_BENCH_EXCITATION=1"),
     }
     REJECT = {
-        "p4_on_devkit": ("ARDUINO_ESP32_DEV", "AURALIS_HW_P4=1"),
-        "p4_flag_without_profile": ("ARDUINO_XIAO_ESP32C3", "AURALIS_P4_WIRING_CONFIRMED=1"),
+        "p4_on_devkit": ("ARDUINO_ESP32_DEV", "AURALIS_HW_P4_AS_BUILT=1"),
+        "p4_flag_without_profile": ("ARDUINO_XIAO_ESP32C3", "AURALIS_P4_AS_BUILT_WIRING_CONFIRMED=1"),
         "generic_xiao_flag_with_p4": P4 + ("AURALIS_XIAO_WIRING_CONFIRMED=1",),
-        "power_without_wiring": P4 + ("AURALIS_P4_POWER_SENSE_CONFIRMED=1",),
-        "led_without_wiring": P4 + ("AURALIS_P4_STATUS_LED_CONFIRMED=1",),
-        "excitation_without_power_or_bench": WIRED + ("AURALIS_P4_EDA_EXCITATION_CONFIRMED=1",),
-        "finger_without_excitation": WIRED + ("AURALIS_P4_POWER_SENSE_CONFIRMED=1", "AURALIS_P4_FINGER_EDA_CONFIRMED=1"),
-        "bench_in_normal_build": WIRED + ("AURALIS_P4_EDA_EXCITATION_CONFIRMED=1", "AURALIS_P4_BENCH_EXCITATION=1"),
-        "bench_without_excitation": WIRED + ("AURALIS_DIAGNOSTIC_BUILD=1", "AURALIS_P4_BENCH_EXCITATION=1"),
-        "motor_without_power_sense": WIRED + ("AURALIS_P4_MOTOR_CONFIRMED=1", "AURALIS_P4_MOTOR_PWM_HZ=1000",
-                                              "AURALIS_P4_MOTOR_DUTY_PERMILLE=650"),
-        "motor_without_frequency": WIRED + ("AURALIS_P4_POWER_SENSE_CONFIRMED=1", "AURALIS_P4_MOTOR_CONFIRMED=1",
-                                            "AURALIS_P4_MOTOR_DUTY_PERMILLE=650"),
-        "motor_without_duty": WIRED + ("AURALIS_P4_POWER_SENSE_CONFIRMED=1", "AURALIS_P4_MOTOR_CONFIRMED=1",
-                                       "AURALIS_P4_MOTOR_PWM_HZ=1000"),
-        "motor_frequency_too_low": WIRED + MOTOR[:2] + ("AURALIS_P4_MOTOR_PWM_HZ=50", "AURALIS_P4_MOTOR_DUTY_PERMILLE=650"),
-        "motor_frequency_too_high": WIRED + MOTOR[:2] + ("AURALIS_P4_MOTOR_PWM_HZ=50000", "AURALIS_P4_MOTOR_DUTY_PERMILLE=650"),
-        "motor_duty_above_full": WIRED + MOTOR[:2] + ("AURALIS_P4_MOTOR_PWM_HZ=1000", "AURALIS_P4_MOTOR_DUTY_PERMILLE=1001"),
+        "usb_without_wiring": P4 + (USB,),
+        "led_without_wiring": P4 + (LED,),
+        "excitation_without_usb_or_bench": WIRED + (EXC,),
+        "bench_in_normal_build": WIRED + (EXC, "AURALIS_P4_AS_BUILT_BENCH_EXCITATION=1"),
+        "bench_without_excitation": WIRED + ("AURALIS_DIAGNOSTIC_BUILD=1", "AURALIS_P4_AS_BUILT_BENCH_EXCITATION=1"),
+        "motor_without_usb_detect": WIRED + MOTOR[1:],
+        "motor_without_frequency": WIRED + MOTOR[:2] + ("AURALIS_P4_AS_BUILT_MOTOR_DUTY_PERMILLE=650",),
+        "motor_without_duty": WIRED + MOTOR[:2] + ("AURALIS_P4_AS_BUILT_MOTOR_PWM_HZ=1000",),
+        "motor_frequency_too_low": WIRED + MOTOR[:2] + ("AURALIS_P4_AS_BUILT_MOTOR_PWM_HZ=50", "AURALIS_P4_AS_BUILT_MOTOR_DUTY_PERMILLE=650"),
+        "motor_frequency_too_high": WIRED + MOTOR[:2] + ("AURALIS_P4_AS_BUILT_MOTOR_PWM_HZ=50000", "AURALIS_P4_AS_BUILT_MOTOR_DUTY_PERMILLE=650"),
+        "motor_duty_above_full": WIRED + MOTOR[:2] + ("AURALIS_P4_AS_BUILT_MOTOR_PWM_HZ=1000", "AURALIS_P4_AS_BUILT_MOTOR_DUTY_PERMILLE=1001"),
+        # capabilities the as-built board does not have: no flag exists, even one defined as 0
+        "finger_flag": WIRED + (USB, EXC, "AURALIS_P4_AS_BUILT_FINGER_EDA_CONFIRMED=1"),
+        "finger_flag_zero": P4 + ("AURALIS_P4_AS_BUILT_FINGER_EDA_CONFIRMED=0",),
+        "battery_sense_flag": WIRED + (USB, "AURALIS_P4_AS_BUILT_BATTERY_SENSE_CONFIRMED=1"),
+        "power_sense_flag": WIRED + ("AURALIS_P4_AS_BUILT_POWER_SENSE_CONFIRMED=1",),
+        "battery_pin_entered": P4 + ("AURALIS_P4_AS_BUILT_PIN_VBAT=2",),
+        # retired as-designed P4 (manual pin map): refused in every form, alone or next to the as-built profile, even
+        # defined as 0 (no alias: each confirmation was given for the other pin map)
+        "retired_p4_profile_alone": RETIRED_P4,
+        "retired_p4_profile_with_as_built": P4 + ("AURALIS_HW_P4=1",),
+        "retired_p4_profile_zero": P4 + ("AURALIS_HW_P4=0",),
+        "retired_p4_wiring_flag": WIRED + ("AURALIS_P4_WIRING_CONFIRMED=1",),
+        "retired_p4_power_flag": WIRED + ("AURALIS_P4_POWER_SENSE_CONFIRMED=1",),
+        "retired_p4_excitation_flag": WIRED + (USB, "AURALIS_P4_EDA_EXCITATION_CONFIRMED=1"),
+        "retired_p4_finger_flag_zero": P4 + ("AURALIS_P4_FINGER_EDA_CONFIRMED=0",),
+        "retired_p4_led_flag": WIRED + ("AURALIS_P4_STATUS_LED_CONFIRMED=1",),
+        "retired_p4_motor_values": WIRED + MOTOR + ("AURALIS_P4_MOTOR_PWM_HZ=1000",),
+        "retired_p4_duty_value": WIRED + MOTOR + ("AURALIS_P4_MOTOR_DUTY_PERMILLE=650",),
+        "retired_p4_motor_flag_zero": P4 + ("AURALIS_P4_MOTOR_CONFIRMED=0",),
+        "retired_p4_bench_flag": WIRED + ("AURALIS_DIAGNOSTIC_BUILD=1", "AURALIS_P4_BENCH_EXCITATION=1"),
+        "retired_p4_on_generic_xiao": ("ARDUINO_XIAO_ESP32C3", "AURALIS_P4_STATUS_LED_CONFIRMED=0"),
+        "retired_p4_on_devkit": ("ARDUINO_ESP32_DEV", "AURALIS_HW_P4=0"),
         # retired provisional profile: refused in every form, even a flag defined as 0 (no silent alias to P4)
         "retired_profile_alone": ("ARDUINO_XIAO_ESP32C3", "AURALIS_HW_REVC=1"),
         "retired_profile_with_p4": P4 + ("AURALIS_HW_REVC=1",),
@@ -227,7 +256,7 @@ class BoardConfigGuards(unittest.TestCase):
         "retired_p1_profile_zero": P4 + ("AURALIS_HW_P1=0",),
         "retired_p1_wiring_flag": WIRED + ("AURALIS_P1_WIRING_CONFIRMED=1",),
         "retired_p1_power_flag": WIRED + ("AURALIS_P1_POWER_SENSE_CONFIRMED=1",),
-        "retired_p1_excitation_flag": WIRED + ("AURALIS_P4_POWER_SENSE_CONFIRMED=1", "AURALIS_P1_EDA_EXCITATION_CONFIRMED=1"),
+        "retired_p1_excitation_flag": WIRED + (USB, "AURALIS_P1_EDA_EXCITATION_CONFIRMED=1"),
         "retired_p1_finger_flag_zero": P4 + ("AURALIS_P1_FINGER_EDA_CONFIRMED=0",),
         "retired_p1_led_flag": WIRED + ("AURALIS_P1_STATUS_LED_CONFIRMED=1",),
         "retired_p1_motor_flag_zero": P4 + ("AURALIS_P1_MOTOR_CONFIRMED=0",),
@@ -260,8 +289,8 @@ class HardwareProbe(unittest.TestCase):
     def setUpClass(cls):
         cls.B = _load("firmware_build")
         jobs = {"devkit": ("ARDUINO_ESP32_DEV",), "p4_default": P4, "p4_motor": WIRED + MOTOR,
-                "p4_bench": WIRED + ("AURALIS_DIAGNOSTIC_BUILD=1", "AURALIS_P4_EDA_EXCITATION_CONFIRMED=1",
-                                       "AURALIS_P4_BENCH_EXCITATION=1")}
+                "p4_bench": WIRED + ("AURALIS_DIAGNOSTIC_BUILD=1", EXC, "AURALIS_P4_AS_BUILT_BENCH_EXCITATION=1"),
+                "p4_every_function": WIRED + MOTOR + (EXC, LED)}
         text = _host_batch(jobs, cls.B.HARDWARE_PROBE, "pre")
         cls.p = {k: cls.B.parse_hardware_probe(v) for k, v in text.items()}
         # the same motor configuration as the build tool records it when it came from --define overrides
@@ -269,13 +298,30 @@ class HardwareProbe(unittest.TestCase):
 
     def test_default_p4_profile_drives_nothing(self):
         p = self.p["p4_default"]
-        self.assertTrue(p["p4_profile"])
-        self.assertEqual((p["hw_revision"], p["eda_topology"], p["actuator_backend"]), ("perfboard_p4", "switched", "none"))
+        self.assertTrue(p["p4_family_profile"])
+        self.assertEqual((p["hw_revision"], p["eda_topology"], p["actuator_backend"]),
+                         ("perfboard_p4_as_built", "switched", "none"))
         self.assertTrue(p["eda_conversion"].startswith("series_sense"), p["eda_conversion"])
         self.assertTrue(all(v is None for v in p["effective_pins"].values()), p["effective_pins"])
         self.assertFalse(any(p["permissions"].values()), p["permissions"])
         self.assertIsNone(p["motor_pwm"])
         self.assertIn("not performed", p["physical_verification"])
+        self.assertTrue(p["battery_voltage_sense"].startswith("not fitted"), p["battery_voltage_sense"])
+        self.assertTrue(p["finger_eda_acquisition"].startswith("not available"), p["finger_eda_acquisition"])
+
+    def test_every_as_built_function_confirmed_uses_the_reported_pins_only(self):
+        """Effective pins with every as-built flag set: exactly the hand-over map; never a finger, battery or
+        unusable pad (the I2C pins are checked by AsBuiltPinRules)."""
+        p = self.p["p4_every_function"]
+        pins = p["effective_pins"]
+        self.assertEqual((pins["eda_exc_w"], pins["eda_ret_w"], pins["usb_det"], pins["status_led"], pins["button"],
+                          pins["alert"]), (3, 4, 8, 2, 9, 20))
+        self.assertEqual((pins["eda_exc_f"], pins["eda_ret_f"], pins["vbat"]), (None, None, None))
+        self.assertFalse({6, 7, 21} & {v for v in pins.values() if v is not None}, pins)
+        self.assertFalse(p["permissions"]["finger_eda_wired"])
+        self.assertTrue(p["permissions"]["power_sense"])
+        self.assertTrue(p["battery_voltage_sense"].startswith("not fitted"), p["battery_voltage_sense"])
+        self.assertIn("never be", p["motor_pwm"]["runtime_limitation"])
 
     def test_confirmed_motor_reports_pwm_values_as_entered_not_measured(self):
         p = self.p["p4_motor"]
@@ -304,7 +350,7 @@ class HardwareProbe(unittest.TestCase):
         self.assertIn("compile-only override", B.pins_note({"confirmed": True}, True))
         self.assertIn("does not verify", B.pins_note({"confirmed": True}, False))
         self.assertIn("confirmed=false", B.pins_note({"confirmed": False}, False))
-        on = {"macro": "AURALIS_P4_MOTOR_CONFIRMED", "confirmed": True, "enabled": True}
+        on = {"macro": "AURALIS_P4_AS_BUILT_MOTOR_CONFIRMED", "confirmed": True, "enabled": True}
         self.assertIn("compile-only override, NOT authorised", B.actuator_state("normal", {"alert": 20}, on, True))
         self.assertIn("board_config.h entry", B.actuator_state("normal", {"alert": 20}, on, False))
 
@@ -312,7 +358,8 @@ class HardwareProbe(unittest.TestCase):
         self.assertTrue(self.p["p4_bench"]["permissions"]["bench_only_excitation"])
         self.assertEqual(self.p["p4_bench"]["effective_pins"]["eda_exc_w"], 3)
         d = self.p["devkit"]
-        self.assertEqual((d["p4_profile"], d["eda_topology"], d["hw_revision"]), (False, "fixed_divider", "breadboard_v0.3"))
+        self.assertEqual((d["p4_family_profile"], d["eda_topology"], d["hw_revision"]), (False, "fixed_divider", "breadboard_v0.3"))
+        self.assertTrue(d["battery_voltage_sense"].startswith("not sensed"), d["battery_voltage_sense"])
         self.assertTrue(d["eda_conversion"].startswith("fixed_divider"), d["eda_conversion"])
 
     def test_tools_run_from_the_canonical_repository_root(self):
@@ -334,14 +381,16 @@ class HardwareProbe(unittest.TestCase):
 
     def test_incomplete_probe_is_refused(self):
         with self.assertRaises(ValueError):
-            self.B.parse_hardware_probe("auralis_hw hw_p4 1\n")
+            self.B.parse_hardware_probe("auralis_hw p4_family 1\n")
 
     def test_retired_board_id_is_refused_without_alias(self):
         B = self.B
         self.assertNotIn("xiao_esp32c3_revc", B.BOARDS)
         self.assertNotIn("xiao_esp32c3_p1", B.BOARDS)
-        self.assertIn("xiao_esp32c3_p4", B.BOARDS)
-        for retired, commit in (("xiao_esp32c3_revc", "54f14a0"), ("xiao_esp32c3_p1", "3437875")):
+        self.assertNotIn("xiao_esp32c3_p4", B.BOARDS)
+        self.assertIn("xiao_esp32c3_p4_as_built", B.BOARDS)
+        for retired, commit in (("xiao_esp32c3_revc", "54f14a0"), ("xiao_esp32c3_p1", "3437875"),
+                                ("xiao_esp32c3_p4", "72ed46a")):
             with self.subTest(retired):
                 err = __import__("io").StringIO()
                 code = None
@@ -353,15 +402,18 @@ class HardwareProbe(unittest.TestCase):
                     except Exception as e:   # reaching the build path at all means the migration check did not refuse it
                         self.fail(f"retired board id was not refused before the build path ({type(e).__name__}: {e})")
                 self.assertEqual(code, 2, "retired board id must be refused with an argument error (exit 2)")
-                self.assertIn("xiao_esp32c3_p4", err.getvalue())
+                self.assertIn("xiao_esp32c3_p4_as_built", err.getvalue())
                 self.assertIn(commit, err.getvalue())
 
     def test_p4_board_and_define_validation(self):
         B = self.B
-        self.assertEqual(B.board_defines("xiao_esp32c3_p4"), ["AURALIS_HW_P4=1"])
+        self.assertEqual(B.board_defines("xiao_esp32c3_p4_as_built"), ["AURALIS_HW_P4_AS_BUILT=1"])
         self.assertEqual(B.board_defines("xiao_esp32c3"), [])
-        self.assertNotIn("AURALIS_HW_P1=1", [d for b in B.BOARDS for d in B.board_defines(b)])
-        self.assertIn("-DAURALIS_HW_P4=1", B.build_defines("normal", "0" * 8, B.board_defines("xiao_esp32c3_p4")))
+        every = [d for b in B.BOARDS for d in B.board_defines(b)]
+        self.assertNotIn("AURALIS_HW_P1=1", every)
+        self.assertNotIn("AURALIS_HW_P4=1", every)
+        self.assertIn("-DAURALIS_HW_P4_AS_BUILT=1",
+                      B.build_defines("normal", "0" * 8, B.board_defines("xiao_esp32c3_p4_as_built")))
         for bad in ("AURALIS_DIAGNOSTIC_BUILD=0", "AURALIS_SOURCE_DIGEST=1", "X=1; rm", "AURALIS_X=abc"):
             with self.subTest(bad), self.assertRaises(ValueError):
                 B.build_defines("normal", "0" * 8, [bad])
@@ -418,6 +470,86 @@ class P4DeviceStatus(unittest.TestCase):
             "physical_claim": ready(lambda r: r["hardware"].update(physical_verification="verified")),
             "measured_output_claim": ready(lambda r: r["hardware"]["actuator"].update(output_basis="measured")),
             "unknown_field": ready(lambda r: r["hardware"].update(extra=1)),
+        }
+        for name, rec in mutants.items():
+            with self.subTest(name):
+                self.assertNotEqual(self._errors([rec]), [], name)
+
+
+@host_compiler
+class AsBuiltDeviceStatus(unittest.TestCase):
+    """As-built records from a live host session (status-p4-as-built): no battery divider, so battery_mv is null, the
+    state is not_fitted, the interlock carries battery_not_fitted and is never released in a normal build."""
+
+    @classmethod
+    def setUpClass(cls):
+        from src import device_status_fixtures as G
+        cls.T = _load("telemetry_contract")
+        cls.schema = cls.T.load_status_schema()
+        recs, cls.out = G.host_records(G.build_host(), "status-p4-as-built")
+        cls.recs = [r["ds"] for r in recs if r["type"] == "device_status"]
+
+    def _errors(self, recs):
+        return self.T.validate_status_lines([json.dumps(r) for r in recs], self.schema, "synthetic")["errors"]
+
+    def test_records_pass_and_the_interlock_is_always_held(self):
+        self.assertEqual(len(self.recs), 5, self.out[-3:])
+        self.assertEqual(self._errors(self.recs), [])
+        for r in self.recs:
+            hw, pw = r["hardware"], r["hardware"]["power"]
+            self.assertEqual((hw["board"], hw["hw_revision"]), ("xiao_esp32c3_p4_as_built", "perfboard_p4_as_built"))
+            self.assertEqual((pw["battery_state"], pw["battery_mv"]), ("not_fitted", None))
+            self.assertIn("battery_not_fitted", pw["interlock"])
+            self.assertFalse({"battery_unknown", "battery_low"} & set(pw["interlock"]))
+            self.assertTrue(pw["interlock_active"])
+            self.assertEqual(hw["eda"]["excitation"], "idle")
+            self.assertFalse(r["alert"]["actuator_commanded"])
+            self.assertFalse(r["alert"]["actuator_permitted"])
+            self.assertNotEqual(r["reliability"]["state"], "monitoring_ready")
+            self.assertEqual(hw["eda"]["finger"], "not_permitted")
+        self.assertEqual([r["hardware"]["power"]["usb"] for r in self.recs], ["unknown", "present", "absent", "absent", "absent"])
+        self.assertEqual(self.recs[3]["hardware"]["power"]["interlock"], ["battery_not_fitted"])   # battery only: held
+
+    def test_every_battery_misreport_is_refused(self):
+        held = self.recs[3]
+
+        def mut(f, src=held):
+            r = copy.deepcopy(src); f(r); return r
+
+        def pw(**kw):
+            return lambda r: r["hardware"]["power"].update(**kw)
+
+        def drop_reason(r):
+            p = r["hardware"]["power"]
+            p["interlock"] = [x for x in p["interlock"] if x != "battery_not_fitted"]
+            p["interlock_raw"] &= ~(1 << 6)
+
+        def add_reason(name, bit):
+            def f(r):
+                p = r["hardware"]["power"]
+                p["interlock"] = sorted(set(p["interlock"]) | {name}, key=self.T.load_status_schema()["properties"]["hardware"]
+                                        ["properties"]["power"]["properties"]["interlock"]["items"]["enum"].index)
+                p["interlock_raw"] |= 1 << bit
+            return f
+
+        def release(r):
+            r["hardware"]["power"]["interlock_active"] = False
+            r["reliability"]["faults"] = [x for x in r["reliability"]["faults"] if x != "power_interlock"]
+            r["reliability"]["faults_raw"] &= ~(1 << 7)
+            r["alert"]["inhibit"] = [x for x in r["alert"]["inhibit"] if x != "power_interlock"]
+            r["alert"]["inhibit_raw"] &= ~(1 << 9)
+        mutants = {
+            "substitute_zero_voltage": mut(pw(battery_mv=0)),
+            "substitute_full_voltage": mut(pw(battery_mv=4200)),
+            "reported_ok": mut(pw(battery_state="ok", battery_mv=3900)),
+            "reported_unknown": mut(pw(battery_state="unknown")),
+            "reported_not_sensed": mut(pw(battery_state="not_sensed")),
+            "not_fitted_reason_missing": mut(drop_reason),
+            "battery_unknown_reason_added": mut(add_reason("battery_unknown", 4)),
+            "battery_low_reason_added": mut(add_reason("battery_low", 5)),
+            "interlock_released_in_normal_build": mut(release),
+            "not_fitted_on_devkit_board": mut(lambda r: r["hardware"].update(board="esp32_devkit")),
+            "not_fitted_on_retired_p4_board": mut(lambda r: r["hardware"].update(board="xiao_esp32c3_p4")),
         }
         for name, rec in mutants.items():
             with self.subTest(name):
@@ -521,6 +653,21 @@ class P4IndependentFixtures(unittest.TestCase):
         self.assertGreater(g(20000), 100.0)
         self.assertLess(g(50), 0.05)
 
+    def test_handover_bench_reading_and_formula_orientation(self):
+        """Hand-over (14 Dec 2026) REPORTED reading, nominal 1 MOhm: A0 0.770 V, A3 3.294 V, '~982 kOhm'. Reproduced
+        exactly: 330k * (3.294 - 0.770) / 0.770 - 100k = 981714 2/7 Ohm (-1.83 % of nominal). The opposite orientation
+        (R4 * A0 / (A3 - A0) - R3) would give 674 Ohm, so the firmware form is the one consistent with the reading.
+        Arithmetic only: the reading itself is the hardware owner's, not a measurement made here."""
+        a0, a3 = Fraction("0.770"), Fraction("3.294")
+        r = self.R_SENSE * (a3 - a0) / a0 - self.R_EXC
+        self.assertEqual(r, Fraction(981714) + Fraction(2, 7))
+        self.assertEqual(round(float((r - 1_000_000) / 1_000_000 * 100), 2), -1.83)
+        self.assertEqual(round(float(r / 1000)), 982)
+        wrong = self.R_SENSE * a0 / (a3 - a0) - self.R_EXC
+        self.assertEqual(round(float(wrong)), 674)
+        # forward model at the reported supply: an exact 1 MOhm would read 0.7602 V, 9.8 mV below the reported A0
+        self.assertAlmostEqual(float(a3 * self.R_SENSE / (self.R_SENSE + self.R_EXC + 1_000_000)), 0.76015, places=5)
+
     def test_firmware_constants_equal_the_manual_values(self):
         h = (FW / "eda_frontend.h").read_text(encoding="utf-8")
         val = lambda name: float(re.search(rf"#define {name}\s+([0-9.]+)f", h).group(1))
@@ -543,7 +690,7 @@ auralis_act 0
 class P4ProfileIdentity(unittest.TestCase):
     """Profile selection and actuator enablement as compiled (board_config.h through the host preprocessor)."""
     JOBS = {"devkit": ("ARDUINO_ESP32_DEV",), "generic": ("ARDUINO_XIAO_ESP32C3",), "p4": P4, "p4_wired": WIRED,
-            "p4_power": WIRED + ("AURALIS_P4_POWER_SENSE_CONFIRMED=1",), "p4_led": WIRED + ("AURALIS_P4_STATUS_LED_CONFIRMED=1",),
+            "p4_power": WIRED + (USB,), "p4_led": WIRED + (LED,),
             "p4_motor": WIRED + MOTOR, "p4_motor_diag": WIRED + MOTOR + ("AURALIS_DIAGNOSTIC_BUILD=1",)}
 
     @classmethod
@@ -557,12 +704,41 @@ class P4ProfileIdentity(unittest.TestCase):
     def test_each_board_selects_its_own_profile(self):
         self.assertEqual(self.id["devkit"], ("esp32_devkit", "breadboard_v0.3", "breadboard_schematic_v0.3"))
         self.assertEqual(self.id["generic"], ("xiao_esp32c3", "generic", "compile_test"))
-        self.assertEqual(self.id["p4"], ("xiao_esp32c3_p4", "perfboard_p4", "perfboard_p4_provisional"))
-        self.assertEqual(self.id["p4_wired"], ("xiao_esp32c3_p4", "perfboard_p4", "perfboard_p4_wiring_confirmed"))
+        self.assertEqual(self.id["p4"], ("xiao_esp32c3_p4_as_built", "perfboard_p4_as_built", "perfboard_p4_as_built_provisional"))
+        self.assertEqual(self.id["p4_wired"],
+                         ("xiao_esp32c3_p4_as_built", "perfboard_p4_as_built", "perfboard_p4_as_built_wiring_confirmed"))
 
     def test_only_the_confirmed_motor_enables_the_actuator(self):
         self.assertEqual({k: v for k, v in self.act.items() if v}, {"p4_motor": 1, "p4_motor_diag": 1},
                          "diagnostic builds are held LOW by the sketch; enablement itself needs the motor flag")
+
+
+PIN_RULE_PROBE = """#include "board_config.h"
+namespace b = auralis_board;
+// damaged pads are never acceptable for any function, strapping / boot-log pins never for a driven function
+static_assert(b::asb_unusable(6) && b::asb_unusable(7) && b::asb_unusable(21), "unusable set");
+static_assert(!b::asb_unusable(5) && !b::asb_unusable(10) && !b::asb_unusable(2), "usable pins flagged");
+static_assert(!b::asb_driven_pin_ok(6) && !b::asb_driven_pin_ok(7) && !b::asb_driven_pin_ok(21), "driven on damaged pad");
+static_assert(!b::asb_driven_pin_ok(2) && !b::asb_driven_pin_ok(8) && !b::asb_driven_pin_ok(9), "driven on strapping pin");
+static_assert(b::asb_driven_pin_ok(3) && b::asb_driven_pin_ok(4) && b::asb_driven_pin_ok(20), "reported driven pins");
+static_assert(b::c3_strapping(2) && b::c3_strapping(8) && b::c3_strapping(9) && !b::c3_strapping(5) && !b::c3_strapping(10), "strap");
+static_assert(b::unsafe_for_actuator(2) && b::unsafe_for_actuator(21) && !b::unsafe_for_actuator(20), "actuator");
+static_assert(b::i2c_pins_exclusive(), "i2c");
+static_assert(AURALIS_PIN_SDA == 5 && AURALIS_PIN_SCL == 10, "i2c pins");
+static_assert(AURALIS_PIN_VBAT == -1 && AURALIS_PIN_EDA_EXC_F == -1 && AURALIS_PIN_EDA_RET_F == -1, "absent functions");
+int main() { return 0; }
+"""
+
+
+@host_compiler
+class AsBuiltPinRules(unittest.TestCase):
+    """The compile-time pin predicates of board_config.h reject the damaged pads and the strapping pins for driven
+    functions (negative cases), in the default and the every-function as-built configuration."""
+
+    def test_predicates_reject_damaged_and_strapping_pins(self):
+        rc = _host_batch({"default": P4, "every": WIRED + MOTOR + (EXC, LED),
+                          "every_diag": WIRED + MOTOR + (EXC, LED, "AURALIS_DIAGNOSTIC_BUILD=1")}, PIN_RULE_PROBE, "syntax")
+        self.assertEqual(rc, {"default": 0, "every": 0, "every_diag": 0})
 
 
 class P4StaticSafety(unittest.TestCase):
@@ -587,12 +763,80 @@ class P4StaticSafety(unittest.TestCase):
     def test_safe_state_init_never_enables_a_driver_and_pulls_the_gate_down(self):
         body = self._body("static void p4SafeStateInit() {")
         self.assertNotRegex(body, r"OUTPUT|gpio_set_level|digitalWrite|pinMode|ledc_")
-        motor = body[body.index("AURALIS_P4_PIN_MOTOR"):body.index("AURALIS_P4_PIN_LED")]
+        motor = body[body.index("AURALIS_P4_AS_BUILT_PIN_MOTOR"):body.index("AURALIS_P4_AS_BUILT_UNUSABLE_GPIO_C")]
         self.assertIn("GPIO_PULLDOWN_ENABLE", motor)
         self.assertIn("GPIO_PULLUP_DISABLE", motor)
         self.assertIn("#if AURALIS_PIN_ALERT < 0", body)
         self.assertIn("#if AURALIS_PIN_STATUS_LED < 0", body)
-        self.assertIn("#if AURALIS_HW_P4", body)
+        self.assertIn("#if AURALIS_P4_FAMILY", body)
+
+    def test_gpio21_is_released_without_pulls_in_every_as_built_build(self):
+        """The U0TXD driver idles HIGH after the boot log into a pad reported stuck at 0 V: released to an input with
+        no pulls unconditionally (not behind a confirmation flag), and never used for anything else."""
+        body = self._body("static void p4SafeStateInit() {")
+        rel = body[body.index("AURALIS_P4_AS_BUILT_UNUSABLE_GPIO_C"):body.index("#if AURALIS_PIN_STATUS_LED < 0")]
+        self.assertIn("GPIO_MODE_INPUT", rel)
+        self.assertIn("GPIO_PULLUP_DISABLE", rel)
+        self.assertIn("GPIO_PULLDOWN_DISABLE", rel)
+        pre = body[:body.index("AURALIS_P4_AS_BUILT_UNUSABLE_GPIO_C")]
+        self.assertEqual(pre.count("#if"), pre.count("#endif") + 1, "the release must sit only under #if AURALIS_P4_FAMILY")
+        for f in ("auralis_model_d.ino", "diagnostic_firmware.h"):
+            txt = (FW / f).read_text(encoding="utf-8")
+            self.assertNotIn("UNUSABLE_GPIO_A", txt)
+            self.assertNotIn("UNUSABLE_GPIO_B", txt)
+            self.assertLessEqual(txt.count("UNUSABLE_GPIO_C"), 1, f)
+
+    def test_i2c_pins_are_initialised_once_and_never_reconfigured(self):
+        """The hand-over: a pinMode() on GPIO5 / GPIO10 after Wire.begin() left the bus reading zeros. The I2C pins are
+        handed to Wire.begin() exactly once and never to any GPIO call; GPIO masks are built with pinBit() so an
+        unassigned (-1) pin can never shift into the mask."""
+        for f in ("auralis_model_d.ino", "diagnostic_firmware.h"):
+            code = re.sub(r"//[^\n]*", "", (FW / f).read_text(encoding="utf-8"))
+            with self.subTest(f):
+                self.assertNotRegex(code, r"(pinMode|digitalWrite|digitalRead|gpio_config|gpio_set_level|gpio_reset_pin|"
+                                          r"gpio_set_direction|gpio_set_pull_mode|analogRead\w*)\(\s*(PIN_SDA|PIN_SCL|"
+                                          r"AURALIS_PIN_SDA|AURALIS_PIN_SCL|AURALIS_P4_AS_BUILT_PIN_SDA|AURALIS_P4_AS_BUILT_PIN_SCL|5|10)\b")
+                self.assertNotRegex(code, r"1ULL\s*<<\s*AURALIS_PIN_(SDA|SCL|EDA_\w+)")
+        ino = (FW / "auralis_model_d.ino").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"Wire\.begin\(([^)]*)\)", re.sub(r"//[^\n]*", "", ino)), ["PIN_SDA, PIN_SCL"])
+        self.assertIn("const int PIN_SDA = AURALIS_PIN_SDA, PIN_SCL = AURALIS_PIN_SCL;", ino)
+        self.assertRegex(ino, r"pinBit\(AURALIS_PIN_EDA_EXC_F\) \|\s*pinBit\(AURALIS_PIN_EDA_RET_F\)")
+
+    def test_gpio2_is_never_a_battery_adc_input(self):
+        """Every ADC call names AURALIS_PIN_VBAT inside '#if AURALIS_PIN_VBAT >= 0' (compiled out on the as-built board,
+        where VBAT is -1 by a static assertion); no ADC call names the LED pin or GPIO2."""
+        ino = (FW / "auralis_model_d.ino").read_text(encoding="utf-8")
+        lines = ino.splitlines()
+        depth_ok = []
+        for i, ln in enumerate(lines):
+            if re.search(r"analog\w*\(", ln) and not ln.strip().startswith("//"):
+                self.assertIn("AURALIS_PIN_VBAT", ln)
+                opened = [l for l in lines[:i] if l.startswith("#if AURALIS_PIN_VBAT >= 0")]
+                depth_ok.append(bool(opened))
+        self.assertTrue(depth_ok and all(depth_ok))
+        self.assertNotRegex(ino, r"analog\w*\(\s*(2|AURALIS_PIN_STATUS_LED|AURALIS_P4_AS_BUILT_PIN_LED)\b")
+        self.assertRegex(self.board, r"#define AURALIS_PIN_VBAT\s+\(-1\)\s+// not fitted")
+
+    def test_status_led_polarity_comes_from_the_board_profile(self):
+        ino = (FW / "auralis_model_d.ino").read_text(encoding="utf-8")
+        writes = [ln for ln in ino.splitlines() if "digitalWrite(AURALIS_PIN_STATUS_LED" in ln]
+        self.assertEqual(len(writes), 2, writes)
+        self.assertTrue(all("AURALIS_STATUS_LED_ACTIVE_HIGH" in w for w in writes), writes)
+        self.assertIn("digitalWrite(AURALIS_PIN_STATUS_LED, AURALIS_STATUS_LED_ACTIVE_HIGH ? LOW : HIGH)", ino)   # off at init
+
+    def test_battery_capability_and_values_are_never_fabricated(self):
+        """DEVICE_INFO advertises battery_voltage only with power sensing AND a fitted divider; the status and BLE
+        records take battery_mv / battery_state from one helper each, which report -1 and 'not_fitted' without one."""
+        ino = (FW / "auralis_model_d.ino").read_text(encoding="utf-8")
+        self.assertIn("(AURALIS_P4_POWER_SENSE && !AURALIS_BATTERY_SENSE_NOT_FITTED) ? (uint32_t)BLP_CAP_BATTERY_VOLTAGE : 0u", ino)
+        self.assertEqual(len(re.findall(r"BLP_CAP_BATTERY_VOLTAGE", ino)), 1)
+        mv = self._body("[[maybe_unused]] static long batteryMvReport() {")
+        self.assertIn("!AURALIS_BATTERY_SENSE_NOT_FITTED && AURALIS_P4_POWER_SENSE && PWR.batt_have", mv)
+        self.assertIn(": -1;", mv)
+        st = self._body("[[maybe_unused]] static const char *batteryStateName() {")
+        self.assertIn('AURALIS_BATTERY_SENSE_NOT_FITTED ? "not_fitted"', st)
+        self.assertNotRegex(ino, r"batt_filtered_mv(?![^\n]*batteryMvReport)[^\n]*(Serial|snprintf|printf)")
+        self.assertIn("pc.battery_fitted = AURALIS_BATTERY_SENSE_NOT_FITTED ? 0u : 1u;", ino)
 
     def test_finger_pins_are_never_given_to_the_excitation_module(self):
         self.assertIn("edx_pins f = { -1, -1 };", self.ino)
@@ -830,7 +1074,7 @@ class P4UsbDetectDivider(unittest.TestCase):
         self.assertNotRegex(ino, r"1ULL\s*<<\s*AURALIS_PIN_USB_DET")       # never in a gpio_config mask
         self.assertNotRegex(ino, r"(digitalWrite|gpio_set_level|ledcAttach)\(\s*AURALIS_PIN_USB_DET")
         board = (FW / "board_config.h").read_text(encoding="utf-8")
-        pin_line = next(ln for ln in board.splitlines() if ln.startswith("#define AURALIS_P4_PIN_USB_DET"))
+        pin_line = next(ln for ln in board.splitlines() if ln.startswith("#define AURALIS_P4_AS_BUILT_PIN_USB_DET"))
         self.assertIn("5V -- R10 200k -- GPIO8 -- R11 330k -- GND", pin_line)
         self.assertNotIn("68k", pin_line)
 

@@ -1,6 +1,6 @@
 # AURALIS BLE reference client
 
-Reference decoder and client for the AURALIS BLE protocol v1.2 (records of v1.0 and v1.1 devices decode too)
+Reference decoder and client for the AURALIS BLE protocol v1.3 (records of v1.0, v1.1 and v1.2 devices decode too)
 ([specification](../../documentation/system-architecture/ble-communication-protocol.md)).
 
 | module | needs | what it does |
@@ -74,5 +74,6 @@ MTU 23 and 247 (read-only `get_comm_diag` queries, written with response), and r
 ```
 
 Result 2026-12-09: 5/5 passed with bleak 0.22.3 (backend bleak-winrt 1.2.0, typing_extensions 4.16.0) on CPython
-3.11.6, Windows. No radio was used: connection, pairing, notification delivery and throughput on a device remain
+3.11.6, Windows.
+Re-run 2026-12-14 with client 1.3.0 (protocol 1.3 vectors): 5/5 passed, same environment. No radio was used: connection, pairing, notification delivery and throughput on a device remain
 NOT RUN (hardware validation guide, B-tests).

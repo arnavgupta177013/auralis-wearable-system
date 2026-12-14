@@ -44,8 +44,10 @@
 
 /* ---- versions and sizes ---- */
 #define BLP_PROTO_MAJOR   1
-#define BLP_PROTO_MINOR   2   /* 1.1: board / hw_revision code 3 (perfboard P1) added; 1.2: code 4 (perfboard P4)
-                                  added, code 3 retired (decodable, never sent); layouts unchanged */
+#define BLP_PROTO_MINOR   3   /* 1.1: board / hw_revision code 3 (perfboard P1) added; 1.2: code 4 (perfboard P4)
+                                  added, code 3 retired (decodable, never sent); 1.3: code 5 (as-built P4 perfboard),
+                                  battery state code 5 "not_fitted" and interlock reason bit 6 "battery_not_fitted"
+                                  added, code 4 retired (decodable, never sent); layouts unchanged */
 #define BLP_FRAG_HDR      4
 #define BLP_MSG_HDR       10
 #define BLP_MSG_CRC       2
@@ -182,19 +184,25 @@ static const char *const BLP_SENSOR_STATUS_NAMES[5] = { "ok", "fault", "recoveri
 static const char *const BLP_RESET_REASON_NAMES[17] = {
     "power_on", "external_pin", "software", "panic", "interrupt_wdt", "task_wdt", "other_wdt", "deep_sleep",
     "brownout", "sdio", "usb", "jtag", "efuse", "power_glitch", "cpu_lockup", "unknown", "not_applicable" };
-/* Code 2 is the retired provisional profile (protocol 1.0 records) and code 3 the retired perfboard P1 (protocol 1.1
-   records); this firmware never sends either. Codes are never reused. */
-#define BLP_BOARD_CODES 5
+/* Code 2 is the retired provisional profile (protocol 1.0 records), code 3 the retired perfboard P1 (protocol 1.1
+   records) and code 4 the retired as-designed perfboard P4 (protocol 1.2 records); this firmware never sends any of
+   them. Codes are never reused. */
+#define BLP_BOARD_CODES 6
 static const char *const BLP_BOARD_NAMES[BLP_BOARD_CODES] = { "esp32_devkit", "xiao_esp32c3", "xiao_esp32c3_revc",
-                                                              "xiao_esp32c3_p1", "xiao_esp32c3_p4" };
+                                                              "xiao_esp32c3_p1", "xiao_esp32c3_p4",
+                                                              "xiao_esp32c3_p4_as_built" };
 static const char *const BLP_HW_REVISION_NAMES[BLP_BOARD_CODES] = { "breadboard_v0.3", "generic", "rev_c", "perfboard_p1",
-                                                                    "perfboard_p4" };
+                                                                    "perfboard_p4", "perfboard_p4_as_built" };
 static const char *const BLP_TOPOLOGY_NAMES[2] = { "fixed_divider", "switched" };
 static const char *const BLP_EXCITATION_NAMES[4] = { "not_present", "idle", "wrist", "finger" };
 static const char *const BLP_EXC_FAULT_NAMES[4] = { "none", "gpio_error", "readback_mismatch", "not_permitted" };
 static const char *const BLP_FINGER_NAMES[3] = { "not_present", "not_permitted", "disabled_acquisition_budget" };
 static const char *const BLP_USB_NAMES[4] = { "not_sensed", "unknown", "absent", "present" };
-static const char *const BLP_BATTERY_NAMES[5] = { "not_sensed", "unknown", "ok", "low", "recovering" };
+/* battery state: not_sensed = no power sensing configured; not_fitted (1.3) = the board has no battery divider
+   (capability absent); unknown = no valid fresh reading (temporary); low / recovering / ok = measured */
+#define BLP_BATTERY_CODES 6
+static const char *const BLP_BATTERY_NAMES[BLP_BATTERY_CODES] = { "not_sensed", "unknown", "ok", "low", "recovering",
+                                                                  "not_fitted" };
 static const char *const BLP_BACKEND_NAMES[3] = { "none", "gpio", "pwm" };
 static const char *const BLP_ACT_FAULT_NAMES[5] = { "none", "timer_create", "timer_start", "timer_stop", "output_init" };
 static const char *const BLP_LED_NAMES[8] = { "not_configured", "off", "power_inhibit", "fault", "startup",

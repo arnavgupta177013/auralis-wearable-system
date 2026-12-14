@@ -25,7 +25,7 @@ from .lifecycle import ComponentRegistry, ComponentStatus, TaskSupervisor
 from .settings import Settings
 
 #: The reference-client release whose code tables this gateway's policy was written against.
-EXPECTED_BLE_CLIENT_VERSION: Final = "1.2.0"
+EXPECTED_BLE_CLIENT_VERSION: Final = "1.3.0"
 
 #: Components planned for later milestones: listed, never reported ready.
 PLANNED_COMPONENTS: Final = {

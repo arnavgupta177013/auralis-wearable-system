@@ -67,9 +67,9 @@ section 5.3 and the telemetry schema).
 
 | field | type, range | null | meaning and validation | src | avail |
 |---|---|---|---|---|---|
-| `protocol_major`, `protocol_minor` | int 0-255 | no | declared version; must equal the message header | D | 1.0, 1.1, 1.2 |
-| `board` | enum `esp32_devkit`, `xiao_esp32c3`, `xiao_esp32c3_revc`, `xiao_esp32c3_p1`, `xiao_esp32c3_p4` | no | board code; P4 (code 4) only from 1.2; codes 2 (Rev C provisional) and 3 (P1) retired: decodable, refused at admission | D | `xiao_esp32c3_p1` from 1.1, `xiao_esp32c3_p4` from 1.2 |
-| `hw_revision` | enum `breadboard_v0.3`, `generic`, `rev_c`, `perfboard_p1`, `perfboard_p4` | no | must form a valid pair with `board` for the declared minor | D | `perfboard_p1` from 1.1, `perfboard_p4` from 1.2 |
+| `protocol_major`, `protocol_minor` | int 0-255 | no | declared version; must equal the message header | D | 1.0, 1.1, 1.2, 1.3 |
+| `board` | enum `esp32_devkit`, `xiao_esp32c3`, `xiao_esp32c3_revc`, `xiao_esp32c3_p1`, `xiao_esp32c3_p4`, `xiao_esp32c3_p4_as_built` | no | board code; the as-built P4 perfboard (code 5) only from 1.3; codes 2 (Rev C provisional), 3 (P1) and 4 (P4 as designed) retired: decodable, refused at admission | D | `xiao_esp32c3_p1` from 1.1, `xiao_esp32c3_p4` from 1.2, `xiao_esp32c3_p4_as_built` from 1.3 |
+| `hw_revision` | enum `breadboard_v0.3`, `generic`, `rev_c`, `perfboard_p1`, `perfboard_p4`, `perfboard_p4_as_built` | no | must form a valid pair with `board` for the declared minor | D | `perfboard_p1` from 1.1, `perfboard_p4` from 1.2, `perfboard_p4_as_built` from 1.3 |
 | `pin_profile` | string ≤ 40 | no | build-time pin profile; warning unless a confirmed-wiring profile | D | all |
 | `fw_name` | string ≤ 24 | no | must be `auralis_model_d` | D | all |
 | `fw_version` | string ≤ 16 | no | free text; **never** used to infer capabilities | D | all |
@@ -131,10 +131,10 @@ The object is large (about 120 fields). Its canonical field list with descriptio
 | `sensors` | PPG, EDA, IMU status | device state | `motion_quality = unavailable` ⇔ IMU not present |
 | `alert` | alert-manager state, inhibit reasons and raw bits, permission, policy output, actuator command, cooldown, counters | device state | permitted ⇔ no permission-blocking inhibit; commanded ⇒ permitted ∧ policy ∧ active ∧ monitoring_ready |
 | `watchdog`, `reset` | task-watchdog subscription and stall statistics; reset reason and latch | device state | subscribed ⇒ timeout present |
-| `hardware` | board, revision, pin profile, permissions, EDA front end, power and interlock, actuator, status LED, event button | device state | 21 hardware safety rules (interlock, excitation permissions, motor/PWM, LED permission): see `tests/test_status_hardware_rules.py` |
+| `hardware` | board, revision, pin profile, permissions, EDA front end, power and interlock, actuator, status LED, event button | device state | 26 hardware safety rules (interlock, excitation permissions, motor/PWM, LED permission, and 7 battery-capability rules: `not_fitted` only from the as-built P4 perfboard, never with a voltage, a battery reading failure or a released interlock outside the bench configuration): see `tests/test_status_hardware_rules.py` |
 | `diagnostic_measurements` | `skin_temp_c` (uncalibrated NTC β), `skin_temp_status`, `supply_v` | uncalibrated diagnostic | never a model input, never a clinical temperature |
 
-`hardware` is present in every BLE DEVICE_STATUS (1.0, 1.1 and 1.2) and may be absent in serial (USB) records.
+`hardware` is present in every BLE DEVICE_STATUS (1.0 to 1.3) and may be absent in serial (USB) records.
 `hardware.physical_verification` is the constant `not_verified_by_firmware`. `hardware.power.battery_mv` is an
 uncalibrated ADC estimate in mV, null when not sensed or unknown, and never a percentage.
 `hardware.actuator.output_basis` is the constant `commanded_not_measured`: the device reports what it commanded,

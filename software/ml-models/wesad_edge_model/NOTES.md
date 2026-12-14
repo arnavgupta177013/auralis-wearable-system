@@ -2106,3 +2106,28 @@ hardware validation guide. Frozen Model D unchanged; no hardware permission chan
   removed (Git history at 3437875); the P1 test record and the code-3 decoding are kept.
 - Not run: everything physical (wiring, USB_DET levels, fitted motion module identity, node voltages, gate voltage,
   charge current, motor, LED, button, radio). No flashing; no person-connected testing.
+
+## 2026-12-14 - Perfboard P4 as-built hardware capability reconciliation (branch fix/perfboard-as-built-hardware-reconciliation; host- and compile-verified only)
+
+- Source: firmware hand-over of 14 Dec 2026 from the hardware owner (5 pages, SHA-256 e26d61cf...4e4f): the assembled
+  board differs from the P4 manual. Design: `documentation/system-architecture/perfboard-p4-as-built-hardware-reconciliation.md`;
+  register items P4-10 ... P4-17; record `test-evidence/perfboard-p4-as-built-reconciliation-test-record.md`.
+- New sole perfboard target `xiao_esp32c3_p4_as_built` / `perfboard_p4_as_built` (`AURALIS_HW_P4_AS_BUILT`,
+  `AURALIS_P4_AS_BUILT_*` flags; BLE protocol 1.3 code 5; firmware 0.7.0; client 1.3.0). Not called "P5". I2C GPIO5/10,
+  LED GPIO2 (active HIGH), GPIO6/7/21 damaged (never assigned; GPIO21 released after boot), no finger EDA. The
+  as-designed P4 profile (`AURALIS_HW_P4`, code 4) is retired: compile error, build refused, refused at the gateway;
+  1.2 vectors kept byte-exact as `ble_protocol_vectors_v1_2_historical.json`.
+- No battery divider: battery state `not_fitted` (capability absent; distinct from `unknown` = temporary failure and
+  `low` = measured), interlock reason `battery_not_fitted`, voltage always null, DEVICE_INFO never declares
+  `battery_voltage`. Fail closed: monitoring, normal-build excitation and the motor are permanently inhibited on this
+  board; no bypass, no new bench mode. Blocker P4-10 (monitoring needs a fitted battery divider), plus C11 and P4-03.
+- EDA formula was already the hand-over's form; hand-over reading reproduced (981,714.29 Ohm); 2.2 MOhm fixture vector
+  added. Motor 20 kHz / 8-bit not adopted (no default); "drain < 0.3 V" is necessary, not sufficient.
+- Tests: selfcontained 358 run, PASS; full 399 run, PASS (0 skips); embedded mutation 207/207 killed (164 behavioural,
+  43 static); backend 643 passed, mutation 58/58, coverage statement 97.46 % / branch 94.28 % (gate.py 93.21 % after two
+  regression tests for held records after a fault and late out-of-order windows); builds 0 warnings,
+  clean as-built builds byte-identical. Frozen Model D files unchanged (20 protected files).
+- .gitattributes: LF pinned for the historical BLE vector files (their tests hash the LF bytes; a fresh Windows
+  checkout with autocrlf=true gave CRLF and mismatching hashes). Blocker register consolidated: P4-10, C11, P4-03
+  blockers; P4-01 gating USB-detect confirmation.
+- Not run: everything physical. No flashing; no person-connected testing.

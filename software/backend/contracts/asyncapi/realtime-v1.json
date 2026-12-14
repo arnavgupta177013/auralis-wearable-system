@@ -2033,7 +2033,8 @@
               "xiao_esp32c3",
               "xiao_esp32c3_revc",
               "xiao_esp32c3_p1",
-              "xiao_esp32c3_p4"
+              "xiao_esp32c3_p4",
+              "xiao_esp32c3_p4_as_built"
             ],
             "title": "Board",
             "type": "string"
@@ -2050,7 +2051,8 @@
               "generic",
               "rev_c",
               "perfboard_p1",
-              "perfboard_p4"
+              "perfboard_p4",
+              "perfboard_p4_as_built"
             ],
             "title": "Hw Revision",
             "type": "string"
@@ -2695,16 +2697,18 @@
                 "type": "null"
               }
             ],
-            "description": "Uncalibrated divider estimate (mV); not a battery percentage. Null when unknown.",
+            "description": "Uncalibrated divider estimate (mV); not a battery percentage. Null when not sensed, not fitted or unknown (never a substitute value).",
             "title": "Battery Mv"
           },
           "battery_state": {
+            "description": "not_fitted: the board has no battery divider (capability absent, never a reading); not_sensed: no power sensing configured; unknown: divider fitted, no valid fresh reading; ok / low / recovering: measured, uncalibrated.",
             "enum": [
               "not_sensed",
               "unknown",
               "ok",
               "low",
-              "recovering"
+              "recovering",
+              "not_fitted"
             ],
             "title": "Battery State",
             "type": "string"
