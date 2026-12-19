@@ -101,6 +101,27 @@ class Settings(BaseSettings):
         "fixtures). They are always kept apart from physical observations.",
     )
 
+    storage_enabled: bool = Field(
+        default=False,
+        description="Open the encrypted gateway store at start-up (telemetry ingestion and the internal change "
+        "feed need it). Off by default: nothing is written to disk unless enabled.",
+    )
+    storage_dir: Path | None = Field(
+        default=None,
+        description="Directory of the gateway store (database, key ring, backups). Default: "
+        "%LOCALAPPDATA%\\AURALIS\\backend. Must be local, not a link and not inside a source checkout.",
+    )
+    storage_max_database_bytes: int = Field(
+        default=2 * 1024**3, ge=64 * 1024**2, le=64 * 1024**3, description="Writes stop at this database size."
+    )
+    storage_min_free_bytes: int = Field(
+        default=512 * 1024**2, ge=16 * 1024**2, le=64 * 1024**3, description="Writes stop below this free space."
+    )
+    storage_backup_count: int = Field(default=3, ge=1, le=20, description="Encrypted backups kept.")
+    ingest_queue_capacity: int = Field(default=1024, ge=16, le=65_536)
+    ingest_batch_max_records: int = Field(default=64, ge=1, le=1024)
+    ingest_flush_interval_ms: int = Field(default=250, ge=1, le=5000)
+
     @field_validator("bind_host")
     @classmethod
     def _bind_host_is_host_or_ip(cls, v: str) -> str:

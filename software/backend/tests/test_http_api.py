@@ -49,9 +49,19 @@ def test_readiness_lists_planned_components_as_not_implemented(client):
     states = {c["name"]: c for c in body["components"]}
     assert states["configuration"]["status"] == "ready"
     assert states["ble_compatibility_policy"]["status"] == "ready"
-    for name in ("ble_transport", "persistence", "synchronisation", "application_api", "realtime_events"):
+    for name in ("application_api", "realtime_events", "authentication", "simulator"):
         assert states[name]["status"] == "not_implemented"
         assert states[name]["required"] is False
+    # Implemented, but off by default: storage is not enabled, physical collection is not authorised.
+    for name in ("persistence", "telemetry_ingestion", "synchronisation"):
+        assert (states[name]["status"], states[name]["required"], states[name]["state"]) == (
+            "disabled",
+            False,
+            "disabled",
+        )
+    assert states["ble_transport"]["status"] == "disabled"
+    assert states["ble_transport"]["state"] == "physical_collection_not_authorised"
+    assert states["ble_transport"]["required"] is False
 
 
 def test_readiness_is_503_while_shutting_down_or_when_a_required_component_fails(client):

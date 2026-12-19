@@ -2,8 +2,9 @@
 
 * ``GET /health/live``: the process is running and serving HTTP. It never inspects devices, storage or data.
 * ``GET /health/ready``: 200 only while every *required* component is ready and the application is not shutting
-  down; otherwise 503 with the same body. Planned components are listed as ``not_implemented`` and are never
-  reported ready. No physiological, device or personal information is returned.
+  down; otherwise 503 with the same body. Storage states (``state``) are read at request time. A disconnected or
+  incompatible wearable never makes the backend unready. Planned components are listed as ``not_implemented`` and
+  are never reported ready. No physiological, device or personal information is returned.
 """
 
 from __future__ import annotations
@@ -50,8 +51,11 @@ async def live(runtime: AppRuntime = Depends(get_runtime)) -> LivenessResponse: 
     },
 )
 async def ready(runtime: AppRuntime = Depends(get_runtime)) -> JSONResponse:  # noqa: B008 - FastAPI idiom
+    runtime.refresh_components()
     components = [
-        ComponentReadiness(name=s.name, status=ComponentStatusName(s.status), required=s.required, detail=s.detail)
+        ComponentReadiness(
+            name=s.name, status=ComponentStatusName(s.status), required=s.required, detail=s.detail, state=s.state
+        )
         for s in runtime.components.states()
     ]
     ok = runtime.components.ready() and not runtime.shutting_down

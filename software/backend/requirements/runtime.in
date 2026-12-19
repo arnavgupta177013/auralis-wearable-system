@@ -1,6 +1,9 @@
 # Direct third-party runtime dependencies (must equal [project].dependencies in ../pyproject.toml minus the local
 # package auralis-ble-reference-client). Lock: requirements/runtime.txt (see ../README.md, "Environment").
+alembic>=1.13
 fastapi>=0.115
 pydantic>=2.9,<3
 pydantic-settings>=2.6,<3
+sqlalchemy>=2.0.30,<2.2
+sqlcipher3>=0.6.5  # SQLCipher 4 (encryption at rest); official wheels include win_amd64 for CPython 3.11
 uvicorn>=0.32

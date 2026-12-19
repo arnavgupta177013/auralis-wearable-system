@@ -41,7 +41,7 @@ def _in_file(name: str) -> dict[str, str]:
     out: dict[str, str] = {}
     for raw in (REQUIREMENTS / name).read_text(encoding="utf-8").splitlines():
         line = raw.split("#", 1)[0].strip()
-        if not line or line.startswith("-r "):
+        if not line or line.startswith(("-r ", "-c ")):
             continue
         key, spec = _requirement(line)
         out[key] = spec
@@ -117,6 +117,32 @@ def test_every_direct_dependency_is_hash_locked_within_its_range(lock: str, inpu
         for name, spec in _in_file(in_file).items():
             assert name in pins, f"{name} is not locked in {lock}"
             assert _satisfies(pins[name], spec), f"{lock}: {name}=={pins[name]} violates {spec}"
+
+
+def test_the_optional_ble_adapter_dependency_is_declared_pinned_and_hash_locked() -> None:
+    project = _pyproject()["project"]
+    assert isinstance(project, dict)
+    declared = _declared(project["optional-dependencies"]["ble"])
+    assert _in_file("ble.in") == declared == {"bleak": "==0.22.3"}
+    assert "-c runtime.txt" in (REQUIREMENTS / "ble.in").read_text(encoding="utf-8").splitlines()
+    client_pin = _in_file_at(CLIENT / "requirements.txt")
+    assert client_pin == declared  # the reference client's own pin
+    ble, runtime = _lock("ble.txt"), _lock("runtime.txt")
+    assert ble["bleak"] == "0.22.3"
+    shared = set(ble) & set(runtime)
+    assert {k: ble[k] for k in shared} == {k: runtime[k] for k in shared}  # installable on top of the runtime lock
+    assert "bleak" not in runtime  # never part of the runtime environment
+    assert "bleak" not in _lock("development.txt")
+
+
+def _in_file_at(path: Path) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if line:
+            key, spec = _requirement(line)
+            out[key] = spec
+    return out
 
 
 def test_the_runtime_lock_is_the_development_lock_restricted_to_runtime() -> None:

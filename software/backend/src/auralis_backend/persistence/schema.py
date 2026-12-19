@@ -1,0 +1,274 @@
+"""Relational schema of the gateway store (SQLAlchemy Core). The Alembic history in ``migrations/`` creates it; a
+test compares the migrated database with this metadata so the two cannot drift.
+
+Identity (backend-data-contracts.md section 4.1): a device record is identified by ``(device, record_key)``, and its
+content by ``content_digest`` (SHA-256 of the canonical device-reported content; provenance and the gateway's
+receipt-derived time bounds are excluded, because they differ between deliveries of one record).
+
+* ``UNIQUE (device_pk, record_key, content_digest)``: an identical re-delivery inserts nothing.
+* the same ``record_key`` with another digest is inserted as well, with ``is_conflict = 1`` and ``conflict_of`` naming
+  the first row of that key: kept, flagged, never overwritten.
+
+Every row that the synchronisation feed exposes is announced by a ``change_log`` row written in the same transaction,
+so the feed never names an uncommitted record. ``change_seq`` is ``INTEGER PRIMARY KEY AUTOINCREMENT``: strictly
+increasing and never reused, and with the single writer, assigned in commit order.
+
+Indexes serve the documented queries only: history pages by session and sequence, session lists by device and time,
+the feed by sequence (overall, per device and per origin), gaps by session and kind, and record identity lookups.
+"""
+
+from __future__ import annotations
+
+from typing import Final
+
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Column,
+    ForeignKey,
+    Index,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    Text,
+    UniqueConstraint,
+)
+
+#: SQL ``IN`` list of the data origins (DataOrigin).
+_ORIGINS: Final = "('device_live', 'device_synthetic', 'simulated')"
+
+metadata = MetaData(
+    naming_convention={
+        "ix": "ix_%(table_name)s_%(column_0_N_name)s",
+        "uq": "uq_%(table_name)s_%(column_0_N_name)s",
+        "ck": "ck_%(table_name)s_%(constraint_name)s",
+        "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+        "pk": "pk_%(table_name)s",
+    }
+)
+
+#: Store-level values: schema identity, cursor epoch, synchronisation feed floor.
+storage_metadata = Table(
+    "storage_metadata",
+    metadata,
+    Column("name", String(64), primary_key=True),
+    Column("value", Text, nullable=False),
+)
+
+#: Audit trail of storage operations (no physiological values, no keys).
+storage_events = Table(
+    "storage_events",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("at", String(40), nullable=False),
+    Column("kind", String(48), nullable=False),
+    Column("detail", Text, nullable=False),
+)
+
+devices = Table(
+    "devices",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("device_id", String(48), nullable=False, unique=True),
+    Column("transport_kind", String(24), nullable=False),
+    Column("peer_ref", String(128), nullable=False),
+    Column("registered_at", String(40), nullable=False),
+    Column("last_seen_at", String(40), nullable=True),
+    #: The last compatible DEVICE_INFO (JSON), restored into the gate so a same-boot identity conflict is still refused
+    #: after a gateway restart.
+    Column("last_identity_json", Text, nullable=True),
+    UniqueConstraint("transport_kind", "peer_ref"),
+    CheckConstraint("transport_kind IN ('physical_ble', 'simulated')", name="transport_kind"),
+)
+
+#: The gate's per-boot evidence (backend-data-contracts.md section 4.1, rule 6), restored at start-up.
+boots = Table(
+    "boots",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("device_pk", Integer, ForeignKey("devices.id", ondelete="CASCADE"), nullable=False),
+    Column("boot_id", String(8), nullable=False),
+    Column("generation", Integer, nullable=False),
+    Column("had_session", Boolean, nullable=False),
+    Column("inference_floor", Integer, nullable=False),
+    Column("event_floor", Integer, nullable=False),
+    Column("max_device_ms", Integer, nullable=True),
+    #: Order of last use (the gate forgets the least recently seen boot first).
+    Column("touched_seq", Integer, nullable=False),
+    UniqueConstraint("device_pk", "boot_id"),
+    CheckConstraint("generation >= 0 AND inference_floor >= 0 AND event_floor >= 0", name="non_negative"),
+)
+
+recording_sessions = Table(
+    "recording_sessions",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("session_id", String(48), nullable=False, unique=True),
+    Column("device_pk", Integer, ForeignKey("devices.id", ondelete="CASCADE"), nullable=False),
+    Column("boot_id", String(8), nullable=False),
+    Column("boot_generation", Integer, nullable=False),
+    Column("origin", String(24), nullable=False),
+    Column("state", String(16), nullable=False),
+    Column("termination_cause", String(48), nullable=True),
+    Column("first_received_at", String(40), nullable=False),
+    Column("last_received_at", String(40), nullable=False),
+    Column("closed_at", String(40), nullable=True),
+    Column("local_utc_offset_minutes", Integer, nullable=True),
+    Column("protocol_minor", Integer, nullable=False),
+    Column("hardware_line", String(48), nullable=True),
+    Column("board", String(40), nullable=True),
+    Column("hw_revision", String(40), nullable=True),
+    Column("fw_version", String(16), nullable=True),
+    Column("source_digest32", String(8), nullable=True),
+    Column("model_identity", String(40), nullable=True),
+    Column("diagnostic_build", Boolean, nullable=False),
+    #: Device-time unwrapping state (u32 milliseconds wrap after 49.7 days).
+    Column("last_device_ms", Integer, nullable=True),
+    Column("device_ms_wraps", Integer, nullable=False, default=0),
+    #: Records that arrived after the session was closed (kept; counted).
+    Column("late_records", Integer, nullable=False, default=0),
+    UniqueConstraint("device_pk", "boot_id", "boot_generation"),
+    CheckConstraint(f"origin IN {_ORIGINS}", name="origin"),
+    CheckConstraint("state IN ('active', 'idle', 'closed')", name="state"),
+    CheckConstraint("(state = 'closed') = (termination_cause IS NOT NULL)", name="termination"),
+    Index(None, "device_pk", "first_received_at"),
+    Index(None, "origin", "first_received_at"),
+)
+
+connections = Table(
+    "connections",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("connection_id", String(48), nullable=False, unique=True),
+    Column("device_pk", Integer, ForeignKey("devices.id", ondelete="CASCADE"), nullable=False),
+    Column("recording_session_pk", Integer, ForeignKey("recording_sessions.id", ondelete="SET NULL"), nullable=True),
+    Column("opened_at", String(40), nullable=False),
+    Column("closed_at", String(40), nullable=True),
+    Column("close_cause", String(64), nullable=True),
+    Column("verdict", String(16), nullable=True),
+    Column("boot_transition", String(32), nullable=True),
+    Column("compatibility_json", Text, nullable=True),
+    CheckConstraint("verdict IS NULL OR verdict IN ('compatible', 'incompatible')", name="verdict"),
+    Index(None, "device_pk", "opened_at"),
+)
+
+records = Table(
+    "records",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("device_pk", Integer, ForeignKey("devices.id", ondelete="CASCADE"), nullable=False),
+    Column("recording_session_pk", Integer, ForeignKey("recording_sessions.id", ondelete="CASCADE"), nullable=False),
+    Column("connection_pk", Integer, ForeignKey("connections.id", ondelete="SET NULL"), nullable=True),
+    Column("record_type", String(24), nullable=False),
+    Column("record_key", String(160), nullable=False),
+    Column("content_digest", String(64), nullable=False),
+    Column("origin", String(24), nullable=False),
+    Column("boot_id", String(8), nullable=False),
+    Column("boot_generation", Integer, nullable=False),
+    #: inference device_seq or event event_seq (null for records without a device sequence)
+    Column("device_seq", Integer, nullable=True),
+    Column("device_built_ms", Integer, nullable=False),
+    Column("device_time_unwrapped_ms", Integer, nullable=False),
+    Column("received_at", String(40), nullable=False),
+    Column("protocol_minor", Integer, nullable=False),
+    Column("snapshot", Boolean, nullable=False),
+    #: inference.state for inference windows (valid / withheld / not_ready); never inferred for other types
+    Column("inference_state", String(16), nullable=True),
+    Column("is_conflict", Boolean, nullable=False),
+    Column("conflict_of", Integer, ForeignKey("records.id", ondelete="CASCADE"), nullable=True),
+    Column("payload_json", Text, nullable=False),
+    UniqueConstraint("device_pk", "record_key", "content_digest"),
+    CheckConstraint(f"origin IN {_ORIGINS}", name="origin"),
+    CheckConstraint("is_conflict = (conflict_of IS NOT NULL)", name="conflict"),
+    CheckConstraint(
+        "inference_state IS NULL OR (record_type = 'inference' AND inference_state IN ('valid', 'withheld', "
+        "'not_ready'))",
+        name="inference_state",
+    ),
+    # Identity lookups by (device_pk, record_key) use the unique index above (its leading columns).
+    Index(None, "recording_session_pk", "record_type", "device_seq"),
+)
+
+gaps = Table(
+    "gaps",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("gap_id", String(48), nullable=False, unique=True),
+    Column("device_pk", Integer, ForeignKey("devices.id", ondelete="CASCADE"), nullable=False),
+    Column("recording_session_pk", Integer, ForeignKey("recording_sessions.id", ondelete="CASCADE"), nullable=True),
+    Column("connection_pk", Integer, ForeignKey("connections.id", ondelete="SET NULL"), nullable=True),
+    Column("kind", String(40), nullable=False),
+    Column("record_type", String(24), nullable=True),
+    Column("records_missing", Integer, nullable=True),
+    Column("detected_at", String(40), nullable=False),
+    Column("payload_json", Text, nullable=False),
+    CheckConstraint("records_missing IS NULL OR records_missing >= 0", name="records_missing"),
+    Index(None, "recording_session_pk", "kind"),
+    Index(None, "device_pk", "detected_at"),
+)
+
+change_log = Table(
+    "change_log",
+    metadata,
+    Column("change_seq", Integer, primary_key=True, autoincrement=True),
+    Column("device_pk", Integer, ForeignKey("devices.id", ondelete="CASCADE"), nullable=False),
+    Column("origin", String(24), nullable=False),
+    Column("kind", String(16), nullable=False),
+    Column("entity_ref", String(64), nullable=False),
+    Column("session_id", String(48), nullable=True),
+    Column("committed_at", String(40), nullable=False),
+    CheckConstraint(f"origin IN {_ORIGINS}", name="origin"),
+    CheckConstraint("kind IN ('record', 'gap', 'session', 'tombstone')", name="kind"),
+    Index(None, "origin", "change_seq"),
+    Index(None, "device_pk", "change_seq"),
+    Index(None, "session_id"),
+    sqlite_autoincrement=True,
+)
+
+#: Committed write batches: a retried batch whose transaction had committed is recognised and not applied twice.
+ingest_batches = Table(
+    "ingest_batches",
+    metadata,
+    Column("batch_id", String(48), primary_key=True),
+    Column("committed_at", String(40), nullable=False),
+    Column("records_inserted", Integer, nullable=False),
+    Column("duplicates", Integer, nullable=False),
+    Column("conflicts", Integer, nullable=False),
+    Column("gaps_inserted", Integer, nullable=False),
+)
+
+#: Cumulative counters, updated in the transaction of the change they count (exact across retries and restarts).
+ingest_counters = Table(
+    "ingest_counters",
+    metadata,
+    Column("name", String(48), primary_key=True),
+    Column("value", Integer, nullable=False),
+)
+
+#: Durable positions of internal synchronisation consumers.
+sync_checkpoints = Table(
+    "sync_checkpoints",
+    metadata,
+    Column("consumer_id", String(64), primary_key=True),
+    Column("scope_digest", String(32), primary_key=True),
+    Column("position", Integer, nullable=False),
+    Column("updated_at", String(40), nullable=False),
+    CheckConstraint("position >= 0", name="position"),
+)
+
+#: Deletions and retention runs: request scope, counts and time only.
+deletion_audit = Table(
+    "deletion_audit",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("at", String(40), nullable=False),
+    Column("reason", String(32), nullable=False),
+    Column("sessions_deleted", Integer, nullable=False),
+    Column("records_deleted", Integer, nullable=False),
+    Column("gaps_deleted", Integer, nullable=False),
+    CheckConstraint("reason IN ('retention', 'deletion_request')", name="reason"),
+)
+
+#: The schema revision this code writes (Alembic head).
+SCHEMA_REVISION: Final = "0001_initial"

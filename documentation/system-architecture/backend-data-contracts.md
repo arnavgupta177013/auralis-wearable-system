@@ -179,15 +179,29 @@ the user. It is never a device record and never changes a device record.
 
 | field | type | null | meaning |
 |---|---|---|---|
-| `kind` | `GapKind` (7) | no | [ble-session-compatibility.md](ble-session-compatibility.md) section 6 |
+| `kind` | `GapKind` (9) | no | [ble-session-compatibility.md](ble-session-compatibility.md) section 6; `gateway_ingestion_loss` (added 18 Dec 2026): received by the gateway but not durably stored (notification queue overflow, storage unavailable); never a device-side or radio loss; `gateway_interrupted` (added 19 Dec 2026): the gateway stopped while the connection was open, so records received after the last commit may be lost (possible, not confirmed; `records_missing` always null) |
 | `record_type` | record type | yes | which stream, when specific |
 | `boot_id`, `boot_generation`, `connection_id` | ids | yes | scope of the gap; sequence bounds refer to this boot generation |
-| `first_missing_seq`, `last_missing_seq` | int | yes | sequence bounds when known |
+| `first_missing_seq`, `last_missing_seq` | int | yes | sequence bounds, only when exact: every sequence number in the range was absent when the gap was detected (never estimated) |
 | `records_missing` | int | yes | count when known; **null when unknown, never 0** |
 | `device_duration_ms` | u32 | yes | device-reported duration (e.g. time without a session) |
 | `interval` | `TimeEstimate` | yes | UTC bounds when derivable |
 | `detected_at` | UTC | no | when the gateway noticed |
 | `detail` | string ≤ 200 | no | human-readable reason |
+
+**Counting rules (corrected 19 Dec 2026).** A gap is detection-time evidence and is never rewritten. The
+count-bearing gaps the gateway writes for one boot generation and record type do not overlap: device-reported misses,
+in-stream sequence jumps, ingestion losses and the loss measured at a SESSION_START each cover different records (a
+SESSION_START examines only the range above the boot's persisted sequence floor; an earlier SESSION_START of the same
+generation sets that floor even when nothing of the type has been stored since, while a first observation of a boot
+counts nothing). A `gateway_ingestion_loss` gap whose
+`connection_id` is null and whose `detail` says the connections are not distinguished, or whose `boot_id` is null,
+aggregates records lost while the carry limit was reached: the count is exact, only the attribution is coarser; one
+such gap with a null count records gaps or connection events that could not be retained. `gateway_interrupted` never
+carries a count. The single overlap possible is a record restated later (a snapshot of the last window) inside a
+range counted as lost; when that range is exact (`first_missing_seq`, `last_missing_seq`) the consumer reconciles it
+against the stored sequence numbers. Completeness is computed from stored sequence numbers, not by subtracting gap
+counts from an expected total.
 
 ### 3.7 Application models (planned API; summary)
 
@@ -261,13 +275,18 @@ device link) and starts a new generation at the SESSION_START of a known `boot_i
 Separating two records of one boot costs at most a missed de-duplication; merging two boots would lose data, so
 every uncertain case separates.
 
-**Rules for the persistence milestone** (planned; nothing here is implemented yet):
+**Rules for the persistence milestone** (implemented 18 Dec 2026, operational-internal; notes in italics):
 
 1. Scope every key by the gateway `device_id`.
 2. A record whose key exists with identical canonical content (the record without `provenance`) is a re-delivery:
-   counted, not stored again.
+   counted, not stored again. *Clarification (18 Dec 2026):* the gateway's time bounds (`window_end`, `built`,
+   `occurred`) are computed from the receipt instant exactly like provenance, so two deliveries of one device
+   record differ in them too; they are excluded with provenance. The canonical content is what the device
+   reported (as validated and mapped by the gate), serialised deterministically (sorted keys, no NaN); equality is
+   decided by its SHA-256 digest, which is never used as an identifier on its own (`persistence/identity.py`).
 3. A record whose key exists with **different** content is kept as a conflict, flagged, and reported; it never
-   overwrites and is never dropped.
+   overwrites and is never dropped. *Implemented:* the conflict row names the record it conflicts with; the
+   uniqueness constraint is (device, key, content digest).
 4. Retransmission: the transport suppresses an identical repeated fragment; a message re-sent as a snapshot gets
    the key of the original. Neither creates a second record.
 5. Sequence wraparound: inference and event sequences are u32 (≈ 680 years at one window per 5 s); the session
@@ -275,7 +294,8 @@ every uncertain case separates.
 6. Gateway restarts: the boot history above is held in memory. The persistence milestone stores it per device
    (boot reference, generation, sequence floors, latest device time) and restores it at start-up; until then a
    restart loses it, and a reuse across the restart reaches rule 3 (kept as a conflict) instead of a new
-   generation.
+   generation. *Implemented:* stored per device and restored into each device's gate before its first connection
+   (`test_gateway.py`, boot history after restart).
 7. A boot forgotten under the 256-boot bound is not recognised again; rule 3 still keeps its records.
 
 ## 5. Time semantics

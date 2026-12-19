@@ -31,6 +31,7 @@ class ComponentState:
     status: ComponentStatus
     required: bool
     detail: str
+    state: str | None = None
 
 
 class ComponentRegistry:
@@ -39,10 +40,10 @@ class ComponentRegistry:
     def __init__(self) -> None:
         self._states: dict[str, ComponentState] = {}
 
-    def set(self, name: str, status: ComponentStatus, *, required: bool, detail: str) -> None:
+    def set(self, name: str, status: ComponentStatus, *, required: bool, detail: str, state: str | None = None) -> None:
         if status is ComponentStatus.NOT_IMPLEMENTED and required:
             raise ValueError(f"component {name!r}: a not-implemented component cannot be required")
-        self._states[name] = ComponentState(name, status, required, detail)
+        self._states[name] = ComponentState(name, status, required, detail, state)
 
     def states(self) -> list[ComponentState]:
         return [self._states[k] for k in sorted(self._states)]

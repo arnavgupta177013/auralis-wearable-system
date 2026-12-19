@@ -16,6 +16,20 @@
           "title": "Required",
           "type": "boolean"
         },
+        "state": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z_]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Machine-readable sub-state when the status alone is not enough (for example storage recovery_required, degraded or initializing; transport physical_collection_not_authorised).",
+          "title": "State"
+        },
         "status": {
           "$ref": "#/$defs/ComponentStatusName"
         }

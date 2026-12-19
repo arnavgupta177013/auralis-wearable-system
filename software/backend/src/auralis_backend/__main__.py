@@ -3,6 +3,14 @@
 serve              run the HTTP server with the settings from the environment (AURALIS_BACKEND_*)
 check-config       validate the configuration and print it (no secrets exist in this release)
 export-contracts   regenerate the machine-readable contracts in software/backend/contracts/
+storage-status     report the encrypted gateway store (state, schema, counts, backups); creates nothing
+storage-backup     write an encrypted, verified backup (the oldest beyond the configured count are removed)
+storage-rotate-key re-encrypt the database with a new key, or replace the cursor key (--purpose)
+storage-retention  delete recording sessions without an open connection last received before --older-than-days
+storage-restore    replace the database with a verified backup (--backup NAME); the replaced file is kept
+
+The storage commands need the gateway stopped (the store is locked while it runs). They exit with 0 on success,
+1 on failure (a stable code is printed on standard error) and 2 for an invalid configuration.
 
 Exit statuses of ``serve``:
   0  stopped on request (Ctrl+C, Ctrl+Break, SIGTERM); the shutdown completed and no task was left running
@@ -135,6 +143,14 @@ def main(argv: list[str] | None = None) -> int:
     ex = sub.add_parser("export-contracts")
     ex.add_argument("--out", type=Path, default=Path(__file__).resolve().parents[2] / "contracts")
     ex.add_argument("--check", action="store_true", help="fail if the committed files differ (no write)")
+    sub.add_parser("storage-status")
+    sub.add_parser("storage-backup")
+    rk = sub.add_parser("storage-rotate-key")
+    rk.add_argument("--purpose", choices=("database", "cursor"), required=True)
+    rt = sub.add_parser("storage-retention")
+    rt.add_argument("--older-than-days", type=int, required=True, choices=range(1, 3651), metavar="DAYS")
+    rs = sub.add_parser("storage-restore")
+    rs.add_argument("--backup", required=True, help="backup name as storage-status lists it")
     a = ap.parse_args(argv)
 
     from .settings import Settings
@@ -161,6 +177,11 @@ def main(argv: list[str] | None = None) -> int:
         for f in changed:
             sys.stdout.write(("differs: " if a.check else "written: ") + f + "\n")
         return 1 if (a.check and changed) else 0
+
+    if a.cmd.startswith("storage-"):
+        from .cli_storage import run_storage_command
+
+        return run_storage_command(a.cmd, settings, a)
 
     return serve(settings)
 

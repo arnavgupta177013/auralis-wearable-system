@@ -1,11 +1,19 @@
 """Controlled mutation check of the backend's fail-closed and integrity logic.
 
 Each mutant disables one safety rule (compatibility policy, session gate, domain contract, redaction, network
-exposure, ...). For every mutant the tool copies ``src/`` into a temporary directory, applies the single textual
-change there, and runs the tests that must catch it with ``PYTHONPATH`` pointing at the copy (verified per run).
-A mutant that survives - the tests still pass - is a gap in the tests and fails the check.
+exposure, encryption at rest, key binding, origin isolation, idempotency, cursor integrity, ...). For every mutant
+the tool copies ``src/`` into a temporary directory, applies the single textual change there, and runs the tests that
+must catch it with ``PYTHONPATH`` pointing at the copy (verified per run).
 
-The working tree is never edited: the SHA-256 of every source file is recorded before and compared after.
+Only a behavioural failure counts as a kill: the mutated file must still compile, and pytest must run the tests and
+report failures (exit status 1). A mutant that does not compile, or that stops pytest before tests run (collection
+or import error, interruption), is reported as ``invalid`` and fails the check like a survivor - a broken copy
+proves nothing about the tests. A test run that has not finished after ``MUTANT_TIMEOUT_S`` is stopped with its
+whole process tree and reported as ``timeout``, which also fails the check: a test that waits forever instead of
+failing does not catch the mutant. A mutant that survives - the tests still pass - is a gap in the tests.
+
+The working tree is never edited: every path under the backend (with the SHA-256 of each file) and the repository's
+``git status`` of the backend directory are recorded before and compared after; any difference fails the check.
 
     .venv\\Scripts\\python.exe tools\\mutation_check.py            # all mutants
     .venv\\Scripts\\python.exe tools\\mutation_check.py --list     # names only
@@ -18,7 +26,7 @@ import argparse
 import hashlib
 import os
 import shutil
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 import time
@@ -28,6 +36,8 @@ from pathlib import Path
 BACKEND = Path(__file__).resolve().parents[1]
 SRC = BACKEND / "src"
 PKG = "auralis_backend"
+#: Upper bound of one mutant's test run; the slowest legitimate run takes well under a minute.
+MUTANT_TIMEOUT_S = 300
 
 
 @dataclass(frozen=True)
@@ -41,6 +51,9 @@ class Mutant:
 
 
 C, G, T, D = "ble/compatibility.py", "ble/gate.py", "tests/test_ble_compatibility.py", "tests/test_ble_gate.py"
+S, F, ING, GW = "persistence/store.py", "sync/feed.py", "ingestion/service.py", "gateway/service.py"
+TS, TI, TG = "tests/test_persistence_store.py", "tests/test_ingestion.py", "tests/test_gateway.py"
+TC = "tests/test_persistence_crash.py"
 MUTANTS: tuple[Mutant, ...] = (
     Mutant("M01", C, "    if missing:\n", "    if False:\n", (T,), "missing mandatory capability accepted"),
     Mutant("M02", C, 'if policy.minor_version_policy == "known_only":', "if False:", (T,), "newer minor accepted"),
@@ -471,14 +484,604 @@ MUTANTS: tuple[Mutant, ...] = (
         (D,),
         "held records admitted after their release faulted the connection",
     ),
+    Mutant(
+        "M59",
+        "persistence/engine.py",
+        '    if not _scalar(conn, "PRAGMA cipher_version"):\n',
+        "    if False:\n",
+        ("tests/test_persistence_engine.py",),
+        "a database driver without encryption accepted",
+    ),
+    Mutant(
+        "M60",
+        "persistence/engine.py",
+        '        conn.execute(f"PRAGMA key = {key.sql_literal()}")\n',
+        "",
+        ("tests/test_persistence_engine.py",),
+        "database opened without its key (written in clear)",
+    ),
+    Mutant(
+        "M61",
+        "security/keys.py",
+        "        if not plain.startswith(expected) or len(plain) != len(expected) + KEY_BYTES:\n",
+        "        if len(plain) != len(expected) + KEY_BYTES:\n",
+        ("tests/test_security_keys.py",),
+        "a protected key accepted for another purpose or key id (binding not checked)",
+    ),
+    Mutant(
+        "M62",
+        "security/paths.py",
+        "    if is_link_or_reparse_point(path):\n",
+        "    if False:\n",
+        ("tests/test_security_paths.py",),
+        "a storage directory that is a link or junction accepted",
+    ),
+    Mutant(
+        "M63",
+        "security/paths.py",
+        "    if _inside_working_tree(path):\n",
+        "    if False:\n",
+        ("tests/test_security_paths.py",),
+        "storage inside a version-controlled working tree accepted",
+    ),
+    Mutant(
+        "M64",
+        S,
+        "        if db_exists and not ring_exists:\n",
+        "        if False:\n",
+        (TS,),
+        "a database without its key ring opened with a new ring",
+    ),
+    Mutant(
+        "M65",
+        S,
+        '        if not db_exists and any((self.config.directory / BACKUP_DIR).glob("*.json")):\n',
+        "        if False:\n",
+        (TS,),
+        "a lost database silently recreated although backups exist",
+    ),
+    Mutant(
+        "M66",
+        S,
+        '        if quick != ["ok"] or fk or pages:\n',
+        "        if False:\n",
+        (TS,),
+        "a database failing its integrity check opened",
+    ),
+    Mutant(
+        "M67",
+        S,
+        "            if done is not None:\n",
+        "            if False:\n",
+        (TS, "tests/test_persistence_properties.py"),
+        "a committed batch applied again on retry",
+    ),
+    Mutant(
+        "M68",
+        S,
+        "        if p.origin not in self.allowed:\n",
+        "        if False:\n",
+        (TS,),
+        "a record of a foreign origin stored for the transport",
+    ),
+    Mutant(
+        "M69",
+        S,
+        "        if sess.origin != p.origin.value:\n",
+        "        if False:\n",
+        (TS,),
+        "origins mixed within one recording session",
+    ),
+    Mutant(
+        "M70",
+        S,
+        "        if any(r.content_digest == digest for r in same_key):\n",
+        "        if same_key:\n",
+        (TS,),
+        "a conflicting record under an existing identity discarded as a duplicate",
+    ),
+    Mutant(
+        "M71",
+        S,
+        '                    self._set_meta(conn, "feed_floor", str(max(current, int(floor))))\n',
+        "                    pass\n",
+        ("tests/test_sync_feed.py",),
+        "cursors behind deleted changes stay valid",
+    ),
+    Mutant(
+        "M72",
+        S,
+        "    if not BACKUP_NAME.fullmatch(name):\n",
+        "    if False:\n",
+        (TS,),
+        "a backup name used as a path outside the backup directory",
+    ),
+    Mutant(
+        "M73",
+        S,
+        '    if hashlib.sha256(source.read_bytes()).hexdigest() != manifest.get("sha256"):\n',
+        "    if False:\n",
+        (TS,),
+        "a backup restored although it does not match its manifest",
+    ),
+    Mutant(
+        "M74",
+        S,
+        '            self._set_meta(conn, "clean_shutdown", "false")\n',
+        "",
+        (TS,),
+        "an unclean stop not detected at the next open",
+    ),
+    Mutant(
+        "M75",
+        S,
+        '                        recording_sessions.c.state != "active",\n',
+        '                        recording_sessions.c.state != "never",\n',
+        (TS,),
+        "retention deletes a session with an open connection",
+    ),
+    Mutant(
+        "M76",
+        F,
+        "        if not hmac.compare_digest(mac, self._mac(body)):\n",
+        "        if False:\n",
+        ("tests/test_sync_feed.py",),
+        "an altered or forged cursor accepted",
+    ),
+    Mutant(
+        "M77",
+        F,
+        "        if not hmac.compare_digest(c.scope, scope.digest()):\n",
+        "        if False:\n",
+        ("tests/test_sync_feed.py",),
+        "a cursor used for another scope (origins, device)",
+    ),
+    Mutant(
+        "M78",
+        F,
+        "        if c.epoch != epoch:\n",
+        "        if False:\n",
+        ("tests/test_sync_feed.py",),
+        "a cursor of a restored store or rotated cursor key accepted",
+    ),
+    Mutant(
+        "M79",
+        F,
+        "        if c.expires_at <= int(self._now().timestamp()):\n",
+        "        if False:\n",
+        ("tests/test_sync_feed.py",),
+        "an expired cursor accepted",
+    ),
+    Mutant(
+        "M80",
+        F,
+        "        if floor > c.position and floor > c.floor_at_issue:\n",
+        "        if False:\n",
+        ("tests/test_sync_feed.py",),
+        "a cursor behind deleted changes accepted",
+    ),
+    Mutant(
+        "M81",
+        ING,
+        '        self.counters.add("records_lost", len(env.records))\n',
+        "",
+        (TI,),
+        "lost records not accounted",
+    ),
+    Mutant(
+        "M82",
+        ING,
+        "                if not _retryable(outcome):\n",
+        "                if False:\n",
+        (TI,),
+        "non-retryable failures (capacity, data errors) retried",
+    ),
+    Mutant(
+        "M83",
+        ING,
+        "        self.bus.publish(outcome.committed)\n",
+        "        self.bus.publish([])\n",
+        (TI,),
+        "committed records not published",
+    ),
+    Mutant(
+        "M84",
+        GW,
+        "PHYSICAL_COLLECTION_AUTHORISED: Final = False",
+        "PHYSICAL_COLLECTION_AUTHORISED: Final = True",
+        (TG,),
+        "physical BLE collection enabled",
+    ),
+    Mutant(
+        "M85",
+        GW,
+        '        if token != self.epoch:\n            self.gw.counters.add("stale_callbacks")\n            return\n'
+        '        self.gw.counters.add("notifications_received")\n',
+        '        if False:\n            self.gw.counters.add("stale_callbacks")\n            return\n'
+        '        self.gw.counters.add("notifications_received")\n',
+        (TG,),
+        "a notification of an earlier connection fed into the current one",
+    ),
+    Mutant(
+        "M86",
+        GW,
+        "                if incompatible:\n",
+        "                if False:\n",
+        (TG,),
+        "an incompatible device reconnected automatically",
+    ),
+    Mutant(
+        "M87",
+        GW,
+        "            extra = (self._overflow_gap(connection_id),)\n",
+        "            extra = ()\n",
+        (TG,),
+        "notifications dropped under backpressure without a loss gap",
+    ),
+    Mutant(
+        "M88",
+        "services/telemetry.py",
+        '            "persistence",\n            ComponentStatus.READY if healthy else ComponentStatus.NOT_READY,\n'
+        "            required=True,\n",
+        '            "persistence",\n            ComponentStatus.READY if healthy else ComponentStatus.NOT_READY,\n'
+        "            required=False,\n",
+        ("tests/test_telemetry_services.py",),
+        "the backend reports ready while its enabled store is unusable",
+    ),
+    Mutant(
+        "M89",
+        ING,
+        '            self._account_loss(items, "storage_degraded", attempted=False)\n',
+        '            self._account_loss(items, "storage_degraded", attempted=True)\n',
+        (TI,),
+        "batches accounted while degraded postpone the recovery attempt (no recovery under continuous traffic)",
+    ),
+    Mutant(
+        "M90",
+        S,
+        "                self._interruption_gaps(conn, dangling, now, unclean=report.unclean_shutdown)\n",
+        "",
+        (TC,),
+        "connections open at an unclean stop closed without interruption evidence",
+    ),
+    Mutant(
+        "M91",
+        S,
+        "                    self._interruption_gaps(conn, dangling, now, unclean=False)\n",
+        "",
+        (TC,),
+        "a connection still open at close marked as cleanly ended",
+    ),
+    Mutant(
+        "M92",
+        S,
+        "            if doc is not None and (self.backup_dir / f\"{doc['name']}.db\").is_file():\n",
+        "            if doc is not None:\n",
+        (TS,),
+        "a manifest without its database listed (and pruned, restored) as a backup",
+    ),
+    Mutant(
+        "M93",
+        S,
+        "        if shutil.disk_usage(self.backup_dir).free < self.database_bytes() + self.config.min_free_bytes:\n",
+        "        if False:\n",
+        (TS,),
+        "a backup started without enough free disk space",
+    ),
+    Mutant(
+        "M94",
+        "persistence/engine.py",
+        '    conn.execute(f"PRAGMA journal_size_limit = {WAL_SIZE_LIMIT_BYTES}")\n',
+        "",
+        (TS, "tests/test_persistence_engine.py"),
+        "the WAL file never shrinks after a blocked checkpoint (capacity consumed)",
+    ),
+    Mutant(
+        "M95",
+        S,
+        "            self.out.duplicates += 1\n",
+        "            self.out.duplicates += 0\n",
+        ("tests/test_persistence_properties.py",),
+        "a re-delivered record is no longer counted as a duplicate (generated delivery sequences)",
+    ),
+    Mutant(
+        "M96",
+        "gateway/bleak_adapter.py",
+        '        except self._errors as e:\n            raise TransportError("connect_failed"',
+        "        except (*self._errors, asyncio.CancelledError) as e:\n"
+        '            raise TransportError("connect_failed"',
+        ("tests/test_bleak_adapter.py",),
+        "a cancelled connection attempt is reported as a failed one (and would be retried)",
+    ),
+    Mutant(
+        "M97",
+        S,
+        "            group.mkdir(mode=0o700)  # exclusive: an existing directory is never reused\n",
+        "            group.mkdir(mode=0o700, exist_ok=True)\n",
+        ("tests/test_persistence_restore.py",),
+        "a displaced database directory of the same instant is reused",
+    ),
+    Mutant(
+        "M98",
+        S,
+        "        if (self.config.directory / RESTORE_INTENT).exists():\n",
+        "        if False:\n",
+        ("tests/test_persistence_restore.py",),
+        "the store opens while a restore is incomplete",
+    ),
+    Mutant(
+        "M99",
+        S,
+        '            raise StorageError("restore_conflict", f"{cur.name} exists in both places; nothing is '
+        'overwritten")\n',
+        "            pass\n",
+        ("tests/test_persistence_restore.py",),
+        "a displaced file is written over",
+    ),
+    Mutant(
+        "M100",
+        S,
+        '    if intent is not None:\n        return _private_dir(parent / intent["set_aside"])\n',
+        '    if False:\n        return _private_dir(parent / intent["set_aside"])\n',
+        ("tests/test_persistence_restore.py",),
+        "a repeated restore separates the displaced database from its journal files",
+    ),
+    Mutant(
+        "M101",
+        F,
+        "max(c.floor_at_issue, view.feed_floor)",
+        "max(c.floor_at_issue, self._state()[1])",
+        ("tests/test_sync_feed_concurrency.py",),
+        "the next cursor takes a floor from a later snapshot than its page (deleted history skipped)",
+    ),
+    Mutant(
+        "M102",
+        ING,
+        "                self._queue.put_nowait(_STOP)  # wakes a consumer waiting on an empty queue\n",
+        "                await self._queue.put(_STOP)\n",
+        ("tests/test_ingestion_shutdown.py",),
+        "stop waits for queue space beyond its deadline",
+    ),
+    Mutant(
+        "M103",
+        ING,
+        "            if self._frozen is None:\n                self._freeze()\n",
+        "            if True:\n                self._freeze()\n",
+        ("tests/test_ingestion_shutdown.py",),
+        "the recovery batch is rebuilt at every attempt",
+    ),
+    Mutant(
+        "M104",
+        ING,
+        "        return sum(c.records for c in self._carry.values()) + self._frozen_loss\n",
+        "        return sum(c.records for c in self._carry.values())\n",
+        ("tests/test_ingestion_shutdown.py",),
+        "carried loss in the recovery batch is not reported",
+    ),
+    Mutant(
+        "M105",
+        ING,
+        "            if exact in carry.lost or len(carry.lost) < LOSS_KEY_LIMIT:\n",
+        "            if True:\n",
+        ("tests/test_ingestion_shutdown.py",),
+        "exact loss keys grow without bound",
+    ),
+    Mutant(
+        "M106",
+        ING,
+        "        key = (env.device.device_pk, env.gap_origin)\n",
+        "        key = (env.device.device_pk, DataOrigin.SIMULATED)\n",
+        ("tests/test_ingestion_shutdown.py",),
+        "loss evidence of different origins is merged",
+    ),
+    Mutant(
+        "M107",
+        ING,
+        "        if self._closed:  # the consumer ended while this producer waited for space\n",
+        "        if False:\n",
+        ("tests/test_ingestion_shutdown.py",),
+        "a producer released after the stop is left with a pending future",
+    ),
+    Mutant(
+        "M108",
+        ING,
+        "            except BaseException as e:\n                _unconfirmed(batch, e)\n                raise\n",
+        "            except BaseException:\n                raise\n",
+        ("tests/test_ingestion_shutdown.py",),
+        "an interrupted batch leaves its futures pending",
+    ),
+    Mutant(
+        "M109",
+        "services/telemetry.py",
+        "            if self.ingestion is not None and self.ingestion.writer_active:\n",
+        "            if False:\n",
+        ("tests/test_telemetry_services.py",),
+        "the store is closed under a writer that is still running",
+    ),
+    Mutant(
+        "M110",
+        GW,
+        "            if self._scheduled:\n                return\n",
+        "            if False:\n                return\n",
+        ("tests/test_gateway_callbacks.py",),
+        "one loop callback is scheduled per foreign-thread notification",
+    ),
+    Mutant(
+        "M111",
+        GW,
+        "            if len(self._items) < self._capacity:\n",
+        "            if True:\n",
+        ("tests/test_gateway_callbacks.py",),
+        "the cross-thread hand-off buffer is unbounded",
+    ),
+    Mutant(
+        "M112",
+        GW,
+        "        except RuntimeError:  # the loop is closed: nothing can receive it any more\n",
+        "        except ValueError:\n",
+        ("tests/test_gateway_callbacks.py",),
+        "a callback after the loop closed raises into the transport's thread",
+    ),
+    Mutant(
+        "M113",
+        S,
+        "            accounted = max(-1 if stored_max is None else int(stored_max), floors.get(rtype, 0) - 1)\n",
+        "            accounted = -1 if stored_max is None else int(stored_max)\n",
+        ("tests/test_persistence_reconnect.py",),
+        "repeated reconnections count the same loss again",
+    ),
+    Mutant(
+        "M114",
+        S,
+        "                exact = missed == 0\n",
+        "                exact = True\n",
+        ("tests/test_persistence_reconnect.py",),
+        "gap positions are fabricated",
+    ),
+    Mutant(
+        "M115",
+        ING,
+        "        if not item.future.done():\n"
+        "            item.future.set_exception(uncertain if item.writing else unwritten)\n",
+        "        if True:\n            item.future.set_exception(uncertain if item.writing else unwritten)\n",
+        ("tests/test_ingestion_shutdown.py",),
+        "an unconfirmed batch overwrites a future its producer cancelled",
+    ),
+    Mutant(
+        "M116",
+        ING,
+        "        if self.stopped_cleanly:  # otherwise the writer is busy with a write that did not finish in time\n",
+        "        if True:\n",
+        ("tests/test_ingestion_shutdown.py",),
+        "stop writes carried evidence from the state of a consumer that ended with a defect",
+    ),
+    Mutant(
+        "M117",
+        ING,
+        "            try:\n"
+        "                stopping = await self._collect(batch, loop)\n"
+        "                await self._commit(batch)\n",
+        "            stopping = await self._collect(batch, loop)\n"
+        "            try:\n"
+        "                await self._commit(batch)\n",
+        ("tests/test_ingestion_shutdown.py",),
+        "envelopes dequeued into a batch still being collected are left pending when it is interrupted",
+    ),
+    Mutant(
+        "M118",
+        ING,
+        "        if task.cancelled():\n            self.stopped_cleanly = False\n",
+        "        if task.cancelled():\n            pass\n",
+        ("tests/test_ingestion_shutdown.py",),
+        "a cancelled consumer reports a clean stop",
+    ),
+    Mutant(
+        "M119",
+        ING,
+        "                if remaining <= 0 or self._stopping:\n",
+        "                if remaining <= 0:\n",
+        ("tests/test_ingestion_shutdown.py",),
+        "with a full queue the stop waits out the flush interval of the batch being collected",
+    ),
+    Mutant(
+        "M120",
+        ING,
+        "                item.writing = True\n",
+        "                item.writing = False\n",
+        ("tests/test_ingestion_shutdown.py",),
+        "records whose write was with the writer are reported not stored",
+    ),
+    Mutant(
+        "M121",
+        ING,
+        "                item.writing = False\n            if isinstance(outcome, Exception):\n",
+        "                pass\n            if isinstance(outcome, Exception):\n",
+        ("tests/test_ingestion_shutdown.py",),
+        "records of a write that returned an error are reported as possibly stored",
+    ),
+    Mutant(
+        "M122",
+        ING,
+        "uncertain if item.writing else unwritten)",
+        "uncertain)",
+        ("tests/test_ingestion_shutdown.py",),
+        "records never handed to the writer are reported as possibly stored",
+    ),
+    Mutant(
+        "M123",
+        GW,
+        "            dropped, self._dropped = self._dropped, {}\n        for token, data in items:\n",
+        "            dropped, self._dropped = self._dropped, {}\n"
+        "            self._scheduled = False\n"
+        "        for token, data in items:\n",
+        ("tests/test_gateway_callbacks.py",),
+        "a synchronous drain lets every later foreign notification schedule another callback",
+    ),
+    Mutant(
+        "M124",
+        GW,
+        "        with self._lock:\n            self._scheduled = False\n        self.drain()\n",
+        "        self.drain()\n",
+        ("tests/test_gateway_callbacks.py",),
+        "after the scheduled drain runs no later foreign notification is delivered",
+    ),
+    Mutant(
+        "M125",
+        S,
+        "            if stored_max is None and not earlier_session:\n",
+        "            if stored_max is None:\n",
+        ("tests/test_persistence_reconnect.py",),
+        "loss after a session start with nothing of the type stored is not counted",
+    ),
+    Mutant(
+        "M126",
+        S,
+        "            accounted = max(-1 if stored_max is None else int(stored_max), floors.get(rtype, 0) - 1)\n",
+        "            accounted = max(0 if stored_max is None else int(stored_max), floors.get(rtype, 0) - 1)\n",
+        ("tests/test_persistence_reconnect.py",),
+        "the record at sequence zero is taken as accounted for",
+    ),
+    Mutant(
+        "M127",
+        S,
+        "        if boot is not None and boot.generation == p.boot_generation:\n",
+        "        if boot is not None:\n",
+        ("tests/test_persistence_reconnect.py",),
+        "an earlier boot generation's boundary is applied to a reused boot identity",
+    ),
+    Mutant(
+        "M128",
+        S,
+        "            earlier_session = bool(boot.had_session)\n",
+        "            earlier_session = True\n",
+        ("tests/test_persistence_reconnect.py",),
+        "a connection that ended before its session start is taken as a boundary",
+    ),
 )
 
 
+_SKIP = frozenset({".venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".hypothesis"})
+
+
 def tree_digest() -> dict[str, str]:
-    return {
-        p.relative_to(BACKEND).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
-        for p in sorted((BACKEND / "src").rglob("*.py"))
-    }
+    """Every path under the backend (directories included: an empty directory created by a test is a change too),
+    with the SHA-256 of each file, plus ``git status`` of the backend directory."""
+    out: dict[str, str] = {}
+    for p in sorted(BACKEND.rglob("*")):
+        rel = p.relative_to(BACKEND)
+        if any(part in _SKIP or part.endswith(".egg-info") for part in rel.parts):
+            continue
+        out[rel.as_posix()] = hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else "<dir>"
+    # Fixed argv, git from PATH.
+    status = subprocess.run(  # nosec B603, B607
+        ["git", "status", "--porcelain=v1", "--untracked-files=all", "--", "."],  # noqa: S607 - git from PATH
+        capture_output=True,
+        text=True,
+        cwd=BACKEND,
+        check=False,
+    )
+    out["<git status>"] = hashlib.sha256(status.stdout.encode()).hexdigest()
+    return out
 
 
 def run_mutant(m: Mutant, workdir: Path) -> tuple[str, float, str]:
@@ -488,9 +1091,15 @@ def run_mutant(m: Mutant, workdir: Path) -> tuple[str, float, str]:
     text = target.read_text(encoding="utf-8")
     if text.count(m.old) != 1:
         return "anchor_not_found", 0.0, f"expected the anchor once in {m.file}, found {text.count(m.old)}"
-    target.write_text(text.replace(m.old, m.new), encoding="utf-8", newline="\n")
+    mutated = text.replace(m.old, m.new)
+    try:
+        compile(mutated, str(target), "exec")
+    except SyntaxError as e:
+        return "invalid", 0.0, f"the mutated file does not compile: {e.msg}"
+    target.write_text(mutated, encoding="utf-8", newline="\n")
     env = {**os.environ, "PYTHONPATH": str(copy / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
-    probe = subprocess.run(  # fixed argv, our own interpreter
+    # Fixed argv, our own interpreter.
+    probe = subprocess.run(  # nosec B603
         [sys.executable, "-c", f"import {PKG}, pathlib; print(pathlib.Path({PKG}.__file__).resolve())"],
         capture_output=True,
         text=True,
@@ -500,18 +1109,50 @@ def run_mutant(m: Mutant, workdir: Path) -> tuple[str, float, str]:
     )
     if Path(probe.stdout.strip()).resolve().parents[1] != (copy / "src").resolve():
         return "copy_not_imported", 0.0, probe.stdout.strip() or probe.stderr.strip()
+    return _judge(m, env)
+
+
+def _judge(m: Mutant, env: dict[str, str]) -> tuple[str, float, str]:
+    """Run the mutant's tests against the copy and classify the result."""
     started = time.monotonic()
-    proc = subprocess.run(  # fixed argv, our own interpreter
+    # Fixed argv, our own interpreter.
+    with subprocess.Popen(  # nosec B603
         [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *m.tests],
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
         env=env,
         cwd=BACKEND,
-        check=False,
-    )
+    ) as proc:
+        try:
+            stdout, _ = proc.communicate(timeout=MUTANT_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            _kill_tree(proc)
+            proc.communicate()
+            return "timeout", time.monotonic() - started, f"no result within {MUTANT_TIMEOUT_S} s"
     elapsed = time.monotonic() - started
-    last = (proc.stdout.strip().splitlines() or [""])[-1]
-    return ("killed" if proc.returncode != 0 else "survived"), elapsed, last
+    last = (stdout.strip().splitlines() or [""])[-1]
+    # pytest exit status: 0 all passed, 1 tests ran and some failed; anything else (2 interrupted or collection
+    # error, 3 internal error, 4 usage error, 5 nothing collected) means the tests did not judge the mutant.
+    if proc.returncode == 1 and (" failed" in last or " error" in last):
+        return "killed", elapsed, last
+    if proc.returncode == 0:
+        return "survived", elapsed, last
+    return "invalid", elapsed, f"pytest exit status {proc.returncode}: {last}"
+
+
+def _kill_tree(proc: subprocess.Popen[str]) -> None:
+    """Stop the test run and its children (on Windows a virtual environment's launcher starts a second
+    interpreter, which ``kill`` alone would leave running)."""
+    if os.name == "nt":
+        # Fixed argv, system tool from PATH.
+        subprocess.run(  # nosec B603, B607
+            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],  # noqa: S607 - system tool from PATH
+            capture_output=True,
+            check=False,
+        )
+    else:
+        proc.kill()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -533,6 +1174,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{m.name}  {outcome:<18} {secs:6.1f} s  {m.what}  [{detail}]", flush=True)
     after = tree_digest()
     unchanged = before == after
+    for path in sorted(set(before) ^ set(after) | {k for k in before.keys() & after.keys() if before[k] != after[k]}):
+        print(f"working tree changed: {path}")
     killed = sum(o == "killed" for _, o in results)
     print(f"\n{killed}/{len(results)} mutants killed; working tree unchanged: {unchanged} ({len(before)} files hashed)")
     return 0 if unchanged and killed == len(results) else 1

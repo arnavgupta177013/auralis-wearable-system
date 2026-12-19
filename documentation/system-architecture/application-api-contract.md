@@ -18,7 +18,7 @@ every planned operation as unavailable until `GET /api/v1/features` (itself plan
 | method | path | success | body | notes |
 |---|---|---|---|---|
 | GET | `/health/live` | 200 | `LivenessResponse`: `status = alive`, service, version, uptime | process is running; no dependency checks |
-| GET | `/health/ready` | 200 / 503 | `ReadinessResponse`: overall status, one entry per component (`ready`, `not_ready`, `not_implemented`), `application_api = not_available` | 503 `not_ready` when a required component is not ready |
+| GET | `/health/ready` | 200 / 503 | `ReadinessResponse`: overall status, one entry per component (`ready`, `not_ready`, `not_implemented`, `disabled`) with an optional machine-readable `state` (added 18 Dec 2026, e.g. `recovery_required` for the store, `physical_collection_not_authorised` for the BLE transport), `application_api = not_available`. A disconnected or incompatible wearable never makes the backend not ready | 503 `not_ready` when a required component is not ready |
 
 Both are unauthenticated, loopback-only by default, and return no physiological or personal data.
 

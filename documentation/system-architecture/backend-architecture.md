@@ -5,8 +5,8 @@
 | code | `software/backend/` (package `auralis_backend`, Python 3.11) |
 | decisions | [backend-architecture-decisions.md](backend-architecture-decisions.md) (ADR-B01 to ADR-B14) |
 | related | [ble-session-compatibility.md](ble-session-compatibility.md), [backend-data-contracts.md](backend-data-contracts.md), [application-api-contract.md](application-api-contract.md), [realtime-event-contract.md](realtime-event-contract.md), [offline-synchronization-architecture.md](offline-synchronization-architecture.md), [frontend-api-integration-matrix.md](frontend-api-integration-matrix.md), [backend-security-threat-model.md](backend-security-threat-model.md), [backend-verification-strategy.md](backend-verification-strategy.md) |
-| evidence | [test-evidence/backend-foundation-test-record.md](test-evidence/backend-foundation-test-record.md) |
-| status | **Foundation implemented and host-verified**: HTTP service with health endpoints, settings, lifecycle, logging, BLE compatibility gate and domain contracts. **Everything else on this page is design** and is marked *planned* |
+| evidence | [test-evidence/backend-foundation-test-record.md](test-evidence/backend-foundation-test-record.md), [test-evidence/gateway-persistence-test-record.md](test-evidence/gateway-persistence-test-record.md) |
+| status | **Implemented and host-verified**: HTTP service with health endpoints, settings, lifecycle, logging, BLE compatibility gate and domain contracts (foundation); the gateway service, telemetry ingestion, the encrypted store and the internal change feed (**operational-internal**: no endpoint serves them, and the gateway runs over synthetic transports only, because physical collection is not authorised in this release). **Everything else on this page is design** and is marked *planned* |
 
 AURALIS detects stress-like physiological patterns learned from a laboratory stressor (WESAD). Its score is an
 uncalibrated logit, not a probability, and the system is not a medical device. The backend carries these limits
@@ -18,10 +18,12 @@ The backend is a **local-first modular monolith**. It is one process on the user
 home hub) that does four things:
 
 1. **gateway**: holds the BLE link to the wearable through the reference client and assesses compatibility
-   (implemented, without the radio adapter);
-2. **ingestion**: turns admitted records into canonical domain records with provenance and gaps (contracts
-   implemented, service planned);
-3. **persistence**: SQLite in WAL mode via SQLAlchemy 2 and Alembic (designed, section 6);
+   (implemented and verified over synthetic transports; the bleak adapter is implemented and verified against a
+   substitute library, and physical discovery, pairing, connection and collection are refused in code);
+2. **ingestion**: turns admitted records into durable canonical records with provenance and gaps (implemented:
+   bounded queue, batches, one writer thread, accounted loss);
+3. **persistence**: SQLCipher-encrypted SQLite in WAL mode via SQLAlchemy 2 Core and Alembic (implemented,
+   section 6; off unless `storage_enabled`);
 4. **application API**: REST and WebSocket for the companion frontend (contract published, not served).
 
 No cloud service is needed for P4 operation. The server binds loopback only. Exposure on a network interface is
@@ -34,12 +36,12 @@ flowchart LR
         FW["Model D pipeline\n+ BLE peripheral"]
     end
     subgraph backend["auralis_backend (one process)"]
-        T["Transport adapter\nbleak (planned) | simulator (planned)"]
+        T["Transport adapter\nbleak (implemented, not authorised)\nsynthetic (tests, demo)"]
         S["GatewayStream\n(reference client primitives)"]
         G["DeviceLink gate\ncompatibility + admission"]
         D["Domain contracts\n(Pydantic v2)"]
-        I["Ingestion service (planned)"]
-        P[("SQLite WAL (planned)")]
+        I["Ingestion service\n(single writer)"]
+        P[("SQLCipher store, WAL\n+ internal change feed")]
         A["Application services (planned)"]
         H["HTTP: /health/* (implemented)\n/api/v1/* (planned)"]
         W["WebSocket /api/v1/ws (planned)"]
@@ -57,7 +59,8 @@ flowchart LR
 | module | responsibility | depends on |
 |---|---|---|
 | `settings.py` | typed configuration from `AURALIS_BACKEND_*`; refuses unsafe combinations at start-up | pydantic-settings |
-| `app.py`, `runtime.py`, `__main__.py` | application factory, lifespan, runtime container, CLI (`serve`, `check-config`, `export-contracts`) | FastAPI, Uvicorn |
+| `app.py`, `runtime.py`, `__main__.py` | application factory, lifespan, runtime container, CLI (`serve`, `check-config`, `export-contracts`, `storage-*`) | FastAPI, Uvicorn |
+| `cli_storage.py` | storage maintenance commands (status, backup, key rotation, retention, restore); run with the gateway stopped | persistence, security |
 | `lifecycle.py` | `ComponentRegistry` (readiness), `TaskSupervisor` (bounded, named, cancelled at shutdown) | asyncio |
 | `observability.py` | JSON/text log formatters, redaction, correlation id, exception frames without messages | logging |
 | `api/middleware.py` | correlation id, trusted host, request-size limit, security headers, access log, uniform error envelope | ASGI |
@@ -70,6 +73,15 @@ flowchart LR
 | `model_d.py` | frozen Model D identity constants (read-only mirror; a test compares them with the firmware header) | - |
 | `domain/*` | canonical record and application models | pydantic |
 | `contracts/*` | planned OpenAPI and AsyncAPI documents, examples, generator | FastAPI (never mounted) |
+| `security/keys.py` | key ring: DPAPI-protected 256-bit keys per purpose (`database`, `cursor`), rotation, fail-closed loading | Windows DPAPI (ctypes) |
+| `security/paths.py` | storage location checks: absolute, local, not a link or junction, not inside a source checkout | - |
+| `persistence/engine.py` | SQLCipher connections (raw key, encryption proof, pragmas) and SQLAlchemy engines | `sqlcipher3`, SQLAlchemy |
+| `persistence/schema.py`, `migrations/`, `migrate.py` | tables, constraints, indexes; one static Alembic revision; forward-only upgrade | SQLAlchemy, Alembic |
+| `persistence/store.py`, `batches.py`, `identity.py`, `lock.py` | the store: fail-closed opening, atomic batches, record identity and conflicts, sessions and gaps, backups, rotation, retention, restore | engine, schema, security |
+| `ingestion/` | bounded queue, batching, single writer thread, retries, loss accounting, committed-record bus, counters | persistence |
+| `gateway/transport.py`, `gateway/bleak_adapter.py`, `gateway/service.py` | transport interface; bleak adapter (lazy import); device workers through `DeviceLink` into ingestion | ble, ingestion |
+| `sync/feed.py` | internal change-feed reader: signed, scoped, expiring cursors (no endpoint) | persistence |
+| `services/telemetry.py` | opens and closes store, writer and feed with the application; truthful readiness | persistence, ingestion, sync |
 
 Dependency direction is strictly inward. `domain` imports nothing from `ble`, `api` or `contracts`. `ble` imports
 `domain` and the reference client. `api` and `contracts` import `domain`. A planned module may depend on
@@ -79,11 +91,9 @@ implemented ones, never the reverse.
 
 | module | milestone | purpose |
 |---|---|---|
-| `transport/bleak_adapter.py` | gateway, ingestion and persistence | wraps `auralis_ble.bleak_transport`; reports the GATT profile; feeds `DeviceLink` |
 | `transport/simulated.py` | simulator and frontend handoff | deterministic scenarios ([frontend-api-integration-matrix.md](frontend-api-integration-matrix.md) section 4) |
-| `ingestion/` | gateway, ingestion and persistence | consumes `GateResult`; idempotent writes; operational events |
-| `persistence/` | gateway, ingestion and persistence | SQLAlchemy models, Alembic migrations, repositories |
-| `services/` | application API and analytics | sessions, analytics, preferences, notifications, privacy |
+| `services/` (application) | application API and analytics | sessions, analytics, preferences, notifications, privacy |
+| physical transport authorisation | a later milestone with physical verification | `PHYSICAL_COLLECTION_AUTHORISED` is a code constant (`False`), not a setting |
 | `api/v1/`, `realtime/` | application API and analytics | serve the published contracts |
 | `auth/` | security and adversarial verification | local bearer tokens, scopes ([backend-security-threat-model.md](backend-security-threat-model.md)) |
 
@@ -114,6 +124,23 @@ The OpenAPI UI and schema routes are off (`expose_api_docs=false`). The publishe
   and names the fields. The registry records every component. Implemented ones become `ready`; each planned
   component is registered as `not_implemented` with its milestone and is never reported ready. `/health/ready`
   returns 200 only when every *required* component is ready.
+- **Storage (when enabled).** Start-up opens the store (key ring, encryption proof, migration, integrity checks)
+  and starts the writer; a failure is logged with its stable code and leaves `persistence` `not_ready` with the
+  sub-state (`unavailable`, `recovery_required`); the process keeps serving health. Shutdown commits what is
+  queued, writes carried loss evidence, stops the writer and closes the store (final WAL checkpoint, clean-shutdown
+  mark), all within `shutdown_timeout_s`: the ingestion stop never waits for queue space, the batch being collected
+  is committed at once instead of waiting out the flush interval, and past the deadline it fails what is queued and
+  the batch in progress. Every envelope taken off the queue belongs to that batch until its future completes
+  (collection, carried evidence first, retries, the write): an interruption reports the records whose write was with
+  the writer as possibly stored (outcome unknown) and all others as not stored, never as committed. A cancellation
+  of the consumer, by the deadline or otherwise, makes the stop unclean. A write that is
+  still running cannot be cancelled (Python cannot interrupt a thread): the writer is a daemon thread, the store is
+  then **not** closed under it (`storage.close_deferred`), the process still exits, and the next start records the
+  unclean shutdown. Carried loss evidence is not written after the deadline (the writer is busy) or after the
+  ingestion consumer ended with a defect (counts derived from its state are not trusted): its size is logged
+  (`persist.carry_discarded`) and the store records each connection still open as interrupted, count unknown.
+  A part that does not stop cleanly is listed in `app.stopped` and yields exit status 1. The wearable's state never affects backend
+  health.
 - **Background tasks** are started only through `TaskSupervisor` (at most 32, named). A failure is logged and
   recorded and never stops the process.
 - **Shutdown:** `app.stopping`. Then every task is cancelled and awaited within `shutdown_timeout_s` (10 s); tasks
@@ -133,7 +160,8 @@ The OpenAPI UI and schema routes are off (`expose_api_docs=false`). The publishe
   | 2 | `invalid_configuration` | refused before anything started (also a non-loopback bind) |
   | 3 | `startup_failure` | the server never listened (for example the address is in use) |
 
-  A stop requested before the server listens is reported as 3, not 0. `tests/test_serve_process.py` runs the real
+  A stop requested before the server listens is reported as 3, not 0. The `storage-*` commands exit 0 on success,
+  1 on a storage failure (stable code on standard error) and 2 on invalid configuration. `tests/test_serve_process.py` runs the real
   process for the clean stop, the address in use and invalid configuration (mutant M40).
 
 ## 4. Configuration
@@ -152,8 +180,14 @@ All settings come from the environment (`AURALIS_BACKEND_<NAME>`). A variable wi
 | `max_request_body_bytes` | 65536 | 1 KiB - 1 MiB |
 | `shutdown_timeout_s` | 10 | greater than 0, at most 60 |
 | `ble_minor_version_policy`, `ble_require_build_identity`, `ble_allow_synthetic_device_data` | `known_only`, `false`, `false` | [ble-session-compatibility.md](ble-session-compatibility.md) section 4.4 |
+| `storage_enabled` | `false` | opens the encrypted store at start-up; nothing is written to disk unless enabled |
+| `storage_dir` | `%LOCALAPPDATA%\AURALIS\backend` | absolute, local, not a link or junction, not inside a source checkout |
+| `storage_max_database_bytes`, `storage_min_free_bytes` | 2 GiB, 512 MiB | writes stop beyond either (`database_size_limit`, `disk_space_low`); the size counts the database with its WAL and journal files, not backups (section 6.6) |
+| `storage_backup_count` | 3 | 1-20 encrypted backups kept |
+| `ingest_queue_capacity`, `ingest_batch_max_records`, `ingest_flush_interval_ms` | 1024, 64, 250 | bounded queue; a batch closes at the record count or the interval |
 
-No secret exists in this release, so `check-config` prints the whole configuration. The former
+No secret is a setting, so `check-config` prints the whole configuration. Storage keys never pass through
+configuration, the environment or the command line: they are generated in the key ring and protected by DPAPI. The former
 `AURALIS_BACKEND_ALLOW_NETWORK_EXPOSURE` switch no longer exists and is refused as an unknown variable. When
 secrets are added (ADR-B11), they will be `SecretStr`, never printed, and loaded from user-only storage, not an
 environment value.
@@ -173,29 +207,41 @@ environment value.
 - **Exceptions:** only the exception type and up to 20 frames as `file.py:line function`. No message, no source
   line, no directory. This prevents leaking values from the message or the user's home path; a defect of this kind
   was found and fixed during this work (mutant M28).
-- **Levels:** `INFO` lifecycle and requests; `WARNING` rejected requests and (planned) compatibility rejections,
+- **Levels:** `INFO` lifecycle and requests; `WARNING` rejected requests, compatibility rejections,
   faults and gaps; `ERROR` unhandled exceptions and task failures. `DEBUG` adds nothing sensitive.
 - **Retention and rotation:** the backend writes to standard error and does not manage files. When a file sink is
   added, it will rotate at 10 MiB × 5 files and keep at most 14 days (provisional). Logs are covered by the
   deletion request (section 6.8) only through that retention window. Recorded as a limitation.
 
-Events defined in `OperationalEvent`. The *planned* rows are names reserved for the next milestone: the gate is
-pure and returns `GateResult`, and the ingestion service will log from it.
+Events defined in `OperationalEvent`. The gateway, ingestion, store and feed now log the events marked *yes*.
+The per-record gate outcomes (protocol errors, rejected records, sequence gaps, pre-admission overflow) are
+counted by the gateway rather than logged one by one, so a misbehaving device cannot flood the log; those names
+stay reserved.
 
 | event | emitted now | event | emitted now |
 |---|---|---|---|
-| `app.starting`, `app.started`, `app.stopping`, `app.stopped`, `app.exit` | yes | `ble.device_discovered`, `ble.connection_attempt` | planned |
-| `http.request`, `http.rejected` | yes | `ble.compatibility_assessed`, `ble.compatibility_rejected` | planned |
-| `app.unhandled_exception` | yes | `ble.session_streaming`, `ble.session_faulted`, `ble.disconnected`, `ble.reconnect_scheduled` | planned |
-| `task.failed`, `task.cancelled_at_shutdown` | yes | `ble.protocol_error`, `ble.record_rejected`, `ble.sequence_gap`, `ble.pre_admission_overflow` | planned |
+| `app.starting`, `app.started`, `app.stopping`, `app.stopped`, `app.exit` | yes | `ble.connection_attempt`, `ble.compatibility_assessed`, `ble.compatibility_rejected` | yes |
+| `http.request`, `http.rejected` | yes | `ble.session_streaming`, `ble.session_faulted`, `ble.disconnected`, `ble.reconnect_scheduled`, `ble.reconnect_abandoned`, `ble.callback_overflow` | yes |
+| `app.unhandled_exception` | yes | `gateway.started`, `gateway.stopped`, `queue.saturated`, `persist.failed`, `persist.recovered`, `persist.carry_discarded` | yes |
+| `task.failed`, `task.cancelled_at_shutdown` | yes | `storage.opened`, `storage.open_failed`, `storage.recovery_required`, `storage.unclean_shutdown`, `storage.closed`, `storage.close_deferred`, `storage.backup_written`, `storage.key_rotated`, `sync.cursor_refused` | yes |
+| `ble.device_discovered` | reserved (discovery is not authorised) | `ble.protocol_error`, `ble.record_rejected`, `ble.sequence_gap`, `ble.pre_admission_overflow` | reserved (counted) |
 
-Further planned event names (added to the enumeration when implemented): `ingest.duplicate`, `ingest.failed`,
-`persist.failed`, `queue.saturated`, `auth.denied`, `sync.failed`, `ws.slow_consumer`, `sim.run_started`,
-`sim.run_stopped`.
+Further planned event names (added to the enumeration when implemented): `auth.denied`, `ws.slow_consumer`,
+`sim.run_started`, `sim.run_stopped`.
 
-### 5.2 Metrics (planned)
+### 5.2 Metrics (partly implemented, internal)
 
-In-process counters and gauges, exposed only to an authenticated `admin` scope as JSON (no Prometheus server; no
+**Implemented (internal, not exposed):** bounded in-process counters with fixed names: ingestion
+(`envelopes_received`, `records_committed`, `records_duplicate`, `records_conflict`, `records_lost`,
+`gaps_lost`, `batch_retries`, `queue_saturation`, `storage_errors`, `loss_attribution_reduced`, ...), gateway
+(`connect_attempts`, `connections_compatible`, `connections_incompatible`, `stale_callbacks`, `callback_overflows`,
+`callbacks_after_close`,
+`records_rejected` and one counter per rejection reason, ...), a commit-latency window (count, p50, p95, max)
+and queue depth. Names never carry device or user identifiers. The store also keeps durable totals (`records_persisted`,
+`records_duplicate`, `records_conflict`, `gaps_persisted`, `origin_violations`, `late_records`, `recoveries`).
+They are read by tests, the demonstration and the benchmark; no endpoint serves them.
+
+**Planned:** counters and gauges exposed only to an authenticated `admin` scope as JSON (no Prometheus server; no
 heavyweight monitoring infrastructure is justified for one local user):
 
 | metric | type | labels (never device or user identifiers) |
@@ -211,14 +257,27 @@ heavyweight monitoring infrastructure is justified for one local user):
 | `persistence_failures_total` | counter | `operation` |
 | `process_rss_bytes`, `event_loop_lag_ms` | gauge | - |
 
-## 6. Persistence design (planned; not implemented)
+## 6. Persistence (implemented, operational-internal; parts planned)
 
-**SQLite 3 in WAL mode**, accessed through **SQLAlchemy 2** (synchronous engine on a dedicated worker thread),
-with schema changes only through **Alembic**. Justification and alternatives are in ADR-B07. WAL does **not**
-encrypt anything. Encryption at rest is a mandatory requirement whose mechanism is decided in the security
-milestone ([threat model](backend-security-threat-model.md) section 3.1: database, WAL and temporary files,
-backups, exports, keys, recovery, deletion limits, platforms). No such capability exists yet; development uses
-synthetic data only, and `PrivacySummary.encryption_at_rest` reports only the protection actually in place.
+**SQLCipher 4 (encrypted SQLite) in WAL mode**, accessed through **SQLAlchemy 2 Core** with every write on one
+dedicated thread, schema changes only through **Alembic** (ADR-B07 and its amendment of 18 Dec 2026). WAL by itself
+encrypts nothing; here every page of the database and of its WAL is encrypted and authenticated by SQLCipher with a
+256-bit key from the DPAPI-protected key ring, temporary storage is in memory, and backups are encrypted with the
+key recorded in their manifest. Keys never appear in source, configuration, the environment, arguments, logs,
+exceptions or the database. Storage is off unless `storage_enabled` is set. Development and verification use
+synthetic and simulated data only. Threats and residual risks:
+[backend-security-threat-model.md](backend-security-threat-model.md) section 3.1.
+
+| part | state (18 Dec 2026) |
+|---|---|
+| devices, boot history, recording sessions (one per boot), connections, records, gaps, change log, ingestion batch markers, counters, consumer checkpoints, deletion audit, storage events and metadata | implemented |
+| record identity, conflicts, late records (6.2) | implemented as designed; one `records` table holds every record type |
+| one writer, atomic batches, crash recovery, integrity checks (6.4) | implemented |
+| migrations (6.5) | implemented: one static revision `0001_initial` |
+| retention (6.6) | implemented as an explicit command (`storage-retention --older-than-days N`); no scheduled task and no `RetentionSettings` endpoint yet |
+| deletion (6.8) | implemented in the store (`delete_sessions`, reasons `retention`, `deletion_request`); no deletion endpoint yet |
+| backup and restore (6.9) | implemented (encrypted, verified, offline restore) |
+| annotations, consent records, local identity, export jobs and deletion requests (entities in 6.1), exports (6.7) | planned (application API milestone) |
 
 ### 6.1 Entities and relationships
 
@@ -239,6 +298,12 @@ erDiagram
     EXPORT_JOB }o--|| LOCAL_IDENTITY : "requested by"
     DELETION_REQUEST }o--|| LOCAL_IDENTITY : "requested by"
 ```
+
+Implemented tables: `devices`, `boots` (boot history with generation and sequence floors), `recording_sessions`,
+`connections` (with the compatibility verdict and termination cause), `records`, `gaps`, `change_log`,
+`ingest_batches`, `ingest_counters`, `sync_checkpoints`, `deletion_audit`, `storage_events`, `storage_metadata`.
+Foreign keys are enforced on every connection. The planned entities above (annotations, consent, identity, export
+and deletion requests) are not created yet.
 
 A **recording session** is one device boot (`boot_id` and `boot_generation`; a later boot that drew the same
 random `boot_id` is a new generation). That is the only span over which device time and device sequence numbers
@@ -267,6 +332,12 @@ re-delivery: nothing is inserted and `records_duplicate_total` is incremented. A
 overwritten or dropped. The boot history the gate uses to detect a reused `boot_id` is stored per device and
 restored at start-up.
 
+*Implemented as stated.* The uniqueness constraint is (`device`, `record_key`, `content_digest`), so a second
+content under one key is stored as a conflict row that names the original; the canonical content excludes
+provenance and the gateway-derived time bounds (`persistence/identity.py`). A record that arrives after its
+session was closed is kept and counted (`late_records`). A record whose origin does not match its transport or its
+session is refused and counted (`origin_violations`); origins are never promoted.
+
 ### 6.3 Indexed query patterns
 
 `(recording_session_id, device_seq)` for history pages; `(device_id, started_at)` for session lists;
@@ -281,17 +352,54 @@ with live data; `(recording_session_id, kind)` for gaps. Pagination is by keyset
   names a record that is not durable.
 - `PRAGMA journal_mode=WAL`, `synchronous=FULL` (durability over throughput at about 0.2 records/s),
   `foreign_keys=ON`, `busy_timeout=5000`.
-- **Crash recovery** is SQLite's WAL replay. On start-up the service runs `PRAGMA quick_check`; a failure puts
-  `persistence` into `not_ready` and the API into read-only refusal (`service_unavailable`), and the file is never
-  repaired automatically.
+- **Crash recovery** is SQLite's WAL replay. On start-up the store runs `quick_check`, `foreign_key_check` and
+  SQLCipher's `cipher_integrity_check` (every page's authentication code); a failure puts `persistence` into `not_ready`
+  (`recovery_required`) and the file is never repaired automatically. An unclean previous stop is detected: open
+  connections are closed with `gateway_unclean_shutdown`, each with a `gateway_interrupted` gap (below), and active
+  sessions become `idle`.
+- `PRAGMA journal_size_limit` (16 MiB): the WAL is truncated to at most this size after a checkpoint. Without it,
+  a WAL that grew while a reader held a snapshot (measured: 42 MB) kept its size until the database closed.
+- **Idempotent retries (implemented):** each batch carries a `batch_id` stored in the same transaction, so a retry
+  after a commit whose result was lost changes nothing. A failing batch is retried 3 times with back-off; storage
+  then becomes `degraded`, records that cannot be stored are counted as lost, and a `gateway_ingestion_loss` gap is
+  written when storage accepts writes again. *Bounded carry (implemented):* however long storage refuses writes,
+  what is carried per (device, origin) is bounded: at most 256 exact loss counts per (boot, generation,
+  connection), then per (boot, generation) with the connection not distinguished, then one count with the boot not
+  retained; counts stay exact and each coarser gap says so (`loss_attribution_reduced` counts the records concerned).
+  Gaps and connection events beyond 1024 are dropped, counted, and recorded as one loss gap of unknown count.
+  Evidence is never merged across devices, origins, boots or sessions. The recovery batch is built once and re-sent
+  unchanged with the same `batch_id` until it commits, so repeated recovery attempts neither grow memory nor store a
+  loss twice; the reported carried loss covers both that batch and what was carried since. Crash boundaries are tested by killing a real writer process inside a
+  transaction (`test_persistence_crash.py`): every acknowledged batch survives, the batch in flight leaves no trace.
 - Records lost between receipt and commit during a crash are not recoverable from the device (it does not buffer).
-  They appear as a `disconnected_interval` gap on the next connection.
+  *Implemented:* the loss is made visible in two durable steps, without inventing records, times or counts.
+  (1) At the next start, every connection still open gets a `gateway_interrupted` gap: records received after the
+  last commit **may** be lost (possible, not confirmed; `records_missing` null). A clean shutdown that still finds an
+  open connection (drain timed out) and a restore of a backup taken while a connection was open do the same; an
+  unclean stop without open connections records only the storage event. (2) When the same boot reconnects, its
+  SESSION_START gives the next sequence numbers and the device's missed counts; sequence numbers sent, not reported
+  missed and absent from storage become an `inference_sequence_gap` or `event_sequence_gap` with the exact count.
+  Only the range above what is already accounted for is examined: the larger of the highest stored sequence and the
+  boot generation's persisted sequence floor (every record the gateway saw, stored or recorded as an ingestion loss,
+  and every earlier SESSION_START). An earlier SESSION_START of the generation is a boundary even when no record of
+  the type has been stored since (a floor of zero then means the device had produced none); on a first observation
+  of a boot, or after a connection that ended before its SESSION_START, there is no boundary and nothing is
+  counted. Repeated reconnections, gateway restarts and earlier ingestion losses are
+  therefore never counted twice. Positions (`first_missing_seq`, `last_missing_seq`) are recorded only when exact
+  (the device reported nothing missed); a record restated later inside that range (a snapshot of the last window)
+  leaves the detection-time gap unchanged, and its exact range lets a consumer reconcile. A
+  device reboot or no reconnection leaves (1) as the evidence; records without sequence numbers (status,
+  diagnostics) can only be covered by (1). The crash matrix is in the
+  [test record](test-evidence/gateway-persistence-test-record.md).
 
 ### 6.5 Migrations
 
 Alembic, with one linear history and no automatic downgrade on user data. Each migration is tested
 forward-only on a copy of a fixture database. Before migrating, the service writes a backup (section 6.9).
-`schema_version` is checked at start-up, and an unknown newer version refuses to start.
+`schema_version` is checked at start-up, and an unknown newer version refuses to start. *Implemented:* revision
+`0001_initial` is static (not autogenerated at run time); migrations run only through the store's own encrypted
+connection, never offline; a failing revision is rolled back as a whole; a database with tables but no revision
+is refused (`schema_unversioned`); downgrade is refused.
 
 ### 6.6 Growth and retention
 
@@ -299,7 +407,24 @@ Measured record sizes are not yet available. The estimate is one inference windo
 indexes, so about 8.6 MB per 24 h of wear (17 280 windows), plus about 1 status record per minute. Retention
 defaults to keeping everything until the user sets a limit (`RetentionSettings`). Enforcement deletes whole
 recording sessions older than the limit, in a background task at most once per hour. The estimate must be replaced
-by the measurement in the verification matrix.
+by the measurement in the verification matrix. *Implemented:* retention is the explicit command
+`storage-retention --older-than-days N`; it deletes whole recording sessions whose last record is older than the
+limit and that have no open connection; boot history is kept. **Measured (synthetic benchmark, 19 Dec 2026):**
+about 4.4 MB of database per device-hour of the as-built firmware's record mix (inference every 5 s, status every
+10 s, link diagnostics every 30 s, an event every 5 min), i.e. about 105 MB per 24 h of wear. This is about 12
+times the estimate above, which is superseded: every record stores its canonical JSON payload, provenance, indexes
+and a change-log row. At that rate the default 2 GiB limit holds about 20 device-days, so a retention limit must be
+set for continuous use ([test record](test-evidence/gateway-persistence-test-record.md)).
+
+*Capacity (implemented).* The size limit counts the live database: the database file and its WAL, shared-memory
+and rollback-journal files. Backups, the key ring and databases set aside by a restore are outside it and are bounded separately (backup
+count; one replaced file per restore, removed by hand). Before every batch the store checks the limit and the free
+disk space; a refused batch is counted as lost and becomes a `gateway_ingestion_loss` gap once writes are possible
+again (after retention or freed space). A disk that fills during a write fails the transaction as a whole (nothing
+partial is stored) and is handled the same way. No data is ever deleted automatically to make room: retention runs
+only by command. Deletion and retention leave tombstones in the change log, so a consumer sees what was removed.
+`storage-status` reports the headroom (`capacity`: database bytes and limit, free disk space and minimum, and the
+backups' size); there is no early warning in readiness before the limit is reached (a recorded limitation).
 
 ### 6.7 Integrity and export consistency
 
@@ -317,9 +442,30 @@ user is told so. Operational logs contain no physiological values (section 5.1).
 
 ### 6.9 Backup and restore
 
-The SQLite online backup API writes a copy to the user's data folder before each migration and on request, keeping
-the 3 most recent. Restore is an offline operation (stop the service, replace the file, start). It is checked with
-`quick_check` and the schema version.
+*Implemented.* `sqlcipher_export` writes an encrypted copy (same key) into `backups/` before each migration and on
+request (`storage-backup`); the copy is verified (integrity and schema revision) before it is renamed into place,
+and a manifest records its SHA-256, key id and schema revision. The newest `storage_backup_count` (3) are kept;
+retired keys are kept while a backup needs them. Restore (`storage-restore --backup NAME`) is offline: it accepts
+only names the store writes, checks the manifest and the digest, re-encrypts the copy with the active key, gives
+it a new cursor epoch (issued cursors expire), and keeps the replaced database. A database that is missing while
+backups exist is never recreated (`database_missing`).
+*Restore sequence (implemented).* A database and its journal files cannot be swapped in one atomic step, so the swap
+is recorded and repeatable: (1) the verified copy is prepared as `gateway.db.restoring`; (2) a new directory
+`replaced/<UTC time to the microsecond>` is created exclusively (a second restore in the same instant gets `-2`,
+`-3`, ...: a displaced database is never overwritten) and `restore-intent.json` records it, atomically, before any
+file moves; (3) the database, then each journal file, moves into that directory under its own name, never over an
+existing file (`restore_conflict` otherwise); (4) the copy is installed and the intent record removed. While the
+record exists the store refuses to open (`restore_incomplete`) and `storage-status` reports the interrupted
+restore. Repeating the restore after an interruption at any step reuses the recorded directory, so a displaced
+database stays with its write-ahead log (which may hold its newest committed records) and no old journal file is
+ever paired with the restored database. Displaced groups are never deleted automatically.
+*Interruptions (implemented):* a backup needs free space for a full copy plus the free-space margin, or nothing is
+written (`disk_space_low`). It is written as `*.partial`, verified, renamed, and its manifest is written the same way,
+so a crash or a full disk leaves either a complete pair or leftovers that are never listed, pruned as backups or
+restored. The next backup removes `*.partial` files (storage event `backup_partial_removed`); `storage-status` lists
+any other incomplete files (`incomplete_backups`) for removal by hand. A failure while writing gives `backup_failed`
+and leaves the database unchanged. A migration whose backup cannot be written is not applied (storage `unavailable`).
+Backups keep deleted data until they are rotated out.
 
 ### 6.10 Access isolation and separation of origins
 
@@ -343,15 +489,19 @@ The values are **provisional** where marked. "Validation workload" is how the ne
 
 | resource | limit | where | validation workload |
 |---|---|---|---|
-| concurrent device links | 1 bonded wearable per gateway (P4); design limit 4 | planned transport | 4 simulated devices at 1 window/5 s for 1 h |
-| pending connection attempts | 1 per device, 4 total | planned transport | connect storm with the simulator |
+| concurrent device links | 1 bonded wearable per gateway (P4); design limit 4 | `GatewayService` admission (implemented) | 4 synthetic devices × 120 device-minutes (benchmark) |
+| pending connection attempts | 1 per device | `GatewayService` worker (implemented) | tests (done) |
+| notification queue | bounded per connection; overflow → deliberate disconnect (`gateway_backpressure`) and a loss gap | `GatewayService` (implemented) | tests (done) |
+| cross-thread callback hand-off | per worker: at most one scheduled loop callback and `notification_queue_capacity` buffered notifications, however long the loop stalls, also when the loop thread delivers notifications itself between foreign ones (its synchronous drain leaves an outstanding callback outstanding); overflow handled as above; callbacks after loop closure counted, never raised | `GatewayService` `_Handoff` (implemented) | stalled-loop and mixed-thread tests (done) |
+| carried loss evidence | per (device, origin): 256 loss counts at each of three attribution levels, 1024 gaps, 1024 events; one frozen recovery batch | `IngestionService` (implemented) | prolonged-outage test (done) |
 | BLE reassembly | 1 buffer per link, 320 B, 20 fragments, 2 s timeout | reference client (protocol limits) | golden vectors (done) |
 | pre-admission buffer | 16 records per connection, drop oldest (counted) | `GateLimits` (implemented) | tests (done) |
 | DEVICE_INFO / SESSION_START deadlines | 10 s each | `GateLimits` (implemented) | physical connect timing (pending) |
 | protocol-error / rejected-record budget | 32 each per connection, then fault | `GateLimits` (implemented) | fuzzed stream (done, host) |
 | largest accepted record | 320 B wire message; JSON forms bounded by schema | protocol + contracts | - |
-| ingestion queue | 1024 records, then backpressure on the link reader; never unbounded | planned | simulator at 10× rate |
-| write batch | 64 records / 250 ms | planned | SQLite on the target laptop |
+| ingestion queue | 1024 envelopes, then backpressure on the device worker; never unbounded | `IngestionService` (implemented) | accelerated benchmark |
+| write batch | 64 records / 250 ms | `IngestionService` (implemented) | accelerated and real-time benchmarks |
+| database size, free space | 2 GiB, 512 MiB (settings) | store capacity guard (implemented) | tests (done) |
 | HTTP request body | 64 KiB (setting) | middleware (implemented) | tests (done) |
 | WebSocket | 4 connections per identity, 8 devices per subscription, 256-message queue, 4 KiB client messages, heartbeat 15 s, idle timeout 60 s | contract (implemented constants) | slow-consumer test (planned) |
 | history page | `limit` 1-500 (default 50 for devices and sessions, 200 for records) | contract | 24 h session query |
@@ -359,7 +509,7 @@ The values are **provisional** where marked. "Validation workload" is how the ne
 | exports | 1 running per identity, ≤ 366 days per job, result kept 24 h | planned (not in the contract yet) | 30-day export |
 | background tasks | 32 | `TaskSupervisor` (implemented) | tests (done) |
 | reconnect | 8 attempts, 1-60 s exponential, ±10 % jitter; never for an incompatible device | `ReconnectPolicy` (implemented) | physical reconnect benchmark (pending) |
-| shutdown | 10 s (setting) | lifecycle + Uvicorn (implemented) | smoke test (done) |
+| shutdown | 10 s (setting); the ingestion stop (signalling, drain, carried evidence, writer) shares one deadline | lifecycle + Uvicorn + `IngestionService.stop` (implemented) | smoke test, shutdown tests (done) |
 
 **Containment boundaries.** Each boundary turns a failure into a value that the next stage understands, so no
 single device, client or write can take the process down:
@@ -371,7 +521,7 @@ single device, client or write can take the process down:
 | record decoding | a counted protocol error; budget, then `faulted` |
 | domain validation | a rejected record (`contract_violation`); budget, then `faulted` |
 | ingestion | backpressure on that link only; `queue.saturated` event |
-| persistence | batch retried with back-off 3 times, then `persistence` not ready, ingestion paused, data loss recorded as a gap |
+| persistence | batch retried with back-off 3 times, then `persistence` `degraded` (not ready); records that cannot be stored are counted as lost and a `gateway_ingestion_loss` gap is written when storage recovers (implemented) |
 | application services | error envelope with a stable code; never a partial write |
 | API delivery | per-request; no shared mutable state across requests |
 | real-time subscriptions | per-connection queue; slow consumer closed with 4008, never blocks ingestion |
@@ -410,7 +560,7 @@ operation that starts acquisition, drives the actuator, changes thresholds or ca
 
 | milestone | delivers | entry condition |
 |---|---|---|
-| gateway, ingestion and persistence | bleak adapter, ingestion service, SQLite schema and migrations (record identity rules of backend-data-contracts.md section 4.1, persisted boot history), sync feed, device registration; synthetic and simulated data only until encryption at rest exists | this foundation approved and merged |
+| gateway, ingestion and persistence | **delivered (operational-internal, 18 Dec 2026):** gateway service and bleak adapter (physical collection refused), ingestion service, encrypted store (SQLCipher, DPAPI key ring), migrations, persisted boot history, internal change feed, storage commands; synthetic and simulated data only. Not delivered: device registration endpoint, feed endpoint | this foundation approved and merged |
 | application API and analytics | REST v1 and WebSocket served from the published contracts, **with ADR-B11 authentication and authorisation (conditions 1-20) in the same milestone, before any operation is served**; session analytics; preferences; notifications | persistence merged |
 | security and adversarial verification | adversarial testing of authentication and authorisation, consent enforcement, export and deletion, encryption at rest (threat model section 3.1), fuzzing of every endpoint, threat-model tests; only then may network exposure be reconsidered | API merged |
 | simulator and frontend handoff | deterministic simulator with the 20 scenarios, simulator profile, generated client types, handoff to the frontend | API contract stable |
@@ -418,9 +568,11 @@ operation that starts acquisition, drives the actuator, changes thresholds or ca
 
 ## 11. Limitations of this foundation
 
-- Nothing has run against a BLE radio or a device. The gate is host-verified with golden vectors only.
-- No persistence, authentication, application endpoint or WebSocket is served. `/health/ready` reports them as
-  `not_implemented`.
+- Nothing has run against a BLE radio or a device. The gate and gateway are host-verified with golden vectors,
+  scripted synthetic transports and a substitute bleak library only; physical collection is refused in code.
+- No authentication, application endpoint or WebSocket is served; `/health/ready` reports them as
+  `not_implemented`. Persistence, ingestion and the change feed are internal (no endpoint).
+- The key protector is Windows DPAPI (current user) only; data is bound to that Windows profile.
 - Resource limits marked provisional have not been measured.
 - The device does not buffer while disconnected, so any data loss during a disconnection is permanent. The
   backend can only record it.

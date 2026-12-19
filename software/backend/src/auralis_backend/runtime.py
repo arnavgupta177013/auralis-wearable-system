@@ -22,6 +22,8 @@ from .ble.compatibility import (
     CompatibilityPolicy,
 )
 from .lifecycle import ComponentRegistry, ComponentStatus, TaskSupervisor
+from .security.keys import KeyProtector
+from .services.telemetry import TelemetryServices
 from .settings import Settings
 
 #: The reference-client release whose code tables this gateway's policy was written against.
@@ -29,10 +31,6 @@ EXPECTED_BLE_CLIENT_VERSION: Final = "1.3.0"
 
 #: Components planned for later milestones: listed, never reported ready.
 PLANNED_COMPONENTS: Final = {
-    "ble_transport": "planned: gateway, ingestion and persistence milestone",
-    "telemetry_ingestion": "planned: gateway, ingestion and persistence milestone",
-    "persistence": "planned: gateway, ingestion and persistence milestone (SQLite WAL, SQLAlchemy, Alembic)",
-    "synchronisation": "planned: gateway, ingestion and persistence milestone",
     "application_api": "planned: application API and analytics milestone",
     "realtime_events": "planned: application API and analytics milestone",
     "authentication": "planned: application API milestone, before any operation is served (ADR-B11)",
@@ -58,6 +56,9 @@ class AppRuntime:
     components: ComponentRegistry
     supervisor: TaskSupervisor
     compatibility_policy: CompatibilityPolicy
+    telemetry: TelemetryServices
+    #: Key protector for the store (None: the operating system's, DPAPI). Tests substitute failing protectors.
+    key_protector: KeyProtector | None = None
     started_monotonic: float = field(default_factory=time.monotonic)
     shutting_down: bool = False
     #: Set by the application lifespan when its shutdown has run to the end (read by the CLI for the exit status).
@@ -65,7 +66,7 @@ class AppRuntime:
     unfinished_at_shutdown: list[str] = field(default_factory=list)
 
     @classmethod
-    def create(cls, settings: Settings) -> AppRuntime:
+    def create(cls, settings: Settings, *, key_protector: KeyProtector | None = None) -> AppRuntime:
         reg = ComponentRegistry()
         reg.set("configuration", ComponentStatus.READY, required=True, detail="validated at start-up")
         problems = ble_policy_self_check()
@@ -80,12 +81,20 @@ class AppRuntime:
         )
         for name, detail in PLANNED_COMPONENTS.items():
             reg.set(name, ComponentStatus.NOT_IMPLEMENTED, required=False, detail=detail)
+        telemetry = TelemetryServices.create(settings)
+        telemetry.report(reg)
         return cls(
             settings=settings,
             components=reg,
             supervisor=TaskSupervisor(),
             compatibility_policy=CompatibilityPolicy.from_settings(settings),
+            telemetry=telemetry,
+            key_protector=key_protector,
         )
+
+    def refresh_components(self) -> None:
+        """Re-read the states that change at run time (storage, ingestion)."""
+        self.telemetry.report(self.components)
 
 
 def get_runtime(request: Request) -> AppRuntime:

@@ -175,6 +175,19 @@ ALLOWED: Final[dict[ConnectionState, frozenset[ConnectionState]]] = {
 CONNECTED_STATES: Final = frozenset({S.COMPATIBILITY_CHECKING, S.COMPATIBLE, S.STREAMING, S.INCOMPATIBLE, S.FAULTED})
 
 
+@dataclass(frozen=True)
+class BootSnapshot:
+    """The persisted form of one ``_BootTrack`` (backend-data-contracts.md section 4.1, rule 6): what a gateway restart
+    must remember so that a reused ``boot_id`` still starts a new boot generation instead of merging two boots."""
+
+    boot_id: str
+    generation: int
+    had_session: bool
+    inference_floor: int
+    event_floor: int
+    max_device_ms: int | None
+
+
 @dataclass
 class _BootTrack:
     """What this gateway has seen of one boot_id. A device sequence or session counter that goes back, or a
@@ -185,6 +198,11 @@ class _BootTrack:
     inference_floor: int = 0  # every later inference seq of this boot is at least this
     event_floor: int = 0
     max_device_ms: int | None = None
+
+    def snapshot(self, boot_id: str) -> BootSnapshot:
+        return BootSnapshot(
+            boot_id, self.generation, self.had_session, self.inference_floor, self.event_floor, self.max_device_ms
+        )
 
     def observe(self, t_ms: int, *, inference_seq: int | None = None, event_seq: int | None = None) -> None:
         self.max_device_ms = t_ms if self.max_device_ms is None else max(self.max_device_ms, t_ms)
@@ -285,6 +303,32 @@ class DeviceLink:
         if self.conn is None:
             raise RuntimeError("no open connection")
         return self.conn
+
+    def restore(self, *, last_compatible_identity: DeviceIdentity | None, boots: list[BootSnapshot]) -> None:
+        """Restore what earlier runs of the gateway learnt about this peer (persisted history). Allowed only before
+        the first connection: the history classifies and separates connections, it never admits anything, and every
+        connection is still assessed from scratch. ``boots`` is ordered least recently seen first; only the most
+        recent ``limits.boot_history`` are kept."""
+        if self.state is not S.DISCOVERED or self.conn is not None or self.history:
+            raise IllegalTransitionError("history can be restored only before the first connection")
+        self.last_compatible_identity = last_compatible_identity
+        self.boots = {}
+        for b in boots[-self.limits.boot_history :]:
+            self.boots[b.boot_id] = _BootTrack(
+                b.generation, b.had_session, b.inference_floor, b.event_floor, b.max_device_ms
+            )
+
+    def assessed_identity(self) -> DeviceIdentity | None:
+        """The identity the current connection's DEVICE_INFO was assessed with (None before an assessment)."""
+        c = self.conn
+        return None if c is None or c.assessment is None else c.assessment.identity
+
+    def boot_snapshot(self) -> BootSnapshot | None:
+        """The boot evidence of the current connection (None before a compatible assessment)."""
+        c = self.conn
+        if c is None or c.boot is None or c.assessment is None or c.assessment.identity is None:
+            return None
+        return c.boot.snapshot(c.assessment.identity.boot_id)
 
     @property
     def admitting(self) -> bool:
