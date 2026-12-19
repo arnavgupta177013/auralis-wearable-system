@@ -24,15 +24,16 @@ from .api.health import router as health_router
 from .api.middleware import BodySizeLimitMiddleware, RequestContextMiddleware, TrustedHostMiddleware
 from .observability import OperationalEvent, configure_logging, get_logger, log_event
 from .runtime import AppRuntime
+from .security.keys import KeyProtector
 from .settings import Settings
 
 _log = get_logger(__name__)
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, key_protector: KeyProtector | None = None) -> FastAPI:
     settings = settings or Settings()
     configure_logging(settings.log_level, settings.log_format)
-    runtime = AppRuntime.create(settings)
+    runtime = AppRuntime.create(settings, key_protector=key_protector)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -46,14 +47,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             loopback_only=True,
         )
         app.state.runtime = runtime
+        await runtime.telemetry.start(runtime.key_protector)
+        runtime.refresh_components()
         log_event(_log, OperationalEvent.APP_STARTED, ready=runtime.components.ready())
         try:
             yield
         finally:
             runtime.shutting_down = True
             log_event(_log, OperationalEvent.APP_STOPPING, running_tasks=len(runtime.supervisor.running))
-            unfinished = await runtime.supervisor.shutdown(settings.shutdown_timeout_s)
-            runtime.unfinished_at_shutdown = list(unfinished)
+            unfinished = list(await runtime.supervisor.shutdown(settings.shutdown_timeout_s))
+            try:
+                unfinished += await runtime.telemetry.stop()
+            except Exception:  # noqa: BLE001 - reported through the exit status, never hidden
+                log_event(_log, OperationalEvent.TASK_FAILED, logging.ERROR, exc_info=True, task="telemetry")
+                unfinished.append("telemetry")
+            runtime.unfinished_at_shutdown = unfinished
             runtime.shutdown_completed = True
             log_event(
                 _log,

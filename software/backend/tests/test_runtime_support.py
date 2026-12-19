@@ -9,10 +9,12 @@ import logging
 import random
 import re
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 
 from auralis_backend import __main__ as cli
+from auralis_backend import runtime as runtime_module
 from auralis_backend.ble.reconnect import ReconnectPolicy
 from auralis_backend.lifecycle import ComponentRegistry, ComponentStatus, TaskLimitError, TaskSupervisor
 from auralis_backend.observability import (
@@ -210,11 +212,37 @@ def test_a_not_implemented_component_cannot_be_required():
 
 
 def test_planned_components_are_never_required():
-    assert set(PLANNED_COMPONENTS) >= {"ble_transport", "persistence", "application_api", "authentication"}
+    assert set(PLANNED_COMPONENTS) == {"application_api", "realtime_events", "authentication", "simulator"}
+    # Implemented in this release: no longer listed as planned.
+    assert not set(PLANNED_COMPONENTS) & {"ble_transport", "telemetry_ingestion", "persistence", "synchronisation"}
 
 
 def test_policy_self_check_passes_for_the_installed_reference_client():
     assert ble_policy_self_check() == []
+
+
+@pytest.mark.parametrize(
+    ("target", "attr", "value", "problem"),
+    [
+        (runtime_module, "BLE_CLIENT_VERSION", "0.0.0", "reference client 0.0.0"),
+        (runtime_module.P, "PROTO_MINOR", 99, "reference client speaks"),
+        (runtime_module.P, "CAP_NAMES", ("unknown_capability",), "capability names differ"),
+    ],
+)
+def test_policy_self_check_reports_a_mismatched_reference_client(monkeypatch, target, attr, value, problem):
+    monkeypatch.setattr(target, attr, value)
+    problems = ble_policy_self_check()
+    assert len(problems) == 1
+    assert problems[0].startswith(problem)
+
+
+def test_the_runtime_must_be_initialised_and_of_the_right_type():
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    with pytest.raises(RuntimeError, match="not initialised"):
+        runtime_module.get_runtime(request)
+    request.app.state.runtime = object()
+    with pytest.raises(TypeError, match="unexpected runtime"):
+        runtime_module.get_runtime(request)
 
 
 def test_supervisor_bounds_names_and_failures():

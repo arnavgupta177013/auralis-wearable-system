@@ -115,6 +115,13 @@ class GapKind(StrEnum):
     DISCONNECTED_INTERVAL = "disconnected_interval"  # the device had no session for a reported duration
     PRE_ADMISSION_DROPPED = "pre_admission_dropped"  # records discarded before compatibility was established
     REJECTED_RECORDS = "rejected_records"  # records refused by protocol or contract validation
+    #: received by the gateway but not durably stored (notification queue saturated, storage unavailable); the count
+    #: is null when the gateway cannot know it. Never a device-side or radio loss.
+    GATEWAY_INGESTION_LOSS = "gateway_ingestion_loss"
+    #: the gateway stopped while this connection was open (process killed, or a shutdown that could not commit
+    #: everything): records received after the last commit MAY be lost. Possible, not confirmed loss: the count is
+    #: always null. A later SESSION_START of the same boot measures any actual loss as a sequence gap.
+    GATEWAY_INTERRUPTED = "gateway_interrupted"
 
 
 class DataGap(ContractModel):

@@ -2,11 +2,11 @@
 
 | item | value |
 |---|---|
-| implementation | `software/backend/src/auralis_backend/ble/` (`compatibility.py`, `gate.py`, `stream.py`, `mapping.py`, `reconnect.py`) |
+| implementation | `software/backend/src/auralis_backend/ble/` (`compatibility.py`, `gate.py`, `stream.py`, `mapping.py`, `reconnect.py`); the gateway service that drives it, `gateway/service.py`, and the bleak adapter `gateway/bleak_adapter.py` (18 Dec 2026, operational-internal) |
 | wire protocol | [ble-communication-protocol.md](ble-communication-protocol.md) v1.3 (1.2 plus identity code 5 for the as-built P4 perfboard, battery state `not_fitted` and interlock bit `battery_not_fitted`; layouts unchanged) |
 | decoder | the reference client `software/ble-reference-client/auralis_ble/protocol.py`, used unmodified; the gateway adds no second decoder |
-| evidence class | **HOST only.** Deterministic tests with injected time and the golden vectors. No radio, no pairing, no device. |
-| tests | `software/backend/tests/test_ble_compatibility.py`, `test_ble_gate.py`, `test_ble_stream.py`, `test_event_mapping.py`, `test_wire_writers.py`, `test_compatibility_policy_boundaries.py`, `test_record_identity.py`, `test_time_bounds.py`; mutants M01-M23, M26, M31, M37, M41-M47 in `software/backend/tools/mutation_check.py` |
+| evidence class | **HOST only.** Deterministic tests with injected time and the golden vectors; the gateway over scripted synthetic transports and a substitute bleak module. No radio, no pairing, no device. |
+| tests | `software/backend/tests/test_ble_compatibility.py`, `test_ble_gate.py`, `test_ble_stream.py`, `test_event_mapping.py`, `test_wire_writers.py`, `test_compatibility_policy_boundaries.py`, `test_record_identity.py`, `test_time_bounds.py`, `test_gateway.py`, `test_bleak_adapter.py`; mutants M01-M23, M26, M31, M37, M41-M47, M84-M87 in `software/backend/tools/mutation_check.py` |
 
 ## 1. What "compatible" means here
 
@@ -212,6 +212,8 @@ Gaps are first-class records (`DataGap`) and are never interpolated:
 | `disconnected_interval` | time without a session (`disconnected_ms` of SESSION_START) |
 | `pre_admission_dropped` | buffer overflow before the assessment |
 | `rejected_records` | records refused by rules 3-5 |
+| `gateway_ingestion_loss` | received by the gateway but not durably stored: the per-connection notification queue overflowed (the worker disconnects deliberately, `gateway_backpressure`), or storage could not accept a batch (count known); never a device-side or radio loss |
+| `gateway_interrupted` | the gateway stopped (killed, crashed, or a shutdown that could not commit everything) while the connection was open: records received after the last commit **may** be lost. Possible, not confirmed: `records_missing` is always null and no interval is given. If the same boot reconnects, the actual loss is measured exactly as an `inference_sequence_gap` or `event_sequence_gap` |
 
 The device does **not buffer records while disconnected**. A disconnected interval is lost data, not delayed data
 ([offline-synchronization-architecture.md](offline-synchronization-architecture.md)).
@@ -223,6 +225,15 @@ The device does **not buffer records while disconnected**. A disconnected interv
 new discovery starts it again. An `incompatible` device is never reconnected automatically, because its declaration
 will not change by itself. These values are provisional until the physical reconnect benchmark.
 
+*Gateway service (implemented 18 Dec 2026, synthetic transports only):* one worker per explicitly added device (an
+allow-list; discovery only reports peers and never connects). Every connection runs the documented sequence
+through `DeviceLink`: link and GATT discovery, DEVICE_INFO read, assessment, notifications, SESSION_START. A
+failed connect, GATT discovery, DEVICE_INFO read or subscription is a failed attempt under `ReconnectPolicy`; a
+link loss is followed by bounded reconnection; an incompatible or faulted device is not reconnected
+(`ble.reconnect_abandoned` when attempts run out). Every transport operation is time-limited. Each connection has
+an epoch token: a callback of an earlier connection is dropped and counted. Stop is deterministic: stop
+notifications, disconnect, drain what was received through the gate, record the closed connection.
+
 ### 7.1 Reused boot identifiers
 
 `boot_id` is 32 random bits per boot, so a later boot can draw a value seen before. The link keeps a bounded
@@ -230,12 +241,18 @@ history (256 boots) of what it saw under each `boot_id`. At the SESSION_START of
 this is another boot (first session reported again, a sequence that went back, device time that went back) starts
 a new boot generation, which becomes part of every record key and gap of that boot. The history is used only to
 keep records apart; it never admits anything, and a new connection is still assessed from scratch. Rules and
-limits: [backend-data-contracts.md](backend-data-contracts.md) section 4.1.
+limits: [backend-data-contracts.md](backend-data-contracts.md) section 4.1. Since 18 Dec 2026 the history (with the
+last compatible identity) is stored per device and restored into the device's gate before its first connection
+after a gateway restart.
 
 ## 8. What is not covered
 
-- Nothing here has run against a radio, a bonded device or a real BLE stack. The `bleak` transport adapter
-  (`auralis_ble/bleak_transport.py`) is the reference client's own and was not exercised against hardware here.
+- Nothing here has run against a radio, a bonded device or a real BLE stack. The backend's bleak adapter
+  (`gateway/bleak_adapter.py`) performs link operations only (scan, connect, GATT profile, DEVICE_INFO read,
+  notifications, disconnect) and leaves decoding to the reference client through `GatewayStream`. It does not wrap
+  the reference client's `bleak_transport.run_session`, which decodes internally and would bypass `DeviceLink`. It
+  is verified only against a substitute module and is unreachable in this release: physical discovery, pairing,
+  connection and collection are refused in code (`PHYSICAL_COLLECTION_AUTHORISED = False`, not a setting).
 - The gateway cannot detect a device that declares a consistent but false identity. The protocol carries no device
   authentication (threat model, T-BLE-2).
 - The GATT profile is reported by the transport. Its correctness against a real peripheral is a physical

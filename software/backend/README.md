@@ -1,14 +1,20 @@
 # AURALIS backend gateway
 
 The local-first gateway between the AURALIS wearable (BLE protocol 1.0 to 1.3) and the application. This release
-contains the foundation only:
+contains:
 
 - the BLE session compatibility gate: admission, identity, stale-state rejection, reassembly and reconnect policy
 - the canonical domain contracts for telemetry, device status, provenance and gaps
 - the configuration, lifecycle, observability and health endpoints
+- **operational-internal:** the gateway service (device workers over a transport), telemetry ingestion (bounded
+  queue, batches, one writer thread), the encrypted store (SQLCipher with keys protected by Windows DPAPI;
+  migrations, integrity checks, backups, key rotation, retention, restore) and an internal change-feed reader.
+  No endpoint serves them; storage is **off by default**
 - the versioned application API contract, which is designed but **not served**
 
-It does not connect to a device, store data or serve application endpoints yet.
+It does not connect to a device: physical BLE discovery, pairing, connection and collection are refused in code in
+this release, so the gateway runs over synthetic transports only (tests, demonstration, benchmark). It serves no
+application endpoint, and no participant data is stored. Nothing here is clinically validated or a medical device.
 
 | topic | document |
 |---|---|
@@ -21,7 +27,7 @@ It does not connect to a device, store data or serve application endpoints yet.
 | offline and sync | [offline-synchronization-architecture.md](../../documentation/system-architecture/offline-synchronization-architecture.md) |
 | frontend integration | [frontend-api-integration-matrix.md](../../documentation/system-architecture/frontend-api-integration-matrix.md) |
 | security | [backend-security-threat-model.md](../../documentation/system-architecture/backend-security-threat-model.md) |
-| verification | [backend-verification-strategy.md](../../documentation/system-architecture/backend-verification-strategy.md), [test record](../../documentation/system-architecture/test-evidence/backend-foundation-test-record.md) |
+| verification | [backend-verification-strategy.md](../../documentation/system-architecture/backend-verification-strategy.md), test records: [foundation](../../documentation/system-architecture/test-evidence/backend-foundation-test-record.md), [gateway and persistence](../../documentation/system-architecture/test-evidence/gateway-persistence-test-record.md) |
 
 ## Environment
 
@@ -76,6 +82,88 @@ $env:AURALIS_BACKEND_LOG_FORMAT = "text"
 Remove-Item Env:AURALIS_BACKEND_LOG_FORMAT
 ```
 
+### Encrypted storage (Windows only)
+
+```powershell
+$env:AURALIS_BACKEND_STORAGE_ENABLED = "true"
+# optional; default %LOCALAPPDATA%\AURALIS\backend. Must be local, not a link and not inside a source checkout.
+$env:AURALIS_BACKEND_STORAGE_DIR = "D:\auralis-store"
+.\.venv\Scripts\python.exe -m auralis_backend serve
+```
+
+- **Files.** `gateway.db` (+ `-wal`, `-shm`): the SQLCipher-encrypted database. `keys\key-ring.json`: the keys,
+  each wrapped by DPAPI for the current Windows user. `backups\`: encrypted backups and their manifests.
+  `gateway.lock`: one process at a time.
+- **Keys.** Generated on first use; never in settings, the environment, arguments, logs or the database. They are
+  bound to the Windows user profile: **losing the profile or the key ring makes the data unrecoverable** (there is
+  no escrow). On other platforms the store refuses to open.
+- **Fail closed.** A missing or wrong key, a damaged key ring or a database failing its integrity checks stops the
+  store (`/health/ready` reports `persistence` `not_ready` with the reason; `/health/live` stays 200). Nothing is
+  repaired, recreated or opened in clear automatically.
+
+Maintenance commands (run them with the server stopped; output is JSON, failures print a stable code on standard
+error and exit 1; invalid configuration exits 2):
+
+```powershell
+.\.venv\Scripts\python.exe -m auralis_backend storage-status
+.\.venv\Scripts\python.exe -m auralis_backend storage-backup
+.\.venv\Scripts\python.exe -m auralis_backend storage-rotate-key --purpose database   # or cursor
+.\.venv\Scripts\python.exe -m auralis_backend storage-retention --older-than-days 90
+.\.venv\Scripts\python.exe -m auralis_backend storage-restore --backup backup-20261201T120000000000Z-abcdef
+```
+
+Retention deletes whole recording sessions without an open connection; existing backups keep them until they
+rotate out. Restore verifies the backup, re-encrypts it with the active key, expires every synchronisation cursor
+and keeps the replaced database with its journal files in a directory of its own (`replaced/<time>`; a second
+restore in the same instant gets `<time>-2`). Nothing displaced is ever overwritten or deleted.
+
+- **Interrupted restore.** The restore records its progress in `restore-intent.json` before it moves any file. If it
+  is interrupted (crash, power loss), the store refuses to open (`restore_incomplete`) and `storage-status` reports
+  `"state": "restore_incomplete"` with the backup and the directory that holds the displaced database. Run the same
+  `storage-restore` again: it completes the sequence with the same directory.
+
+- **After a crash or power loss.** The next start checks the database and records the unclean stop. Every connection
+  that was open gets a `gateway_interrupted` gap: data received after the last commit may be missing (the count is
+  unknown and is not guessed). If the same wearable boot reconnects, any actual loss is measured exactly as a
+  sequence gap.
+- **Capacity.** `storage_max_database_bytes` counts `gateway.db` with its `-wal`, `-shm` and `-journal` files.
+  Backups, the key ring and `replaced/` are not counted. When writes stop, records are counted as
+  lost and become a gap once writes resume. Nothing is deleted automatically: free space, or run
+  `storage-retention`. `storage-status` shows the headroom (`capacity`: database bytes and limit, free disk space and
+  minimum, backup bytes); readiness gives no early warning before the limit.
+- **Incomplete backups.** A backup interrupted by a crash or a full disk leaves files that are never listed or
+  restored. The next backup removes `*.partial` files. `storage-status` lists any other leftovers in
+  `incomplete_backups`; remove them by hand with the server stopped.
+
+### Synthetic demonstration and benchmark
+
+Both use synthetic wearables only and a fresh temporary store (DPAPI with a tool-specific entropy); every output
+is labelled synthetic. Neither touches a radio or a device, and their numbers say nothing about radio,
+connection-interval or power behaviour.
+
+```powershell
+.\.venv\Scripts\python.exe tools\synthetic_pipeline_demo.py            # nine end-to-end scenarios, JSON report
+.\.venv\Scripts\python.exe tools\ingestion_benchmark.py --realtime-minutes 10 --out bench.json
+```
+
+Keep benchmark reports out of the repository.
+
+### Optional BLE adapter dependency
+
+`bleak` is not part of the runtime lock: the adapter imports it only when a physical transport is used, and
+physical collection is refused in code (`PHYSICAL_COLLECTION_AUTHORISED = False`). For the later physical
+verification it installs reproducibly, hash-locked, on top of the runtime lock (`requirements\ble.txt`, compiled
+from `requirements\ble.in` against `runtime.txt`; Windows wheels):
+
+```powershell
+$ble = "$env:TEMP\auralis-ble"            # its own environment, not the development one
+py -3.11 -m venv $ble
+& "$ble\Scripts\python.exe" -m pip install --require-hashes -r requirements\runtime.txt -r requirements\ble.txt
+& "$ble\Scripts\python.exe" -m pip check
+```
+
+Installing it enables nothing: the gateway still refuses a physical transport.
+
 ### Runtime-only environment
 
 The development environment above contains test and analysis tools. To run the server with the runtime lock only,
@@ -93,8 +181,8 @@ py -3.11 -m venv --without-pip $rt
 & "$rt\Scripts\python.exe" -m auralis_backend serve
 ```
 
-The result holds exactly the 16 runtime pins and the two local packages: no pip, setuptools, test or analysis tool.
-`check-config`, `serve` and the health endpoints work there. `export-contracts` needs a repository checkout and
+The result holds exactly the 21 runtime pins and the two local packages: no pip, setuptools, test or analysis tool.
+`check-config`, `serve`, the health endpoints and the storage commands work there. `export-contracts` needs a repository checkout and
 says so (exit status 1).
 
 ## Contracts
@@ -119,10 +207,11 @@ The files in `contracts\` are generated:
 .\.venv\Scripts\python.exe -m pytest
 .\.venv\Scripts\python.exe -m ruff check src tests tools
 .\.venv\Scripts\python.exe -m ruff format --check src tests tools
-.\.venv\Scripts\python.exe -m mypy src
-.\.venv\Scripts\python.exe -m bandit -q -c pyproject.toml -r src
+.\.venv\Scripts\python.exe -m mypy src tools
+.\.venv\Scripts\python.exe -m bandit -q -c pyproject.toml -r src tools
 .\.venv\Scripts\python.exe -m pip_audit --require-hashes --disable-pip --no-deps -r requirements\runtime.txt
 .\.venv\Scripts\python.exe -m pip_audit --require-hashes --disable-pip --no-deps -r requirements\development.txt
+.\.venv\Scripts\python.exe -m pip_audit --require-hashes --disable-pip --no-deps -r requirements\ble.txt
 .\.venv\Scripts\python.exe -m coverage erase
 .\.venv\Scripts\python.exe -m coverage run -m pytest
 .\.venv\Scripts\python.exe -m coverage combine
@@ -131,8 +220,9 @@ The files in `contracts\` are generated:
 ```
 
 - **Mutation check.** `tools\mutation_check.py` applies each mutant to a temporary copy of `src` and runs the
-  targeted tests; every mutant must be killed. It never changes the working tree, and it checks this by hashing the
-  tree before and after.
+  targeted tests; every mutant must be killed by a test failure (a mutant that does not compile, stops pytest before
+  the tests run, or exceeds the time limit fails the check). It never changes the working tree, and it checks this by
+  hashing the backend tree and its `git status` before and after.
 - **Coverage.** The `serve` tests start the real server process; coverage measures those processes too and writes
   one data file per process, which `coverage combine` merges before the report.
 - **Network access.** pip-audit queries a public vulnerability database. It is the only verification step that

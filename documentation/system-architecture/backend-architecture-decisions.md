@@ -18,10 +18,10 @@ ADR-B04.
 | ADR-B04 | Compatibility is a fail-closed policy assessment, re-run on every connection | accepted |
 | ADR-B05 | Loopback only; network exposure prohibited until the security milestone | accepted |
 | ADR-B06 | Canonical domain contracts: null stays null, origin is explicit, the score is a logit | accepted |
-| ADR-B07 | SQLite in WAL mode, SQLAlchemy 2, Alembic | accepted (design) |
+| ADR-B07 | SQLite in WAL mode, SQLAlchemy 2, Alembic | accepted |
 | ADR-B08 | Contract-first API: planned operations published, never served | accepted |
 | ADR-B09 | WebSocket with single-use tickets, per-connection sequence and bounded queues | accepted (design) |
-| ADR-B10 | Synchronisation by change feed; no lossless-sync promise | accepted (design) |
+| ADR-B10 | Synchronisation by change feed; no lossless-sync promise | accepted (design); internal feed implemented |
 | ADR-B11 | Local bearer tokens with scopes for P1; OAuth 2.0 / OIDC with PKCE deferred | accepted (design), with conditions |
 | ADR-B12 | Privacy-aware operational logging | accepted |
 | ADR-B13 | Isolated environment with hash-locked dependencies | accepted |
@@ -157,7 +157,8 @@ ADR-B04.
 | limitations | Single writer; file lock; no network access; not for multi-user hosting. |
 | migration / reversal | Alembic history; export format for one-time transfer. |
 | verification | Planned: migration tests on fixture databases, crash-consistency test (kill during batch), idempotency property test. |
-| status | accepted (design); implementation in the gateway, ingestion and persistence milestone |
+| amendment (18 Dec 2026) | **Implemented, with database-level encryption at rest.** The security row above is superseded: the store is SQLCipher 4 (4.20, through the `sqlcipher3` 0.6.5 wheel, a maintained binding with its own SQLCipher build), not plain SQLite. Each connection applies a raw 256-bit key with `PRAGMA key` on the driver connection (never in a URL, statement log, argument or exception), proves that encryption is active (`cipher_version` non-empty) and that the key decrypts the file, then sets WAL, `synchronous=FULL`, foreign keys, `temp_store=MEMORY`, `secure_delete` and `cipher_memory_security`. Keys are held in a key ring (`keys/key-ring.json` beside the database): each key is wrapped by Windows DPAPI (current user) and bound to its purpose (`database`, `cursor`) and key id inside the protected plaintext. No custom cryptography is used. **Fail closed:** a missing, unreadable or wrong key, an unavailable protector, a corrupted ring or a database that fails its integrity check stops the store with a stable code; there is no plaintext fallback, and an existing or lost database is never recreated (a missing database with backups present is `database_missing`, recovery by explicit restore). Writes go through one writer thread (`auralis-writer`) in atomic batches; an exclusive lock file prevents a second process. Backups are encrypted copies (`sqlcipher_export`) with a SHA-256 manifest; key rotation re-encrypts with `PRAGMA rekey`; restore is offline, verifies the manifest and integrity, and keeps the replaced database. The schema is created by one static Alembic revision (`0001_initial`); an existing database is backed up (encrypted) before any upgrade, a failing revision is rolled back as a whole (SQLite DDL is transactional) leaving the previous revision in place, and a database from a newer release is refused (`schema_newer_than_code`). Storage is **off by default** (`storage_enabled=false`). Limits: database size (2 GiB default), minimum free space (512 MiB default), backups kept (3 default). The resource row's estimate is superseded by a measurement (synthetic benchmark): about 4.4 MB per device-hour (about 105 MB per 24 h of wear, about 3.6 KB per stored record including indexes and the change log), so the default limit holds about 20 device-days without retention. DPAPI ties the key ring to the Windows user profile: losing the profile loses the data, and a non-Windows key protector is not implemented. Operational design: [backend-architecture.md](backend-architecture.md) section 6; threats: [backend-security-threat-model.md](backend-security-threat-model.md). Verification: `test_security_keys.py`, `test_security_paths.py`, `test_persistence_engine.py`, `test_persistence_migrations.py`, `test_persistence_store.py`, `test_persistence_crash.py`, `test_persistence_lock.py`, `test_persistence_properties.py`, `test_security_end_to_end.py`, and mutants M59-M75 ([test-evidence/gateway-persistence-test-record.md](test-evidence/gateway-persistence-test-record.md)). |
+| status | accepted |
 
 ## ADR-B08 Contract-first API
 
@@ -211,7 +212,8 @@ ADR-B04.
 | limitations | Data lost while disconnected is lost. |
 | migration / reversal | Feed compaction (cursor expiry → `cursor_expired`, resync from snapshot). |
 | verification | Planned: property test of cursor monotonicity and completeness against the store. |
-| status | accepted (design) |
+| amendment (18 Dec 2026) | The change log and feed reader are implemented **internally**; no endpoint serves them (`GET /sync/changes` remains planned). `change_seq` is assigned in commit order by the single writer. Cursors are opaque (base64url), carry an HMAC-SHA256 with the key ring's `cursor` key, and are bound to their scope (origins, device), a high watermark fixed at the first page, an expiry (30 days default) and the store's cursor epoch. A tampered or foreign cursor is `cursor_invalid`; an expired cursor, one behind deleted changes (feed floor), or one issued before a restore or cursor-key rotation is `cursor_expired`, after which the consumer resynchronises. Deletions leave tombstone changes. Pages are at most 500 changes (100 default). Origins are never mixed unless a scope names them. Verification: `test_sync_feed.py`, `test_persistence_properties.py` (traversal returns every change exactly once; replay is idempotent), mutants M71 and M76-M80. |
+| status | accepted (design); internal feed implemented, endpoint planned |
 
 ## ADR-B11 Local bearer tokens with scopes for P1; OAuth 2.0 / OIDC with PKCE deferred
 
@@ -318,6 +320,7 @@ device credential, which needs hardware and firmware work outside this backend.
 | limitations | Locks are platform-specific; no automated refresh. |
 | migration / reversal | Files are standard requirements; any tool can consume them. |
 | verification | `pip check`; pip-audit; environment freeze comparison (test record). |
+| amendment (19 Dec 2026) | **The BLE library is an optional, hash-locked dependency, imported lazily.** `bleak` 0.22.3 (with `bleak-winrt` 1.2.0 and `typing-extensions` 4.16.0 on Windows) is declared as the `ble` extra and locked with hashes in `requirements/ble.txt`, compiled against `runtime.txt` so it cannot change a runtime pin. It is not in the runtime lock because nothing in this release may use it: physical collection is refused by a code constant, so shipping a radio stack in every installation would add attack surface and a WinRT dependency without function. The adapter imports it only when it is constructed; without the library construction fails with the stable code `ble_library_unavailable`. Nothing in this release constructs it (readiness reports `ble_transport` disabled, `physical_collection_not_authorised`), so the server, the storage commands and the runtime-only installation work without it. Reconsider when physical collection is authorised: then the extra moves into the runtime lock. Verified: install into a fresh environment with `--require-hashes` (runtime and BLE locks), `pip check` clean, the adapter constructs, `PHYSICAL_COLLECTION_AUTHORISED` stays false; pip-audit of the lock clean; the adapter's discovery, profile verification, subscription, cancellation and missing-dependency paths are tested against a substitute module. |
 | status | accepted |
 
 ## ADR-B14 Two-sided time: device-monotonic and gateway UTC

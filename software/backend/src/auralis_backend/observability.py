@@ -90,6 +90,23 @@ class OperationalEvent(StrEnum):
     BLE_RECORD_REJECTED = "ble.record_rejected"
     BLE_SEQUENCE_GAP = "ble.sequence_gap"
     BLE_PRE_ADMISSION_OVERFLOW = "ble.pre_admission_overflow"
+    BLE_CALLBACK_OVERFLOW = "ble.callback_overflow"
+    BLE_RECONNECT_ABANDONED = "ble.reconnect_abandoned"
+    GATEWAY_STARTED = "gateway.started"
+    GATEWAY_STOPPED = "gateway.stopped"
+    QUEUE_SATURATED = "queue.saturated"
+    PERSIST_FAILED = "persist.failed"
+    PERSIST_RECOVERED = "persist.recovered"
+    PERSIST_CARRY_DISCARDED = "persist.carry_discarded"
+    STORAGE_OPENED = "storage.opened"
+    STORAGE_OPEN_FAILED = "storage.open_failed"
+    STORAGE_RECOVERY_REQUIRED = "storage.recovery_required"
+    STORAGE_UNCLEAN_SHUTDOWN = "storage.unclean_shutdown"
+    STORAGE_CLOSED = "storage.closed"
+    STORAGE_CLOSE_DEFERRED = "storage.close_deferred"
+    STORAGE_BACKUP_WRITTEN = "storage.backup_written"
+    STORAGE_KEY_ROTATED = "storage.key_rotated"
+    SYNC_CURSOR_REFUSED = "sync.cursor_refused"
 
 
 def _redact_value(key: str, value: Any) -> Any:

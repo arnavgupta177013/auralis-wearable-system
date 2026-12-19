@@ -2,11 +2,11 @@
 
 | item | value |
 |---|---|
-| results of this milestone | [test-evidence/backend-foundation-test-record.md](test-evidence/backend-foundation-test-record.md) |
+| results | foundation: [test-evidence/backend-foundation-test-record.md](test-evidence/backend-foundation-test-record.md); gateway, ingestion and encrypted storage: [test-evidence/gateway-persistence-test-record.md](test-evidence/gateway-persistence-test-record.md) |
 | evidence classes | **HOST** (automated tests on a PC, synthetic inputs), **SIM** (planned deterministic simulator), **PHY** (physical device on a bench; separate approval), **FIELD** (product telemetry; not available) |
 
-**The targets in section 2 are acceptance targets, not achieved results.** None of them has been measured in this
-milestone. A synthetic or simulated measurement is never reported as physical device evidence.
+**The targets in section 2 are acceptance targets, not achieved results** unless the table says a measurement
+exists (only the persistence rows, on synthetic data, and branch coverage have one). A synthetic or simulated measurement is never reported as physical device evidence.
 
 ## 1. Automated verification of the foundation (implemented)
 
@@ -26,14 +26,34 @@ milestone. A synthetic or simulated measurement is never reported as physical de
 | import and dependency checks | `test_packaging.py` (declarations = `.in` files, every direct dependency hash-locked within its range, runtime lock = development lock restricted, installed environment = lock, no `sys.path` edits or workspace paths); `pip check`; a fresh environment built from the locks; package import from an isolated copy in the mutation check; mypy strict |
 | historical BLE compatibility | protocol 1.0 vectors assessed and decoded (`test_ble_compatibility.py`, `test_wire_writers.py`); retired code 2 decoded but never admitted; newer minors only under the opt-in policy, with unknown enum values refused (`test_compatibility_policy_boundaries.py`) |
 | malformed input handling | fragments, CRC, lengths, unknown types, unknown event kinds, oversize, chunked and abandoned bodies, missing Host headers (`test_ble_stream.py`, `test_ble_gate.py`, `test_event_mapping.py`, `test_http_api.py`, `test_boundary_paths.py`) |
-| property-based tests | Hypothesis: gate random sequences, telemetry, status and hardware mutation agreement (derandomised, no example database) |
-| negative tests that show critical assertions detect defects | `tools/mutation_check.py`: 58 mutants of critical rules, each must be killed by its targeted tests (list in the test record) |
+| property-based tests | Hypothesis: gate random sequences, telemetry, status and hardware mutation agreement; store replay, feed traversal (40 examples each) and generated delivery sequences (1 000 examples) (derandomised, no example database) |
+| negative tests that show critical assertions detect defects | `tools/mutation_check.py`: 128 mutants of critical rules (58 foundation, 70 gateway, BLE adapter, ingestion, storage, encryption, keys, feed, crash recovery, restore sequence, bounded shutdown and carry, interrupted batches, cross-thread hand-off and reconnection accounting), each must be killed by a test failure of its targeted tests (list in the test records) |
 | existing BLE and embedded regression | reference-client tests; selfcontained and full tiers of the repository runner |
 | lint, typing, security | ruff, mypy strict, bandit, pip-audit |
 
+### 1.1 Gateway, ingestion and encrypted storage (implemented 18 Dec 2026)
+
+| requirement | where it is tested |
+|---|---|
+| encryption at rest, with positive controls | canary absent from the database, WAL, shared-memory file and backups; plain SQLite finds it; wrong key, plain driver, driver without encryption refused (`test_persistence_engine.py`, `test_persistence_store.py`) |
+| key management | key ring life cycle, purpose and key-id binding, tampering, wrong protector, rotation, no key in output (`test_security_keys.py`) |
+| fail-closed opening and recovery | missing ring, wrong key, integrity failure, unversioned schema, newer schema, missing database with backups, unclean stop, interrupted rotation, restore checks (`test_persistence_store.py`, `test_persistence_migrations.py`, `test_telemetry_services.py`) |
+| storage location | links, junctions, relative and network paths, source checkouts refused (`test_security_paths.py`) |
+| idempotency and conflicts | re-delivery, conflicts kept, batch replay, origin isolation (`test_persistence_store.py`); 1 000 generated delivery sequences with every record re-delivered 0-3 times, reconnect snapshots and gateway restarts (`test_persistence_properties.py`) |
+| crash boundaries | a real writer process killed at seven points of the write path (before the transaction, inside it, before and after the commit) and with records waiting in the ingestion queue; recovery through reconnection, device reboot, no reconnection and re-delivery (`test_persistence_crash.py`); random kills over 10 000 batches (`tools/crash_injection_soak.py`, a short run in the suite) |
+| ingestion | bounded queue, batching, retries, splitting, storage outage and recovery, loss accounting, publication after commit (`test_ingestion.py`) |
+| gateway | connection sequence, retries, timeouts, incompatible and faulted devices, stale and foreign-thread callbacks, backpressure, restart with restored boot history, bounded stop (`test_gateway.py`); bleak adapter against a substitute module (`test_bleak_adapter.py`) |
+| change feed | pagination, resume, stable watermark, tampering, scope, expiry, epoch, tombstones, checkpoints; traversal exactly once (`test_sync_feed.py`, `test_persistence_properties.py`) |
+| readiness and maintenance commands | truthful readiness per component, a disconnected wearable never unhealthy, storage commands (`test_telemetry_services.py`) |
+| no leakage end to end | a full synthetic session with DEBUG logs: no key encoding, peer address or physiological value in logs, output or files, with positive controls (`test_security_end_to_end.py`) |
+| synthetic end-to-end demonstration | `tools/synthetic_pipeline_demo.py` (nine scenarios) |
+| performance | `tools/ingestion_benchmark.py` (acceptance criteria written before the first run) |
+
 **Mutation check.** The tool copies `src/` to a temporary directory and confirms that the copy, not the
 installed package, is imported. It then applies one mutant at a time, runs the targeted tests and hashes the
-working tree before and after (it must be unchanged). A surviving mutant fails the check.
+working tree before and after (it must be unchanged). A surviving mutant fails the check. Since 18 Dec 2026 only a
+test failure counts as a kill: a mutant that does not compile, stops pytest before tests run, or exceeds the 300 s
+time limit fails the check as well.
 
 ## 2. Quality-target measurement matrix
 
@@ -47,7 +67,7 @@ working tree before and after (it must be unchanged). A surviving mutant fails t
 | zero unauthorised cross-session access | API object-level authorisation | for every operation and every pair (identity, resource) the authorisation matrix | host | generated test per operation | all 44 operations × allowed/denied cases | every denied case returns 403/404 without data | P4 has one identity; second-identity cases are synthetic | SEC |
 | bounded memory and queue growth | backend process RSS; every queue depth | 120 min endurance (below) with slow and stalled clients and a device flood | host | `process_rss_bytes`, queue gauges every 10 s | the whole run | RSS growth < 10 % after the first 10 minutes; no queue above its limit | Python memory is not returned to the OS promptly; trend is what matters | SIM |
 | ≥ 120 min simulated integrated endurance | simulator → gate → ingestion → store → API → WebSocket | scenarios S01, S15-S17, S19 cycled; 4 devices; 2 clients | host | all metrics, error log | 1 run ≥ 120 min (and one repeat) | no unhandled exception, no invariant violation, no unbounded growth, every gap accounted | simulated data only; not hardware evidence | SIM |
-| ≥ 90 % branch coverage for critical components | `ble/compatibility.py`, `ble/gate.py`, `ble/stream.py`, `ble/reconnect.py`, `ble/mapping.py`, `domain/telemetry.py`, `domain/device_status.py`, `lifecycle.py`, `observability.py`, `settings.py`, `api/middleware.py`, `__main__.py` (exposure guard and exit status) | full test suite, including the server processes it starts | host | coverage.py branch mode, subprocesses measured and combined | - | each listed file ≥ 90 % branch coverage | coverage shows execution, not correctness; mutation check complements it | every milestone (this one: measured) |
+| ≥ 92 % branch coverage per critical file (raised from 90 % on 18 Dec 2026; the new modules count as critical) | `security/*`, `persistence/*`, `ingestion/*`, `gateway/*`, `sync/feed.py`, `services/telemetry.py`, `cli_storage.py`, `ble/compatibility.py`, `ble/gate.py`, `ble/stream.py`, `ble/reconnect.py`, `ble/mapping.py`, `domain/telemetry.py`, `domain/device_status.py`, `lifecycle.py`, `observability.py`, `settings.py`, `api/middleware.py`, `__main__.py` (exposure guard and exit status) | full test suite, including the server processes it starts | host | coverage.py branch mode, subprocesses measured and combined | - | each listed file ≥ 92 % branch coverage | coverage shows execution, not correctness; mutation check complements it | every milestone (this one: measured) |
 | explicit tests for security and integrity boundaries | listed in backend-security-threat-model.md section 6 | - | host | test suite + mutation check | - | each boundary has a test and a killed mutant | - | every milestone |
 | principal information glanceable within 5 s | frontend: first view → user identifies connection state, current pattern state and freshness | moderated task with the simulator | target devices (desktop, phone) | observation and timing | ≥ 5 participants (usability, not a study of physiology) | ≥ 80 % succeed within 5 s | usability sessions need the project's ethics position checked even without physiological data | FE |
 | UI interaction < 100 ms | input → next frame | scripted interactions | target devices | browser performance tools | ≥ 100 interactions per screen | p95 < 100 ms | device dependent | FE |
@@ -60,6 +80,14 @@ working tree before and after (it must be unchanged). A surviving mutant fails t
 | battery-conscious communication | wearable current during streaming vs. idle | 60 min streaming at the current intervals | PHY bench with a current meter | current measurement | 3 runs | streaming adds ≤ the budget set in the power analysis (to be defined) | no power measurement exists yet | PHY |
 | independent embedded operation | wearable with no gateway | 60 min with the gateway off, then reconnect | PHY bench | device status and counters after reconnect | 3 runs | windows continue; counters match elapsed time; alert policy unaffected | | PHY |
 | no degradation of embedded acquisition and inference | firmware timing and parity | the existing diagnostic benchmarks with BLE connected and disconnected | PHY bench | firmware diagnostic build | as in the firmware benchmark plan | parity unchanged; timing within existing budgets | the backend changes no firmware; this guards later milestones | PHY |
+
+**Measured for the gateway milestone (19 Dec 2026, host, synthetic data;
+[test record](test-evidence/gateway-persistence-test-record.md) sections 2, 3 and 10.3):** zero loss of acknowledged
+records: 10 000 batches, 247 random kills of the writer process, every acknowledged record present exactly once
+and every unacknowledged batch present once or absent (met; process kills, not power loss). Zero unexpected
+duplicates: 1 000 generated delivery sequences with re-delivery 0-3 times, reconnect snapshots and gateway restarts,
+no two stored rows with one key and every re-delivery counted (met). Branch coverage per critical file: see the test
+record (met). The other rows are not measured yet.
 
 ## 3. Physical verification items (not run; separate approval)
 

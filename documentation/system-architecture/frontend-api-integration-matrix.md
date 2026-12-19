@@ -205,6 +205,16 @@ No requested feature is omitted. Features that P4 cannot support are listed with
 | `Freshness.unavailable` | "no data" | 0 |
 | `origin = simulated` / `device_synthetic` | persistent badge "simulated data" / "synthetic test data" | an unbadged chart |
 | null numeric field | "not available" | 0 |
+| gap `kind = gateway_ingestion_loss` (added 18 Dec 2026) | "not recorded by the gateway" with the count when known | a device or radio problem; an interpolated line |
+| gap `kind = gateway_interrupted` (added 19 Dec 2026) | "the gateway stopped during this session: some data may be missing" (count unknown) | a confirmed loss or a count; a complete session; an interpolated line |
+| `/health/ready` component `persistence` with `state = recovery_required` / `degraded` / `unavailable` | "history storage needs attention" (local service) | a device problem; a wearable disconnection as backend failure |
+
+**Contract continuity (18 Dec 2026).** The gateway, ingestion and persistence milestone added no endpoint and
+changed no planned operation. Two additive contract changes reach the frontend: `DataGap.kind` (and the gap kinds in
+`LiveSnapshot`) gained `gateway_ingestion_loss` and `gateway_interrupted`, and `ComponentReadiness` gained an optional `state` (a lower-case
+sub-state such as `recovery_required`, `degraded`, `initializing`, `internal_only` or
+`physical_collection_not_authorised`). A client must treat an unknown gap kind as a gap and must not require
+`state`.
 
 ## 4. Simulator design (planned; simulator and frontend handoff milestone)
 

@@ -1,0 +1,7 @@
+# Optional: the physical BLE adapter's library (gateway/bleak_adapter.py). Not part of the runtime: physical
+# discovery, pairing, connection and collection are not authorised in this release, and nothing imports bleak unless
+# a physical adapter is constructed. Same pin as the reference client (software/ble-reference-client/requirements.txt).
+# Must equal [project.optional-dependencies].ble in ../pyproject.toml. Lock: requirements/ble.txt, resolved against
+# the runtime lock (-c), installed on top of it with pip --require-hashes (see ../README.md, "Optional BLE adapter").
+-c runtime.txt
+bleak==0.22.3

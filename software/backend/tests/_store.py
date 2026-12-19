@@ -1,0 +1,165 @@
+"""Test support for the store, ingestion and gateway tests: a deterministic key protector and batch builders.
+
+``FakeProtector`` stands in for DPAPI where a test needs determinism or a failure mode (wrong secret, unavailable
+protector). It is a test fixture only: it lives in ``tests/`` and the application never uses it. The real DPAPI
+protector is exercised by ``test_security_keys.py`` and by the end-to-end encryption tests.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import itertools
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from auralis_ble import protocol as P
+
+import _wire as W
+from _harness import Clock, new_harness
+from auralis_backend.ble.compatibility import CompatibilityPolicy, TransportKind
+from auralis_backend.ble.gate import GateResult
+from auralis_backend.ble.mapping import to_device_info
+from auralis_backend.domain.common import DataOrigin
+from auralis_backend.persistence.batches import ConnectionEvent, DeviceRef, IngestEnvelope, WriteBatch
+from auralis_backend.persistence.store import StorageConfig, TelemetryStore
+from auralis_backend.security.keys import KEY_PROTECTOR_UNAVAILABLE, KEY_UNAVAILABLE, KeyManagementError
+
+SYN = P.F_SYNTHETIC
+SIM = frozenset({DataOrigin.SIMULATED})
+LIVE = frozenset({DataOrigin.DEVICE_LIVE})
+
+
+class FakeProtector:
+    """Reversible, authenticated stand-in for DPAPI (XOR with a SHAKE-256 stream; HMAC-SHA256 tag)."""
+
+    name = "test_fake_protector"
+
+    def __init__(self, secret: bytes = b"test-secret", *, available: bool = True) -> None:
+        self._secret = secret
+        self.available = available
+        self.calls = 0
+
+    def _stream(self, n: int) -> bytes:
+        return hashlib.shake_256(self._secret).digest(n)
+
+    def protect(self, plaintext: bytes) -> bytes:
+        self.calls += 1
+        if not self.available:
+            raise KeyManagementError(KEY_PROTECTOR_UNAVAILABLE, "fake protector unavailable")
+        body = bytes(a ^ b for a, b in zip(plaintext, self._stream(len(plaintext)), strict=True))
+        return hmac.new(self._secret, body, hashlib.sha256).digest() + body
+
+    def unprotect(self, blob: bytes) -> bytes:
+        self.calls += 1
+        if not self.available:
+            raise KeyManagementError(KEY_PROTECTOR_UNAVAILABLE, "fake protector unavailable")
+        tag, body = blob[:32], blob[32:]
+        if not hmac.compare_digest(tag, hmac.new(self._secret, body, hashlib.sha256).digest()):
+            raise KeyManagementError(KEY_UNAVAILABLE, "fake protector refused the blob")
+        return bytes(a ^ b for a, b in zip(body, self._stream(len(body)), strict=True))
+
+
+def make_store(directory: Path, protector: FakeProtector | None = None, **config: object) -> TelemetryStore:
+    store = TelemetryStore(
+        StorageConfig(directory, **config),  # type: ignore[arg-type]
+        protector or FakeProtector(),
+        clock=Clock(datetime(2026, 12, 1, 12, 0, tzinfo=UTC)),
+    )
+    store.open()
+    return store
+
+
+_batch_ids = itertools.count(1)
+
+
+def batch(*envelopes: IngestEnvelope, batch_id: str | None = None) -> WriteBatch:
+    return WriteBatch(batch_id or f"bat_{next(_batch_ids):024x}", envelopes)
+
+
+class Session:
+    """Drives a simulated DeviceLink (synthetic records) and packages its output as envelopes for one device."""
+
+    def __init__(self, ref: DeviceRef, *, info: W.Info | None = None, clock: Clock | None = None) -> None:
+        self.ref = ref
+        self.clock = clock or Clock()
+        # A physical-transport device carrying SYNTHETIC-flagged records yields device_synthetic data (the policy
+        # must allow it); a simulated transport yields simulated data.
+        physical = ref.transport_kind is TransportKind.PHYSICAL_BLE
+        self.origin = DataOrigin.DEVICE_SYNTHETIC if physical else DataOrigin.SIMULATED
+        self.h = new_harness(
+            self.clock,
+            transport=ref.transport_kind,
+            policy=CompatibilityPolicy(allow_synthetic_device_data=True) if physical else None,
+        )
+        self.info = info or W.Info()
+        self.seq = 0
+        self.event_seq = 0
+
+    @property
+    def connection_id(self) -> str:
+        assert self.h.link.conn is not None
+        return self.h.link.conn.connection_id
+
+    def envelope(self, r: GateResult, *events: ConnectionEvent) -> IngestEnvelope:
+        ident = self.h.link.assessed_identity()
+        report = self.h.link.compatibility
+        return IngestEnvelope(
+            self.ref,
+            self.origin,
+            tuple(r.admitted),
+            tuple((f"gap_{i:08x}_{id(g):016x}", g) for i, g in enumerate(r.gaps)),
+            tuple(events),
+            self.h.link.boot_snapshot(),
+            to_device_info(ident) if ident is not None and report and report.verdict == "compatible" else None,
+            60,
+        )
+
+    def start(self, *, info: W.Info | None = None, **session: object) -> IngestEnvelope:
+        """Connect, read DEVICE_INFO, SESSION_START; returns the envelope with opened/assessed events."""
+        if info is not None:
+            self.info = info
+        r = self.h.connect()
+        cid = self.connection_id
+        r.extend(self.h.read_info(self.info, flags=SYN))
+        r.extend(self.h.send(P.T_SESSION_START, W.session_start_body(**session), flags=SYN))  # type: ignore[arg-type]
+        now = self.clock.now
+        return self.envelope(
+            r,
+            ConnectionEvent("opened", cid, now),
+            ConnectionEvent("assessed", cid, now, self.h.link.compatibility),
+        )
+
+    def windows(self, n: int, *, start: int | None = None) -> IngestEnvelope:
+        r = GateResult()
+        if start is not None:
+            self.seq = start
+        for _ in range(n):
+            self.h.now_ms += 5000
+            r.extend(self.h.send(P.T_INFERENCE, W.inference_body(seq=self.seq, window_end_ms=self.h.now_ms), flags=SYN))
+            self.seq += 1
+        return self.envelope(r)
+
+    def send(self, type_: int, body: bytes, *, t_ms: int | None = None) -> IngestEnvelope:
+        return self.envelope(self.h.send(type_, body, flags=SYN, t_ms=t_ms))
+
+    def stop(self, cause: str = "link_lost") -> IngestEnvelope:
+        cid = self.connection_id
+        r = self.h.link.disconnected(cause)
+        return self.envelope(r, ConnectionEvent("closed", cid, self.clock.now, cause=cause))
+
+
+def device(store: TelemetryStore, peer: str = "peer-synthetic-01") -> DeviceRef:
+    return store.ensure_device(TransportKind.SIMULATED, peer).ref
+
+
+def later(dt: datetime, **kw: float) -> datetime:
+    return dt + timedelta(**kw)
+
+
+def no_secret_in(blob: bytes, *secrets: bytes) -> bool:
+    return not any(s in blob for s in secrets)
+
+
+Predicate = Callable[[], bool]

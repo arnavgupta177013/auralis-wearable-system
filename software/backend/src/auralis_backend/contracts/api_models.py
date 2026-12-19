@@ -110,6 +110,12 @@ class ComponentReadiness(ContractModel):
     status: ComponentStatusName
     required: bool = Field(description="Whether overall readiness depends on this component.")
     detail: str
+    state: str | None = Field(
+        default=None,
+        pattern=r"^[a-z_]+$",
+        description="Machine-readable sub-state when the status alone is not enough (for example storage "
+        "recovery_required, degraded or initializing; transport physical_collection_not_authorised).",
+    )
 
 
 class ReadinessResponse(ContractModel):

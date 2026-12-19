@@ -4,6 +4,8 @@
 #   * requirements/runtime.in and requirements/development.in list the direct third-party dependencies; they must
 #     equal [project].dependencies / [project.optional-dependencies].dev below minus the local package
 #     (checked by tests/test_packaging.py).
+#   * requirements/ble.in (optional physical BLE adapter) restates [project.optional-dependencies].ble; its lock
+#     requirements/ble.txt is resolved against runtime.txt and installed on top of it.
 #   * requirements/runtime.txt and requirements/development.txt are the hash-locked resolutions (pip-compile
 #     --generate-hashes --allow-unsafe), installed with pip --require-hashes.
 #   * auralis-ble-reference-client is the repository's own BLE decoder (software/ble-reference-client); it is not on
@@ -19,14 +21,21 @@ description = "AURALIS local-first backend gateway: BLE session compatibility, c
 readme = "README.md"
 requires-python = ">=3.11,<3.12"
 dependencies = [
+    "alembic>=1.13",
     "auralis-ble-reference-client==1.3.0",
     "fastapi>=0.115",
     "pydantic>=2.9,<3",
     "pydantic-settings>=2.6,<3",
+    "sqlalchemy>=2.0.30,<2.2",
+    "sqlcipher3>=0.6.5",
     "uvicorn>=0.32",
 ]
 
 [project.optional-dependencies]
+# The physical BLE adapter's library (gateway/bleak_adapter.py), the reference client's pin. Optional: physical
+# collection is not authorised in this release and nothing imports bleak unless a physical adapter is built.
+# Lock: requirements/ble.txt (resolved against requirements/runtime.txt).
+ble = ["bleak==0.22.3"]
 dev = [
     "bandit>=1.7.10",
     "coverage[toml]>=7.6",
@@ -49,7 +58,7 @@ auralis-backend = "auralis_backend.__main__:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-auralis_backend = ["py.typed"]
+auralis_backend = ["py.typed", "persistence/migrations/script.py.mako"]
 
 [tool.setuptools.dynamic]
 version = {attr = "auralis_backend.__version__"}
@@ -67,7 +76,9 @@ markers = [
 # ---------------------------------------------------------------------------------------------------------- coverage
 [tool.coverage.run]
 branch = true
-source = ["auralis_backend"]
+# A directory, not the package name: Alembic loads the migration environment and revisions under its own module
+# names, which a package-name source does not trace (they would be reported as never run).
+source = ["src/auralis_backend"]
 # The serve tests run the real process; measure it too (the data files are combined by `coverage combine`).
 patch = ["subprocess"]
 
@@ -93,6 +104,8 @@ ignore = [
 # assert is the pytest idiom; magic values are the test data
 "tests/**" = ["S101", "PLR2004", "S105", "S106", "S311"]  # S311: seeded generators make tests deterministic
 "tools/**" = ["S603", "T201"]
+# The synthetic demonstration states its scenario expectations inline, as the tests do.
+"tools/synthetic_pipeline_demo.py" = ["PLR2004"]
 # Contract checklists: one branch per documented rule, in the documented order, each covered by its own test.
 # Splitting them would scatter the rule list the contract documents enumerate.
 "src/auralis_backend/ble/compatibility.py" = ["PLR0911", "PLR0912", "PLR0915"]
@@ -112,6 +125,16 @@ plugins = ["pydantic.mypy"]
 [[tool.mypy.overrides]]
 # the reference client is standard-library Python without type annotations or a py.typed marker
 module = ["auralis_ble", "auralis_ble.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# the synthetic wearable used by tools/ is test support (tests/, not on the mypy path)
+module = ["_synthetic", "_wire", "_harness", "_store"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# the SQLCipher driver is a C extension without type information (DB-API 2.0 interface, used through engine.py only)
+module = ["sqlcipher3", "sqlcipher3.*"]
 ignore_missing_imports = true
 
 [tool.pydantic-mypy]

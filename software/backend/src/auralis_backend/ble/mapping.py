@@ -163,3 +163,9 @@ def to_command_response(d: dict[str, Any]) -> CommandResponse:
 
 def to_device_info(ident: DeviceIdentity) -> DeviceInfo:
     return DeviceInfo.model_validate({k: getattr(ident, k) for k in ident.__dataclass_fields__})
+
+
+def identity_from_device_info(info: DeviceInfo) -> DeviceIdentity:
+    """The inverse of ``to_device_info`` (restoring a persisted identity; the domain model has validated it)."""
+    d = info.model_dump(by_alias=True)
+    return DeviceIdentity(**{**d, "capabilities": tuple(d["capabilities"])})
