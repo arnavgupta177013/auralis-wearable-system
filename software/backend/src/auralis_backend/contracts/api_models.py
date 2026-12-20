@@ -20,10 +20,10 @@ API_VERSION = "v1"
 class ErrorCode(StrEnum):
     """Machine-readable error codes. Codes are never renamed or reused; new codes are appended.
 
-    The first group is emitted by this release. The second group is reserved for the planned application API and is
-    listed so clients can be written against the complete catalogue (application-api-contract.md, "Error codes")."""
+    The codes are listed in the order they were defined, so clients can be written against the complete catalogue
+    (application-api-contract.md, "Error codes"). Which of them this release emits is ``EMITTED_ERROR_CODES``; the
+    others are reserved for the planned application API."""
 
-    # emitted by this release
     REQUEST_VALIDATION_FAILED = "request_validation_failed"
     MALFORMED_REQUEST = "malformed_request"
     UNTRUSTED_HOST = "untrusted_host"
@@ -32,7 +32,6 @@ class ErrorCode(StrEnum):
     PAYLOAD_TOO_LARGE = "payload_too_large"
     NOT_READY = "not_ready"
     INTERNAL_ERROR = "internal_error"
-    # reserved for the planned application API (not emitted by this release)
     UNAUTHENTICATED = "unauthenticated"
     FORBIDDEN = "forbidden"
     UNSUPPORTED_MEDIA_TYPE = "unsupported_media_type"
@@ -65,6 +64,13 @@ EMITTED_ERROR_CODES = frozenset(
         ErrorCode.PAYLOAD_TOO_LARGE,
         ErrorCode.NOT_READY,
         ErrorCode.INTERNAL_ERROR,
+        # authentication and authorisation (ADR-B11)
+        ErrorCode.UNAUTHENTICATED,
+        ErrorCode.FORBIDDEN,
+        ErrorCode.UNSUPPORTED_MEDIA_TYPE,
+        ErrorCode.RATE_LIMITED,
+        ErrorCode.CONFLICT,
+        ErrorCode.SERVICE_UNAVAILABLE,
     }
 )
 
@@ -125,7 +131,8 @@ class ReadinessResponse(ContractModel):
         "component is never reported ready."
     )
     application_api: Literal["not_available"] = Field(
-        description="This release serves no device, session or physiological data endpoints."
+        description="This release serves no device, session or physiological data endpoints (only "
+        "authentication, identity and real-time ticket operations)."
     )
 
 

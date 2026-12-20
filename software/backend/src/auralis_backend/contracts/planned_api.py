@@ -158,20 +158,6 @@ class DeletionCreate(ContractModel):
     confirm: Literal[True] = Field(description="Explicit confirmation; deletion cannot be undone.")
 
 
-class RealtimeTicket(ContractModel):
-    ticket: str = Field(pattern=r"^[A-Za-z0-9_-]{32,64}$", description="Single use; valid for 30 s.")
-    expires_at: UtcTimestamp
-
-
-class LocalIdentity(ContractModel):
-    """The local operator of this gateway (single local user in the prototype; no account system)."""
-
-    mode: Literal["local_single_user"]
-    authenticated: bool
-    token_expires_at: UtcTimestamp | None
-    scopes: list[Literal["read", "write", "export", "admin"]]
-
-
 class FeatureAvailability(ContractModel):
     feature: str = Field(pattern=r"^[a-z_.]+$")
     status: Literal["available", "requires_backend", "requires_firmware", "requires_physical_verification", "roadmap"]
@@ -283,24 +269,13 @@ def build_planned_app() -> FastAPI:  # noqa: PLR0915 - one declaration per plann
             operation_id=endpoint.__name__,
         )
 
-    # --- identity and system
-    async def get_local_identity() -> LocalIdentity:
-        """Local operator identity and token scopes."""
-        _not_implemented()
-
+    # --- identity and system (GET /identity and POST /realtime/tickets are served: implemented-v1.json)
     async def list_feature_availability() -> list[FeatureAvailability]:
         """Which product features this deployment supports (supported-feature matrix)."""
         _not_implemented()
 
-    async def create_realtime_ticket() -> RealtimeTicket:
-        """Single-use ticket for opening the WebSocket (keeps the bearer token out of URLs)."""
-        _not_implemented()
-
-    op("GET", "/identity", get_local_identity, tag="identity", response=LocalIdentity, milestone=APPLICATION)
     op("GET", "/features", list_feature_availability, tag="identity", response=list[FeatureAvailability],
        milestone=APPLICATION)  # fmt: skip
-    op("POST", "/realtime/tickets", create_realtime_ticket, tag="realtime", response=RealtimeTicket,
-       milestone=APPLICATION, code=201, idempotent=False)  # fmt: skip
 
     # --- discovery and onboarding
     async def get_discovery() -> DiscoveryState:
@@ -610,10 +585,11 @@ def planned_openapi() -> dict[str, Any]:
         "localBearer": {
             "type": "http",
             "scheme": "bearer",
-            "description": "Planned (ADR-B11): opaque, short-lived local access credential, issued after a one-time "
-            "enrolment code shown on the gateway console; stored only as a hash; scopes read, write, export, admin. "
-            "Loopback deployments still require it so that other local processes and browser pages cannot read "
-            "physiological data. Never placed in a URL.",
+            "description": "Implemented (ADR-B11; see implemented-v1.json for the enrolment, refresh and logout "
+            "operations): opaque, short-lived local access credential, issued after a one-time enrolment code shown "
+            "on the gateway console; stored only as a hash; scopes read, write, export, admin. Loopback deployments "
+            "still require it so that other local processes and browser pages cannot read physiological data. "
+            "Never placed in a URL.",
         }
     }
     doc["x-implementation-status"] = "planned"

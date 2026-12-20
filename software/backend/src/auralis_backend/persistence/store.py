@@ -622,6 +622,16 @@ class TelemetryStore:
         with self._require_writer().begin() as conn:
             yield conn
 
+    @contextmanager
+    def transaction(self) -> Iterator[Connection]:
+        """One write transaction (``BEGIN IMMEDIATE``) on the writer engine, for another component's tables in this
+        database (the credential state). Like every write it must run on the single writer thread
+        (``IngestionService.call_writer``). Refused unless the store is open."""
+        if not self.is_open:
+            raise StorageError("storage_not_open", "the store is not open")
+        with self._tx() as conn:
+            yield conn
+
     @staticmethod
     def _metadata(conn: Connection) -> dict[str, str]:
         return {r.name: r.value for r in conn.execute(select(storage_metadata))}
@@ -1662,11 +1672,14 @@ def restore_backup(
 ) -> dict[str, Any]:
     """Offline restore (the store must not be open in any process): verify the backup against its manifest, copy it,
     re-encrypt the copy with the active database key if it was written under an older one, give it a new cursor
-    epoch (every issued cursor expires: consumers resynchronise), then swap it in.
+    epoch (every issued cursor expires: consumers resynchronise), revoke every application client it holds
+    (``state_rollback``: a backup knows credentials that were rotated out or revoked since it was written, and the
+    rollback anchor may be behind; telemetry, devices and sessions are kept as they are), then swap it in.
 
     A database and its journal files cannot be replaced in one atomic step, so the swap is a recorded sequence:
 
-    1. the verified copy is prepared as ``gateway.db.restoring`` (nothing else is touched yet);
+    1. the verified copy is prepared as ``gateway.db.restoring``, in one transaction (nothing else is touched yet), so
+       an interruption at any later step never puts a copy with active clients in place;
     2. a new directory ``replaced/<time>`` is created exclusively (a second restore in the same instant gets
        ``<time>-2``: an earlier displaced database is never overwritten) and ``restore-intent.json`` records it;
     3. the database, then each journal file, moves into that directory under its own name. A file that would land
@@ -1693,7 +1706,7 @@ def restore_backup(
             p.unlink(missing_ok=True)
         shutil.copyfile(source, staging)
         try:
-            _prepare_restored_copy(staging, backup_key, active, f"restored {name}", clock)
+            revoked = _prepare_restored_copy(staging, backup_key, active, f"restored {name}", clock)
         except DRIVER_ERRORS:
             raise StorageError("restore_failed", "the restored copy could not be prepared") from None
         verify_database_file(staging, active)
@@ -1703,7 +1716,12 @@ def restore_backup(
             p.unlink(missing_ok=True)
         os.replace(staging, directory / DB_NAME)
         (directory / RESTORE_INTENT).unlink()
-        return {"restored": name, "schema_revision": manifest.get("schema_revision"), "replaced": replaced}
+        return {
+            "restored": name,
+            "schema_revision": manifest.get("schema_revision"),
+            "replaced": replaced,
+            "credential_clients_revoked": revoked,
+        }
     finally:
         lock.release()
 
@@ -1759,10 +1777,15 @@ def _verified_backup(
     return source, manifest, backup_key, ring.active("database")
 
 
+#: The credential tables' time format (``auth/repository.py``, ``ts``): fixed-width UTC to the microsecond.
+CREDENTIAL_TIME_FORMAT: Final = "%Y-%m-%dT%H:%M:%S.%fZ"
+
+
 def _prepare_restored_copy(
     staging: Path, backup_key: SecretKey, active: SecretKey, detail: str, clock: Callable[[], datetime]
-) -> None:
-    """Re-encrypt the copy with the active key if needed, expire every cursor and record the restore."""
+) -> int:
+    """Re-encrypt the copy with the active key if needed, expire every cursor, revoke every application client and
+    record the restore, in one transaction. Returns the number of clients revoked."""
     conn = open_encrypted(staging, backup_key)
     try:
         if backup_key.key_id != active.key_id:
@@ -1770,13 +1793,44 @@ def _prepare_restored_copy(
         conn.execute("BEGIN IMMEDIATE")
         conn.execute("UPDATE storage_metadata SET value = ? WHERE name = 'cursor_epoch'", (str(secrets.randbits(32)),))
         conn.execute("UPDATE storage_metadata SET value = 'true' WHERE name = 'clean_shutdown'")
+        revoked = _revoke_restored_clients(conn, clock())
         conn.execute(
-            "INSERT INTO storage_events (at, kind, detail) VALUES (?, 'backup_restored', ?)", (iso(clock()), detail)
+            "INSERT INTO storage_events (at, kind, detail) VALUES (?, 'backup_restored', ?)",
+            (iso(clock()), f"{detail}; {revoked} application client(s) revoked"),
         )
         conn.execute("COMMIT")
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     finally:
         conn.close()
+    return revoked
+
+
+def _revoke_restored_clients(conn: Any, now: datetime) -> int:
+    """Revoke every active application client of a restored copy (a backup written before the authentication schema
+    has none) and advance the credential revision, as ``auth/repository.py`` would (``revoke_all``)."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'auth_clients'").fetchone():
+        return 0
+    revoked = int(
+        conn.execute(
+            "UPDATE auth_clients SET revoked_at = ?, revoke_reason = 'state_rollback' WHERE revoked_at IS NULL",
+            (now.astimezone(UTC).strftime(CREDENTIAL_TIME_FORMAT),),
+        ).rowcount
+    )
+    conn.execute("UPDATE auth_refresh_tokens SET state = 'retired' WHERE state = 'current'")
+    # an ended family keeps only its last digest, as auth/repository.py does when it ends one
+    conn.execute(
+        "DELETE FROM auth_refresh_tokens WHERE generation < "
+        "(SELECT refresh_generation FROM auth_clients WHERE auth_clients.id = auth_refresh_tokens.client_pk)"
+    )
+    if revoked:
+        row = conn.execute("SELECT value FROM storage_metadata WHERE name = 'credential_revision'").fetchone()
+        if row is None:
+            conn.execute("INSERT INTO storage_metadata (name, value) VALUES ('credential_revision', '1')")
+        elif str(row[0]).isdigit():  # a malformed revision is left for the start-up validation to refuse
+            conn.execute(
+                "UPDATE storage_metadata SET value = ? WHERE name = 'credential_revision'", (str(int(row[0]) + 1),)
+            )
+    return revoked
 
 
 #: A displaced-database directory: the restore's time to the microsecond, and a counter when that name exists.

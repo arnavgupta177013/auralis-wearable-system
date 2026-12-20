@@ -8,8 +8,13 @@ storage-backup     write an encrypted, verified backup (the oldest beyond the co
 storage-rotate-key re-encrypt the database with a new key, or replace the cursor key (--purpose)
 storage-retention  delete recording sessions without an open connection last received before --older-than-days
 storage-restore    replace the database with a verified backup (--backup NAME); the replaced file is kept
+auth-status        report the stored credential state (enrolled clients, revision, rollback anchor); no secrets
+auth-reset         delete every enrolled client (--confirm); every browser must enrol again
 
-The storage commands need the gateway stopped (the store is locked while it runs). They exit with 0 on success,
+``serve`` writes each one-time enrolment code that a browser page requests to its standard output (the gateway
+console), never to the log. Keep that console private.
+
+The storage and auth commands need the gateway stopped (the store is locked while it runs). They exit with 0 on success,
 1 on failure (a stable code is printed on standard error) and 2 for an invalid configuration.
 
 Exit statuses of ``serve``:
@@ -39,6 +44,8 @@ EXIT_OK: Final = 0
 EXIT_SHUTDOWN_INCOMPLETE: Final = 1
 EXIT_INVALID_CONFIGURATION: Final = 2
 EXIT_STARTUP_FAILURE: Final = 3
+#: Largest request line plus headers accepted by the HTTP parser (an access credential header is under 100 bytes).
+MAX_HEADER_BYTES: Final = 16 * 1024
 
 #: Signals that request a graceful stop (the set Uvicorn handles on this platform).
 STOP_SIGNALS: Final = (signal.SIGINT, signal.SIGTERM) + ((signal.SIGBREAK,) if sys.platform == "win32" else ())
@@ -82,7 +89,11 @@ def serve(settings: Settings) -> int:
     from .observability import OperationalEvent, get_logger, log_event
     from .runtime import AppRuntime
 
-    app = create_app(settings)
+    def show_on_console(message: str) -> None:
+        sys.stdout.write(message)
+        sys.stdout.flush()
+
+    app = create_app(settings, enrolment_console=show_on_console)
     config = uvicorn.Config(
         app,
         host=settings.bind_host,
@@ -91,6 +102,9 @@ def serve(settings: Settings) -> int:
         access_log=False,
         server_header=False,
         proxy_headers=False,
+        # Bounds the request line and header block a client may send before the application sees the request.
+        http="h11",  # the only parser installed; named so the header limit below always applies
+        h11_max_incomplete_event_size=MAX_HEADER_BYTES,
         timeout_graceful_shutdown=int(settings.shutdown_timeout_s),
         ssl_certfile=str(settings.tls_certfile) if settings.tls_certfile else None,
         ssl_keyfile=str(settings.tls_keyfile) if settings.tls_keyfile else None,
@@ -133,6 +147,17 @@ def serve(settings: Settings) -> int:
     return status
 
 
+def _maintenance(cmd: str, settings: Settings, args: argparse.Namespace) -> int:
+    """The offline maintenance commands (gateway stopped)."""
+    if cmd.startswith("auth-"):
+        from .cli_auth import run_auth_command
+
+        return run_auth_command(cmd, settings, args)
+    from .cli_storage import run_storage_command
+
+    return run_storage_command(cmd, settings, args)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="auralis_backend", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -151,6 +176,9 @@ def main(argv: list[str] | None = None) -> int:
     rt.add_argument("--older-than-days", type=int, required=True, choices=range(1, 3651), metavar="DAYS")
     rs = sub.add_parser("storage-restore")
     rs.add_argument("--backup", required=True, help="backup name as storage-status lists it")
+    sub.add_parser("auth-status")
+    ar = sub.add_parser("auth-reset")
+    ar.add_argument("--confirm", action="store_true", help="required: every enrolled client is deleted")
     a = ap.parse_args(argv)
 
     from .settings import Settings
@@ -178,10 +206,8 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.write(("differs: " if a.check else "written: ") + f + "\n")
         return 1 if (a.check and changed) else 0
 
-    if a.cmd.startswith("storage-"):
-        from .cli_storage import run_storage_command
-
-        return run_storage_command(a.cmd, settings, a)
+    if a.cmd.startswith(("storage-", "auth-")):
+        return _maintenance(a.cmd, settings, a)
 
     return serve(settings)
 

@@ -4,6 +4,7 @@ machine-readable code. Validation errors never echo the submitted input. Unexpec
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from http import HTTPStatus
 
 from fastapi import FastAPI, Request
@@ -27,9 +28,18 @@ STATUS_CODES: dict[int, tuple[ErrorCode, bool]] = {
 class ApiError(Exception):
     """Raised by route handlers for an expected, documented failure."""
 
-    def __init__(self, status: int, code: ErrorCode, message: str, *, retryable: bool = False) -> None:
+    def __init__(
+        self,
+        status: int,
+        code: ErrorCode,
+        message: str,
+        *,
+        retryable: bool = False,
+        headers: Mapping[str, str] | None = None,
+    ) -> None:
         super().__init__(message)
         self.status, self.code, self.message, self.retryable = status, code, message, retryable
+        self.headers = dict(headers) if headers else None
 
 
 def _envelope(
@@ -56,7 +66,7 @@ def _envelope(
 async def _api_error(_: Request, exc: Exception) -> JSONResponse:
     if not isinstance(exc, ApiError):  # registered for ApiError only
         raise TypeError(type(exc).__name__)
-    return _envelope(exc.status, exc.code, exc.message, retryable=exc.retryable)
+    return _envelope(exc.status, exc.code, exc.message, retryable=exc.retryable, headers=exc.headers)
 
 
 async def _http_error(_: Request, exc: Exception) -> JSONResponse:

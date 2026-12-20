@@ -9,12 +9,15 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError as SchemaError
 
+from _auth import auth_client, bearer, enrol
 from auralis_backend.api.errors import STATUS_CODES
 from auralis_backend.app import create_app
+from auralis_backend.auth.policy import OPERATION_POLICIES
 from auralis_backend.contracts import realtime as RT
 from auralis_backend.contracts.api_models import EMITTED_ERROR_CODES, ErrorCode
 from auralis_backend.contracts.generate import ERROR_STATUS, documents, write_contracts
@@ -39,10 +42,29 @@ def test_generation_is_deterministic():
 
 
 # --------------------------------------------------------------------------------------- implemented vs planned
-def test_implemented_document_contains_only_the_health_endpoints():
+def test_implemented_document_contains_only_the_health_and_authentication_operations():
     doc = load("openapi/implemented-v1.json")
-    assert set(doc["paths"]) == {"/health/live", "/health/ready"}
+    assert set(doc["paths"]) == {
+        "/health/live",
+        "/health/ready",
+        "/api/v1/auth/enrolment-codes",
+        "/api/v1/auth/enrolment",
+        "/api/v1/auth/session/refresh",
+        "/api/v1/auth/session/logout",
+        "/api/v1/auth/clients",
+        "/api/v1/auth/clients/{client_id}/revocation",
+        "/api/v1/identity",
+        "/api/v1/realtime/tickets",
+    }
     assert doc["x-implementation-status"] == "implemented"
+    assert set(doc["components"]["securitySchemes"]) == {"localBearer", "refreshCookie"}
+    for path, ops in doc["paths"].items():
+        for o in ops.values():
+            if path.startswith("/api/"):
+                assert o["x-implementation-status"] == "implemented"
+                policy = OPERATION_POLICIES[o["operationId"]]
+                assert o["x-authentication"] == policy.authentication.value
+                assert o.get("x-required-scope") == (policy.scope.value if policy.scope else None)
 
 
 def test_every_planned_operation_is_marked_and_scoped():
@@ -60,14 +82,20 @@ def test_every_planned_operation_is_marked_and_scoped():
 
 
 def test_planned_operations_are_not_served():
+    """No planned path is routed. Included routers are resolved lazily, so the served routes are read from their
+    route contexts (a plain ``app.routes`` walk would see no paths at all). Anonymous requests to planned paths are
+    refused before routing (401); with a valid credential they are not found (404)."""
     served = create_app(Settings(environment="test"))
-    served_paths = {getattr(r, "path", "") for r in served.routes}
-    planned_paths = {getattr(r, "path", "") for r in build_planned_app().routes if "/api/" in getattr(r, "path", "")}
-    assert planned_paths
+    served_paths = {c.path for c in iter_route_contexts(served.routes)}
+    planned_paths = {c.path for c in iter_route_contexts(build_planned_app().routes) if "/api/" in (c.path or "")}
+    assert len(planned_paths) == 37
+    assert "/health/ready" in served_paths
     assert not served_paths & planned_paths
-    with TestClient(served, base_url="http://127.0.0.1") as c:
+    with auth_client() as c:
+        session = enrol(c)
         for p in ("/api/v1/devices", "/api/v1/sessions", "/api/v1/ws", "/api/v1/exports"):
-            assert c.get(p).status_code == 404
+            assert c.get(p).status_code == 401
+            assert c.get(p, headers=bearer(session)).status_code == 404
 
 
 def test_planned_handlers_refuse_to_run():

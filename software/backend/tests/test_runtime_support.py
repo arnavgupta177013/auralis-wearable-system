@@ -212,9 +212,15 @@ def test_a_not_implemented_component_cannot_be_required():
 
 
 def test_planned_components_are_never_required():
-    assert set(PLANNED_COMPONENTS) == {"application_api", "realtime_events", "authentication", "simulator"}
+    assert set(PLANNED_COMPONENTS) == {"application_api", "realtime_events", "simulator"}
     # Implemented in this release: no longer listed as planned.
-    assert not set(PLANNED_COMPONENTS) & {"ble_transport", "telemetry_ingestion", "persistence", "synchronisation"}
+    assert not set(PLANNED_COMPONENTS) & {
+        "ble_transport",
+        "telemetry_ingestion",
+        "persistence",
+        "synchronisation",
+        "authentication",
+    }
 
 
 def test_policy_self_check_passes_for_the_installed_reference_client():
@@ -274,6 +280,10 @@ async def _bounds_names_and_failures() -> None:
     assert await sup.shutdown(1.0) == []
     with pytest.raises(RuntimeError, match="shut down"):
         sup.spawn("late", wait())
+
+
+def test_supervisor_shutdown_without_tasks_returns_at_once():
+    assert asyncio.run(TaskSupervisor().shutdown(1.0)) == []
 
 
 def test_supervisor_shutdown_reports_tasks_that_outlive_the_timeout():

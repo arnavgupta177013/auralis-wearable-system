@@ -2,15 +2,17 @@
 
 | item | value |
 |---|---|
-| served now | `GET /health/live`, `GET /health/ready` only: `software/backend/contracts/openapi/implemented-v1.json` |
-| planned | 44 operations on 39 paths: `software/backend/contracts/openapi/planned-v1.json` (every operation has `x-implementation-status: planned`, `x-milestone`, `x-required-scope`, `x-idempotent`) |
+| served now | `GET /health/live`, `GET /health/ready` and, since 20 Dec 2026, the eight authentication operations of section 1.1: `software/backend/contracts/openapi/implemented-v1.json` (10 paths) |
+| planned | 42 operations on 37 paths (44 on 39 before `get_local_identity` and `create_realtime_ticket` were served): `software/backend/contracts/openapi/planned-v1.json` (every operation has `x-implementation-status: planned`, `x-milestone`, `x-required-scope`, `x-idempotent`) |
 | source of truth | the Pydantic models (`auralis_backend.domain`, `contracts/planned_api.py`); files regenerated with `python -m auralis_backend export-contracts` and checked with `--check` |
 | errors | `contracts/catalogue/error-codes.json` (code, HTTP status, retryable, whether this release emits it) |
 | examples | `contracts/examples/rest/` (synthetic; each validates against its schema in `tests/test_contracts.py`) |
 
-**No planned operation is served.** The served application exposes only the two health paths. Requests to any
-`/api/v1/...` path return 404 `not_found`, which the tests and the live smoke test check. Planned operations may
-change until they are first implemented. The frontend may generate types from the planned document but must treat
+**No planned operation is served.** The served application exposes the two health paths and the authentication
+operations of section 1.1. Every other `/api/v1/...` path needs a bearer access credential before anything else:
+without one it answers 401 `unauthenticated` (also for planned and unknown paths, so an anonymous caller learns
+nothing about which paths exist); with a valid one, a planned or unknown path answers 404 `not_found`. The tests check
+both. Planned operations may change until they are first implemented. The frontend may generate types from the planned document but must treat
 every planned operation as unavailable until `GET /api/v1/features` (itself planned) reports it.
 
 ## 1. Implemented endpoints
@@ -20,7 +22,44 @@ every planned operation as unavailable until `GET /api/v1/features` (itself plan
 | GET | `/health/live` | 200 | `LivenessResponse`: `status = alive`, service, version, uptime | process is running; no dependency checks |
 | GET | `/health/ready` | 200 / 503 | `ReadinessResponse`: overall status, one entry per component (`ready`, `not_ready`, `not_implemented`, `disabled`) with an optional machine-readable `state` (added 18 Dec 2026, e.g. `recovery_required` for the store, `physical_collection_not_authorised` for the BLE transport), `application_api = not_available`. A disconnected or incompatible wearable never makes the backend not ready | 503 `not_ready` when a required component is not ready |
 
-Both are unauthenticated, loopback-only by default, and return no physiological or personal data.
+Both are unauthenticated, loopback-only by default, and return no physiological or personal data. Since 20 Dec 2026
+readiness has a required `authentication` component; it never reports a credential or a client. Its `state`:
+`volatile` and `persistent` (ready), `anchor_stale` (ready: the rollback anchor could not be written and is retried
+with every credential transaction), `revocation_pending` (not ready: an administrative revocation is in force in
+memory but the store has not recorded it yet; the detail gives the number and whether a restart would keep it),
+`persistence_failed`, `storage_unavailable`, `credential_state_invalid`, `initializing`, `stopping` and `stopped`
+(not ready).
+
+### 1.1 Authentication operations (served since 20 Dec 2026; ADR-B11)
+
+| method | path (under `/api/v1`) | operationId | authentication | request | success | refusals |
+|---|---|---|---|---|---|---|
+| POST | /auth/enrolment-codes | request_enrolment_code | browser bootstrap | `EnrolmentCodeRequest` (label, optional scopes) | 202 `EnrolmentCodeReceipt` (code reference, expiry, `delivery = gateway_console`) | 403, 415, 422, 429, 503 |
+| POST | /auth/enrolment | enrol_client | browser bootstrap | `EnrolmentRequest` (the code) | 201 `AuthSession` and the refresh cookie | 401 (unknown, used, expired or foreign-origin code), 403, 409 (client limit), 415, 422, 429, 503 |
+| POST | /auth/session/refresh | refresh_session | refresh cookie + browser checks | - | 200 `AuthSession` and a rotated cookie | 401 (session ended: unknown, rotated-out (the family is revoked), expired, revoked, or 8 192 generations reached; the cookie is cleared), 403 (origin not allowed, or not the one the client enrolled from; the cookie is kept), 429, 503 (the cookie is kept) |
+| POST | /auth/session/logout | end_session | refresh cookie + browser checks | - | 204 (also without a session or with an already ended one); the cookie is cleared | 403 (origin not allowed, or not the one the client enrolled from: nothing changes and the cookie is kept), 429, 503 (nothing changes; the cookie is kept) |
+| GET | /auth/clients | list_auth_clients | bearer, `admin` | - | 200 list[`AuthClient`] | 401, 403, 429, 503 |
+| POST | /auth/clients/{client_id}/revocation | revoke_auth_client | bearer, `admin` | - | 200 `AuthClient` | 401, 403, 404, 422, 429, 503 |
+| GET | /identity | get_local_identity | bearer, `read` | - | 200 `LocalIdentity` (mode, scopes, credential expiry) | 401, 403, 429, 503 |
+| POST | /realtime/tickets | create_realtime_ticket | bearer, `read` | - | 201 `RealtimeTicket` (single use, 30 s) | 401, 403, 429 (also at 64 outstanding tickets), 503 |
+
+**Non-bearer operations** (the first four): two public bootstrap operations (`request_enrolment_code`,
+`enrol_client`) and two refresh-cookie operations (`refresh_session`, `end_session`). Each request must carry an exact
+allowed `Origin`
+(`cors_allowed_origins`), `X-Auralis-Request: 1`, and, with a body, `Content-Type: application/json`; a request with
+`Sec-Fetch-Site: cross-site` is refused. These checks run before the body is read (403 `forbidden`, 415
+`unsupported_media_type`). The two cookie operations also require the origin the client enrolled from: from
+another allowed origin they answer 403 and change nothing (a logout does not clear the cookie, which two frontends on
+one host name share); a rotated-out refresh credential is treated as reuse whatever the origin. These operations share
+rate limits across all callers. **Refresh cookie**:
+`auralis_refresh`, HttpOnly, `SameSite=Strict`, `Path=/api/v1/auth/session`, `Secure` when TLS is configured,
+`Max-Age` = the remaining absolute lifetime. **Credentials**: access `aur_at_…` (15 min), refresh `aur_rt_…` (7 d
+idle, 30 d absolute, rotated on every use, at most 8 192 generations per enrolment; a rotated-out one presented
+again ends the session), ticket `aur_wt_…` (30 s, single attempt: an upgrade refused for its origin spends it),
+enrolment code `aur_ec_…` (5 min, shown only on the gateway console). Every credential is opaque: clients
+must not parse it. **Unavailable**: when the credential store cannot be used, every authenticated operation answers
+503 `service_unavailable` with `Retry-After: 5`; nothing is accepted from a fallback. The frontend procedure is in
+[frontend-authentication-integration.md](frontend-authentication-integration.md).
 
 ## 2. Conventions (planned operations)
 
@@ -36,8 +75,8 @@ Both are unauthenticated, loopback-only by default, and return no physiological 
 | request size | 64 KiB per body (setting `max_request_body_bytes`), 413 `payload_too_large` |
 | idempotency | `GET`, `PUT` and `DELETE` are idempotent by method. A state-changing `POST` accepts `Idempotency-Key` (16-64 chars): a replay within 24 h returns the first result; the same key with a different body is 422 `idempotency_key_reused`. `request_connection`, `create_realtime_ticket` and `start_simulator_run` are not idempotent by design (`x-idempotent: false`) |
 | concurrency | `PUT /preferences` requires `If-Match` with the current `revision`; a missing header is 422 `request_validation_failed`, a stale revision 412 `precondition_failed` |
-| rate limits | per identity, token bucket: 20 req/s burst 40 for reads; 2 req/s for writes; 1 running export; 10 tickets/min. Exceeding a limit returns 429 `rate_limited` with `Retry-After` (provisional values) |
-| authentication | `Authorization: Bearer <token>` (`localBearer` scheme, ADR-B11), scopes `read`, `write`, `export`, `admin` per operation (`x-required-scope`); 401 `unauthenticated`, 403 `forbidden` |
+| rate limits | per client, token bucket: 20 req/s burst 40 for reads; 2 req/s burst 4 for writes; 1 running export; 10 tickets/min (burst 10). Bootstrap, shared by all callers: 3 enrolment codes/min, 10 enrolments/min (burst 5), 30 refreshes/min (burst 10). Failed authentications with a presented credential: 1/s, burst 30. Exceeding a limit returns 429 `rate_limited` with `Retry-After` (provisional values; implemented 20 Dec 2026). Buckets refill: there is no lockout |
+| authentication | `Authorization: Bearer <token>` (`localBearer` scheme, ADR-B11), scopes `read`, `write`, `export`, `admin` per operation (`x-required-scope`); 401 `unauthenticated` with `WWW-Authenticate: Bearer realm="auralis"`, 403 `forbidden`; 503 `service_unavailable` with `Retry-After` while authentication is unavailable (implemented 20 Dec 2026, section 1.1) |
 | consent | operations that need a consent purpose (analytics, export) return 403 `consent_required` while it is withdrawn |
 | correlation | every response carries `X-Request-ID`. A harmless client value is reused; otherwise one is generated. Error bodies repeat it as `correlation_id` |
 | caching | `Cache-Control: no-store` on every response |
@@ -64,11 +103,11 @@ tells the client whether retrying the same request can succeed.
 | `payload_too_large` | 413 | no | yes |
 | `not_ready` | 503 | yes | yes |
 | `internal_error` | 500 | no | yes |
-| `unauthenticated` | 401 | no | planned |
-| `forbidden` | 403 | no | planned |
-| `unsupported_media_type` | 415 | no | planned |
-| `rate_limited` | 429 | yes | planned |
-| `conflict` | 409 | no | planned |
+| `unauthenticated` | 401 | no | yes |
+| `forbidden` | 403 | no | yes |
+| `unsupported_media_type` | 415 | no | yes |
+| `rate_limited` | 429 | yes | yes |
+| `conflict` | 409 | no | yes |
 | `precondition_failed` | 412 | no | planned |
 | `idempotency_key_reused` | 422 | no | planned |
 | `cursor_invalid` | 400 | no | planned |
@@ -82,7 +121,7 @@ tells the client whether retrying the same request can succeed.
 | `export_expired` | 410 | no | planned |
 | `deletion_in_progress` | 409 | no | planned |
 | `subscription_limit_reached` | 429 | no | planned |
-| `service_unavailable` | 503 | yes | planned |
+| `service_unavailable` | 503 | yes | yes |
 
 ## 3. Resource design (refined from the preliminary list)
 
@@ -110,7 +149,8 @@ classified as state commands that the gateway never uses.
 
 ## 4. Operations
 
-Every operation also declares the common errors 400, 401, 403, 413, 422, 429, 500 and 503. *Specific errors* lists the
+The planned operations follow. `get_local_identity` and `create_realtime_ticket` were in this table until they were
+served; they are in section 1.1 now. Every operation also declares the common errors 400, 401, 403, 413, 422, 429, 500 and 503. *Specific errors* lists the
 additional ones.
 
 | tag | method | path (under `/api/v1`) | operationId | request | query / headers | success | specific errors | scope | milestone | idempotent |
@@ -126,7 +166,6 @@ additional ones.
 | devices | POST | /devices/{device_id}/revocation | revoke_device | - | Idempotency-Key | 200 RegisteredDevice | 404 | admin | security | yes |
 | devices | GET | /devices/{device_id}/status | get_device_health | - | - | 200 DeviceHealth | 404 | read | gateway | yes |
 | identity | GET | /features | list_feature_availability | - | - | 200 list[FeatureAvailability] | - | read | application | yes |
-| identity | GET | /identity | get_local_identity | - | - | 200 LocalIdentity | - | read | application | yes |
 | live | GET | /devices/{device_id}/live | get_live_snapshot | - | - | 200 LiveSnapshot | 404 | read | application | yes |
 | notifications | GET | /notifications | list_notifications | - | unacknowledged, cursor, limit | 200 Page_AppNotification_ | - | read | application | yes |
 | notifications | POST | /notifications/{notification_id}/acknowledgement | acknowledge_notification | - | - | 200 AppNotification | 404 | write | application | yes |
@@ -145,7 +184,6 @@ additional ones.
 | privacy | GET | /exports/{export_id}/content | download_export | - | - | 200 file | 404,409,410 | export | security | yes |
 | privacy | GET | /privacy | get_privacy_summary | - | - | 200 PrivacySummary | - | read | security | yes |
 | privacy | PUT | /privacy/retention | replace_retention | RetentionSettings | - | 200 RetentionSettings | - | admin | security | yes |
-| realtime | POST | /realtime/tickets | create_realtime_ticket | - | - | 201 RealtimeTicket | - | read | application | no |
 | sessions | GET | /sessions | list_sessions | - | device_id, started_after, started_before, origin, cursor, limit | 200 Page_RecordingSession_ | - | read | application | yes |
 | sessions | GET | /sessions/{session_id} | get_session | - | - | 200 RecordingSession | 404 | read | application | yes |
 | sessions | GET | /sessions/{session_id}/annotations | list_session_annotations | - | cursor, limit | 200 Page_UserAnnotation_ | 404 | read | application | yes |
@@ -173,7 +211,6 @@ What each operation does:
 - `revoke_device`: Revoke a device: the gateway refuses its connections; its records stay until deleted.
 - `get_device_health`: Connection, freshness, latest status, battery (uncalibrated), faults and compatibility.
 - `list_feature_availability`: Which product features this deployment supports (supported-feature matrix).
-- `get_local_identity`: Local operator identity and token scopes.
 - `get_live_snapshot`: Latest inference and status with freshness (the REST twin of the WebSocket snapshot).
 - `list_notifications`: Application notifications, newest first.
 - `acknowledge_notification`: Mark a notification as seen (does not affect the wearable's alert).
@@ -192,7 +229,6 @@ What each operation does:
 - `download_export`: Download a ready export (application/x-ndjson or text/csv); 409 export_not_ready, 410 export_expired.
 - `get_privacy_summary`: What the gateway holds, retention, encryption-at-rest status and consents.
 - `replace_retention`: Change retention periods (applied by the retention job).
-- `create_realtime_ticket`: Single-use ticket for opening the WebSocket (keeps the bearer token out of URLs).
 - `list_sessions`: Recording sessions (one per observed device boot), newest first.
 - `get_session`: One recording session with its coverage.
 - `list_session_annotations`: User annotations of a session.
@@ -222,13 +258,19 @@ What each operation does:
 
 | scope | grants |
 |---|---|
-| `read` | every `GET` except exports and deletion requests; realtime tickets |
+| `read` | every `GET` except exports, deletion requests and the client list; realtime tickets; the local identity |
 | `write` | registration, display name, connection attempts, annotations, preferences, consents, notification acknowledgement, simulator runs |
 | `export` | create, read and download exports |
-| `admin` | revocation, retention, deletion requests |
+| `admin` | device revocation, retention, deletion requests; listing and revoking application clients |
 
-In P4 the single local identity holds all scopes. Scopes exist so that a future second client (for example a
-read-only phone view) can be limited.
+A client receives `read`, `write` and `export` unless it asks for fewer at enrolment; `admin` only when it asks for it,
+and the gateway console shows the requested scopes beside the code (ADR-B11 condition 4). This corrects the earlier
+statement that "the single local identity holds all scopes", which condition 4 does not allow. Every principal of P4
+sees every device and every data origin; scopes limit what it may do. The authoritative, machine-checked matrix is
+`OPERATION_POLICIES` in `software/backend/src/auralis_backend/auth/policy.py` (50 operations: authentication, scope,
+rate class, resource guards); `x-required-scope` in the implemented document is generated from it, and the tests
+assert that every planned operation's `x-required-scope` equals it. Presentation modes of
+the frontend (for example a simplified or clinician-style view) are not roles and grant nothing.
 
 ## 5. Compatibility and deprecation policy
 

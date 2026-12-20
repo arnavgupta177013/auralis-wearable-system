@@ -203,7 +203,7 @@ def test_status_reports_without_sensitive_content(populated, capsys):
     assert code == 0
     doc = json.loads(out)
     assert doc["state"] == "healthy"
-    assert doc["schema_revision"] == "0001_initial"
+    assert doc["schema_revision"] == "0002_authentication"
     assert doc["records_by_origin"]["simulated"] == {"session_start": 1, "inference": 3}
     assert doc["records_by_origin"]["device_live"] == {}
     assert doc["integrity"]["duplicate_identity_rows"] == 0

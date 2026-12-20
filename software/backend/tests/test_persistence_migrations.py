@@ -27,7 +27,7 @@ def engine(tmp_path):
 
 def test_head_is_the_schema_revision_the_code_writes():
     assert migrate.head_revision() == SCHEMA_REVISION
-    assert migrate.known_revisions() == {SCHEMA_REVISION}
+    assert migrate.known_revisions() == {"0001_initial", SCHEMA_REVISION}
 
 
 def test_migrated_database_equals_the_metadata(engine):
@@ -105,6 +105,19 @@ def test_migrations_never_run_offline_or_without_the_store_connection():
         command.upgrade(cfg, "head", sql=True)
     with pytest.raises(RuntimeError, match="encrypted connection"):
         command.upgrade(cfg, "head")
+
+
+def test_downgrade_of_the_first_revision_is_refused_too(engine):
+    cfg = migrate._config()
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, "0001_initial")
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        with pytest.raises(RuntimeError, match="downgrade is not supported"):
+            command.downgrade(cfg, "base")
+    with engine.connect() as conn:
+        assert migrate.current_revision(conn) == "0001_initial"
 
 
 def test_downgrade_is_refused(engine):
