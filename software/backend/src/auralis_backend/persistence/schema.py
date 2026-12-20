@@ -33,6 +33,7 @@ from sqlalchemy import (
     Table,
     Text,
     UniqueConstraint,
+    text,
 )
 
 #: SQL ``IN`` list of the data origins (DataOrigin).
@@ -270,5 +271,48 @@ deletion_audit = Table(
     CheckConstraint("reason IN ('retention', 'deletion_request')", name="reason"),
 )
 
+#: Enrolled application clients (ADR-B11): one row per enrolment, which is also one refresh-credential family.
+#: Credentials are never stored, only their digests (``auth_refresh_tokens``); a revoked client keeps its row until
+#: the retention purge so the operator can see why it ended.
+auth_clients = Table(
+    "auth_clients",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("client_id", String(48), nullable=False, unique=True),
+    Column("label", String(64), nullable=False),
+    Column("scopes", String(64), nullable=False),
+    Column("origin", String(255), nullable=False),
+    Column("created_at", String(40), nullable=False),
+    Column("refreshed_at", String(40), nullable=False),
+    Column("absolute_expires_at", String(40), nullable=False),
+    Column("refresh_generation", Integer, nullable=False),
+    Column("revoked_at", String(40), nullable=True),
+    Column("revoke_reason", String(32), nullable=True),
+    CheckConstraint("refresh_generation >= 1", name="refresh_generation"),
+    CheckConstraint(
+        "revoke_reason IS NULL OR revoke_reason IN ('logout', 'refresh_reuse', 'admin_revocation', 'expired', "
+        "'state_rollback', 'state_unverified')",
+        name="revoke_reason",
+    ),
+    CheckConstraint("(revoked_at IS NULL) = (revoke_reason IS NULL)", name="revocation_complete"),
+)
+
+#: SHA-256 digests of every refresh credential a client was issued. ``current`` is the one that may be exchanged;
+#: ``retired`` ones are kept for reuse detection (a retired digest presented again revokes the client).
+auth_refresh_tokens = Table(
+    "auth_refresh_tokens",
+    metadata,
+    Column("token_hash", String(64), primary_key=True),
+    Column("client_pk", Integer, ForeignKey("auth_clients.id", ondelete="CASCADE"), nullable=False),
+    Column("generation", Integer, nullable=False),
+    Column("state", String(8), nullable=False),
+    Column("issued_at", String(40), nullable=False),
+    CheckConstraint("state IN ('current', 'retired')", name="state"),
+    CheckConstraint("length(token_hash) = 64", name="token_hash"),
+    UniqueConstraint("client_pk", "generation"),
+    # At most one current refresh credential per client.
+    Index("ix_auth_refresh_tokens_one_current", "client_pk", unique=True, sqlite_where=text("state = 'current'")),
+)
+
 #: The schema revision this code writes (Alembic head).
-SCHEMA_REVISION: Final = "0001_initial"
+SCHEMA_REVISION: Final = "0002_authentication"

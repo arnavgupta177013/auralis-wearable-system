@@ -2,7 +2,7 @@
 
 | item | value |
 |---|---|
-| status | **planned**: not served by this release. The models and the AsyncAPI document are implemented and tested |
+| status | **planned**: the stream is not served by this release. The models and the AsyncAPI document are implemented and tested. Since 20 Dec 2026 the ticket operation is served and the admission and subscription authorisation the stream will use are implemented and tested (`auth/websocket.py`, section 1.1) |
 | code | `software/backend/src/auralis_backend/contracts/realtime.py` |
 | machine-readable | `software/backend/contracts/asyncapi/realtime-v1.json` (AsyncAPI 3.0; payload schemas are the domain JSON Schemas); examples in `contracts/examples/realtime/` |
 | milestone | application API and analytics |
@@ -13,8 +13,13 @@
 1. The client obtains a ticket with `POST /api/v1/realtime/tickets` (scope `read`). The ticket is single-use,
    valid for 30 s and bound to the identity, its scopes and the requesting `Origin` (ADR-B11 condition 13).
 2. The client opens `GET /api/v1/ws?ticket=<ticket>`. The upgrade is refused with HTTP 401 if the ticket is
-   missing, expired or used, and with HTTP 403 if the `Origin` is not one of the configured CORS origins. In both
-   cases no socket is opened. The ticket is the only credential in the URL, and it is useless after the upgrade.
+   missing, expired or used, and with HTTP 403 if the `Origin` is not one of the configured CORS origins or is not
+   the origin the ticket was issued to, and with HTTP 503 while authentication is unavailable. In every case no
+   socket is opened. **Single attempt**: a ticket presented to an upgrade is spent whether the upgrade is admitted
+   or refused, including a refusal for a missing, foreign or other allowed `Origin` and for a missing `read` scope, so a
+   refused page must ask for a new ticket. Only the 503 answer (authentication not serving) leaves it, and
+   authentication drops every ticket when it stops or restarts. The ticket is the only credential in the URL, and it
+   is useless after the upgrade.
    Bearer credentials never appear in a URL, and query strings are never logged.
 3. The server sends `welcome` with the connection id and the limits (`heartbeat_s`, `queue_limit`, `max_devices`).
 4. The client sends `subscribe` with topics, devices (at most 8) and optionally `resume_cursor`.
@@ -23,6 +28,24 @@
 A given identity may hold at most 4 connections; a fifth is closed with 4009. Each connection sees only the
 devices that its identity can access. A device the identity cannot access closes the connection with 4003, so no
 error message leaks whether that device exists.
+
+### 1.1 Admission as implemented (20 Dec 2026)
+
+| check | refusal | close code if the socket were open |
+|---|---|---|
+| `Origin` missing or not allowed (the ticket presented is spent anyway) | 403 | 4003 |
+| ticket missing, malformed, unknown, already used, expired, or of a revoked client | 401 | 4001 |
+| ticket issued to another origin | 403 | 4003 |
+| ticket's scopes lack `read` | 403 | 4003 |
+| authentication unavailable | 503 | 1013 |
+| fifth connection of a client | - | 4009 |
+| subscription naming an unknown topic, more than 8 devices, no device, or an inaccessible device | - | 4003 |
+| the client is revoked while connected (`still_authorized` false) | - | 4001 |
+
+After admission every outgoing message is checked against its topic: a device-guarded topic delivers only for
+subscribed devices, an origin-guarded topic only records of origins the principal may see. Connection-level messages
+(`welcome`, `heartbeat`, ...) carry no device data and are always allowed. The real-time path is not routed in this
+release; any other WebSocket under `/api` is closed with 4003 by the security middleware.
 
 ## 2. Envelope
 

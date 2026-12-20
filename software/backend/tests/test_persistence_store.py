@@ -1214,3 +1214,61 @@ def test_the_wal_counts_towards_capacity_and_shrinks_after_a_blocked_checkpoint(
         s.write_batch(batch(sess.windows(16)))
     assert wal.stat().st_size <= 256 * 1024
     s.close()
+
+
+# ------------------------------------------------------------------- credential state of a restored copy
+def test_the_restored_copy_s_credential_revision_is_advanced_or_left_for_validation():
+    """Edge cases of the restore's invalidation: no revision recorded yet (it starts at 1), and a malformed one,
+    which is left as it is for the start-up validation to refuse (nothing is repaired)."""
+    from datetime import UTC, datetime  # noqa: PLC0415
+
+    from auralis_backend.auth import repository as R  # noqa: PLC0415
+    from auralis_backend.persistence import store as store_module  # noqa: PLC0415
+
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+    for stored_revision, expected in ((None, "1"), ("forged", "forged")):
+        engine = R.volatile_engine()
+        raw = engine.raw_connection().driver_connection
+        raw.execute(
+            "INSERT INTO auth_clients (client_id, label, scopes, origin, created_at, refreshed_at, "
+            "absolute_expires_at, refresh_generation) "
+            "VALUES (?, 'Browser', 'read', 'http://127.0.0.1:5173', ?, ?, ?, 1)",
+            ("cli_" + "1" * 24, *(["2026-11-01T00:00:00.000000Z"] * 3)),
+        )
+        if stored_revision is not None:
+            raw.execute(
+                "INSERT INTO storage_metadata (name, value) VALUES ('credential_revision', ?)", (stored_revision,)
+            )
+        assert store_module._revoke_restored_clients(raw, now) == 1
+        value = raw.execute("SELECT value FROM storage_metadata WHERE name = 'credential_revision'").fetchone()[0]
+        assert value == expected
+        reason = raw.execute("SELECT revoke_reason FROM auth_clients").fetchone()[0]
+        assert reason == "state_rollback"
+        raw.close()
+
+
+def test_a_restored_copy_keeps_only_the_last_digest_of_each_ended_family():
+    from datetime import UTC, datetime  # noqa: PLC0415
+
+    from auralis_backend.auth import repository as R  # noqa: PLC0415
+    from auralis_backend.persistence import store as store_module  # noqa: PLC0415
+
+    engine = R.volatile_engine()
+    raw = engine.raw_connection().driver_connection
+    for pk, generation in ((1, 3), (2, 1)):
+        raw.execute(
+            "INSERT INTO auth_clients (id, client_id, label, scopes, origin, created_at, refreshed_at, "
+            "absolute_expires_at, refresh_generation) "
+            "VALUES (?, ?, 'Browser', 'read', 'http://127.0.0.1:5173', ?, ?, ?, ?)",
+            (pk, f"cli_{pk}" + "1" * 23, *(["2026-11-01T00:00:00.000000Z"] * 3), generation),
+        )
+        for g in range(1, generation + 1):
+            raw.execute(
+                "INSERT INTO auth_refresh_tokens (token_hash, client_pk, generation, state, issued_at) "
+                "VALUES (?, ?, ?, ?, '2026-11-01T00:00:00.000000Z')",
+                (f"{pk}{g}".ljust(64, "0"), pk, g, "current" if g == generation else "retired"),
+            )
+    assert store_module._revoke_restored_clients(raw, datetime(2026, 12, 1, tzinfo=UTC)) == 2
+    rows = raw.execute("SELECT client_pk, generation, state FROM auth_refresh_tokens ORDER BY client_pk").fetchall()
+    assert [tuple(r) for r in rows] == [(1, 3, "retired"), (2, 1, "retired")]
+    raw.close()

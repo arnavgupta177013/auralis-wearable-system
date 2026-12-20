@@ -59,7 +59,7 @@
   "properties": {
     "application_api": {
       "const": "not_available",
-      "description": "This release serves no device, session or physiological data endpoints.",
+      "description": "This release serves no device, session or physiological data endpoints (only authentication, identity and real-time ticket operations).",
       "title": "Application Api",
       "type": "string"
     },

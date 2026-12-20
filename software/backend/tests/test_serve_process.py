@@ -119,8 +119,8 @@ def test_an_unexpected_runtime_object_is_an_error_not_a_status(
 ) -> None:
     real_create_app = app_module.create_app
 
-    def create_app(settings: Settings) -> Any:
-        application = real_create_app(settings)
+    def create_app(settings: Settings, **kw: Any) -> Any:
+        application = real_create_app(settings, **kw)
         application.state.runtime = object()
         return application
 
@@ -128,6 +128,25 @@ def test_an_unexpected_runtime_object_is_an_error_not_a_status(
     monkeypatch.setattr(fake_server, "outcome", "listened")
     with pytest.raises(TypeError, match="unexpected runtime"):
         cli.serve(Settings(log_format="text"))
+
+
+def test_serve_shows_enrolment_codes_on_its_console(
+    fake_server: type[FakeServer], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    real_create_app = app_module.create_app
+    sinks: list[Any] = []
+
+    def create_app(settings: Settings, **kw: Any) -> Any:
+        sinks.append(kw["enrolment_console"])
+        return real_create_app(settings, **kw)
+
+    monkeypatch.setattr(app_module, "create_app", create_app)
+    monkeypatch.setattr(fake_server, "outcome", "listened")
+    cli.serve(Settings(log_format="text"))
+    [sink] = sinks
+    capsys.readouterr()
+    sink("console line\n")
+    assert capsys.readouterr().out == "console line\n"
 
 
 # ------------------------------------------------------------------------------------------ export-contracts CLI

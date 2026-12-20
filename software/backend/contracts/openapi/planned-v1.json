@@ -2462,7 +2462,7 @@
         "type": "object"
       },
       "ErrorCode": {
-        "description": "Machine-readable error codes. Codes are never renamed or reused; new codes are appended.\n\nThe first group is emitted by this release. The second group is reserved for the planned application API and is\nlisted so clients can be written against the complete catalogue (application-api-contract.md, \"Error codes\").",
+        "description": "Machine-readable error codes. Codes are never renamed or reused; new codes are appended.\n\nThe codes are listed in the order they were defined, so clients can be written against the complete catalogue\n(application-api-contract.md, \"Error codes\"). Which of them this release emits is ``EMITTED_ERROR_CODES``; the\nothers are reserved for the planned application API.",
         "enum": [
           "request_validation_failed",
           "malformed_request",
@@ -3402,55 +3402,6 @@
         "title": "LiveSnapshot",
         "type": "object"
       },
-      "LocalIdentity": {
-        "additionalProperties": false,
-        "description": "The local operator of this gateway (single local user in the prototype; no account system).",
-        "properties": {
-          "authenticated": {
-            "title": "Authenticated",
-            "type": "boolean"
-          },
-          "mode": {
-            "const": "local_single_user",
-            "title": "Mode",
-            "type": "string"
-          },
-          "scopes": {
-            "items": {
-              "enum": [
-                "read",
-                "write",
-                "export",
-                "admin"
-              ],
-              "type": "string"
-            },
-            "title": "Scopes",
-            "type": "array"
-          },
-          "token_expires_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Token Expires At"
-          }
-        },
-        "required": [
-          "mode",
-          "authenticated",
-          "token_expires_at",
-          "scopes"
-        ],
-        "title": "LocalIdentity",
-        "type": "object"
-      },
       "NotificationKind": {
         "enum": [
           "connection",
@@ -3919,29 +3870,6 @@
           "consents"
         ],
         "title": "PrivacySummary",
-        "type": "object"
-      },
-      "RealtimeTicket": {
-        "additionalProperties": false,
-        "properties": {
-          "expires_at": {
-            "format": "date-time",
-            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
-            "title": "Expires At",
-            "type": "string"
-          },
-          "ticket": {
-            "description": "Single use; valid for 30 s.",
-            "pattern": "^[A-Za-z0-9_-]{32,64}$",
-            "title": "Ticket",
-            "type": "string"
-          }
-        },
-        "required": [
-          "ticket",
-          "expires_at"
-        ],
-        "title": "RealtimeTicket",
         "type": "object"
       },
       "RecordChange": {
@@ -5422,7 +5350,7 @@
     },
     "securitySchemes": {
       "localBearer": {
-        "description": "Planned (ADR-B11): opaque, short-lived local access credential, issued after a one-time enrolment code shown on the gateway console; stored only as a hash; scopes read, write, export, admin. Loopback deployments still require it so that other local processes and browser pages cannot read physiological data. Never placed in a URL.",
+        "description": "Implemented (ADR-B11; see implemented-v1.json for the enrolment, refresh and logout operations): opaque, short-lived local access credential, issued after a one-time enrolment code shown on the gateway console; stored only as a hash; scopes read, write, export, admin. Loopback deployments still require it so that other local processes and browser pages cannot read physiological data. Never placed in a URL.",
         "scheme": "bearer",
         "type": "http"
       }
@@ -8473,119 +8401,6 @@
         "x-required-scope": "read"
       }
     },
-    "/api/v1/identity": {
-      "get": {
-        "description": "Local operator identity and token scopes.",
-        "operationId": "get_local_identity",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LocalIdentity"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "malformed_request, untrusted_host, cursor_invalid"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "unauthenticated"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "forbidden, consent_required"
-          },
-          "413": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "payload_too_large"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "request_validation_failed"
-          },
-          "429": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "rate_limited (Retry-After header)"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "internal_error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "service_unavailable, not_ready"
-          }
-        },
-        "security": [
-          {
-            "localBearer": [
-              "read"
-            ]
-          }
-        ],
-        "summary": "Local operator identity and token scopes.",
-        "tags": [
-          "identity"
-        ],
-        "x-idempotent": true,
-        "x-implementation-status": "planned",
-        "x-milestone": "application_api_analytics",
-        "x-required-scope": "read"
-      }
-    },
     "/api/v1/notifications": {
       "get": {
         "description": "Application notifications, newest first.",
@@ -9368,119 +9183,6 @@
         "x-implementation-status": "planned",
         "x-milestone": "security_adversarial_verification",
         "x-required-scope": "admin"
-      }
-    },
-    "/api/v1/realtime/tickets": {
-      "post": {
-        "description": "Single-use ticket for opening the WebSocket (keeps the bearer token out of URLs).",
-        "operationId": "create_realtime_ticket",
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RealtimeTicket"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "malformed_request, untrusted_host, cursor_invalid"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "unauthenticated"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "forbidden, consent_required"
-          },
-          "413": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "payload_too_large"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "request_validation_failed"
-          },
-          "429": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "rate_limited (Retry-After header)"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "internal_error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "service_unavailable, not_ready"
-          }
-        },
-        "security": [
-          {
-            "localBearer": [
-              "read"
-            ]
-          }
-        ],
-        "summary": "Single-use ticket for opening the WebSocket (keeps the bearer token out of URLs).",
-        "tags": [
-          "realtime"
-        ],
-        "x-idempotent": false,
-        "x-implementation-status": "planned",
-        "x-milestone": "application_api_analytics",
-        "x-required-scope": "read"
       }
     },
     "/api/v1/sessions": {

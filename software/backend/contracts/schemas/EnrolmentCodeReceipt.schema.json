@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The code itself is never returned: it is shown on the gateway console only.",
+  "properties": {
+    "code_ref": {
+      "description": "Short reference printed beside the code on the console. Show it to the user so they enter only the code that belongs to this page's request.",
+      "pattern": "^[0-9a-f]{8}$",
+      "title": "Code Ref",
+      "type": "string"
+    },
+    "delivery": {
+      "const": "gateway_console",
+      "title": "Delivery",
+      "type": "string"
+    },
+    "expires_at": {
+      "description": "The code is single use and expires 5 minutes after issue.",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+      "title": "Expires At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "code_ref",
+    "expires_at",
+    "delivery"
+  ],
+  "title": "EnrolmentCodeReceipt",
+  "type": "object"
+}

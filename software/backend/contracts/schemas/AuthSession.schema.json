@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Result of enrolment and of every refresh. Keep ``access_token`` in memory only (never localStorage,\nsessionStorage, IndexedDB or a URL). The refresh credential is set as an HttpOnly cookie and is not readable by\nthe page.",
+  "properties": {
+    "access_token": {
+      "description": "Send as Authorization: Bearer.",
+      "pattern": "^aur_at_[A-Za-z0-9_-]{43}$",
+      "title": "Access Token",
+      "type": "string"
+    },
+    "client_id": {
+      "pattern": "^cli_[0-9a-f]{24}$",
+      "title": "Client Id",
+      "type": "string"
+    },
+    "expires_at": {
+      "description": "Access credential expiry (at most 15 minutes after issue).",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+      "title": "Expires At",
+      "type": "string"
+    },
+    "expires_in_s": {
+      "description": "Seconds until expires_at, for timers that ignore clocks.",
+      "maximum": 900,
+      "minimum": 1,
+      "title": "Expires In S",
+      "type": "integer"
+    },
+    "refresh_expires_at": {
+      "description": "The session ends at this time unless refreshed earlier (7 days idle, 30 days at most).",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+      "title": "Refresh Expires At",
+      "type": "string"
+    },
+    "scopes": {
+      "items": {
+        "enum": [
+          "read",
+          "write",
+          "export",
+          "admin"
+        ],
+        "type": "string"
+      },
+      "title": "Scopes",
+      "type": "array"
+    },
+    "token_type": {
+      "const": "Bearer",
+      "title": "Token Type",
+      "type": "string"
+    }
+  },
+  "required": [
+    "access_token",
+    "token_type",
+    "expires_at",
+    "expires_in_s",
+    "scopes",
+    "client_id",
+    "refresh_expires_at"
+  ],
+  "title": "AuthSession",
+  "type": "object"
+}

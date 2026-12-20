@@ -15,6 +15,8 @@ from auralis_ble import __version__ as BLE_CLIENT_VERSION
 from auralis_ble import protocol as P
 from fastapi import Request
 
+from .auth.repository import ANCHOR_NAME, CredentialAnchor
+from .auth.service import AuthService, ConsoleSink
 from .ble.compatibility import (
     CAPABILITY_CLASSES,
     GATEWAY_PROTOCOL_MAJOR,
@@ -31,9 +33,9 @@ EXPECTED_BLE_CLIENT_VERSION: Final = "1.3.0"
 
 #: Components planned for later milestones: listed, never reported ready.
 PLANNED_COMPONENTS: Final = {
-    "application_api": "planned: application API and analytics milestone",
-    "realtime_events": "planned: application API and analytics milestone",
-    "authentication": "planned: application API milestone, before any operation is served (ADR-B11)",
+    "application_api": "planned: device, session and analytics operations (only authentication, identity and "
+    "real-time ticket operations are served)",
+    "realtime_events": "planned: the WebSocket stream (ticket admission is implemented; the stream is not served)",
     "simulator": "planned: simulator and frontend handoff milestone",
 }
 
@@ -57,6 +59,7 @@ class AppRuntime:
     supervisor: TaskSupervisor
     compatibility_policy: CompatibilityPolicy
     telemetry: TelemetryServices
+    auth: AuthService
     #: Key protector for the store (None: the operating system's, DPAPI). Tests substitute failing protectors.
     key_protector: KeyProtector | None = None
     started_monotonic: float = field(default_factory=time.monotonic)
@@ -66,7 +69,14 @@ class AppRuntime:
     unfinished_at_shutdown: list[str] = field(default_factory=list)
 
     @classmethod
-    def create(cls, settings: Settings, *, key_protector: KeyProtector | None = None) -> AppRuntime:
+    def create(
+        cls,
+        settings: Settings,
+        *,
+        key_protector: KeyProtector | None = None,
+        auth: AuthService | None = None,
+        enrolment_console: ConsoleSink | None = None,
+    ) -> AppRuntime:
         reg = ComponentRegistry()
         reg.set("configuration", ComponentStatus.READY, required=True, detail="validated at start-up")
         problems = ble_policy_self_check()
@@ -83,18 +93,43 @@ class AppRuntime:
             reg.set(name, ComponentStatus.NOT_IMPLEMENTED, required=False, detail=detail)
         telemetry = TelemetryServices.create(settings)
         telemetry.report(reg)
-        return cls(
+        runtime = cls(
             settings=settings,
             components=reg,
             supervisor=TaskSupervisor(),
             compatibility_policy=CompatibilityPolicy.from_settings(settings),
             telemetry=telemetry,
+            auth=auth or AuthService(allowed_origins=settings.cors_allowed_origins, console=enrolment_console),
             key_protector=key_protector,
+        )
+        runtime.refresh_components()
+        return runtime
+
+    async def start_auth(self) -> None:
+        """Start authentication on the credential store that matches the storage configuration: the encrypted store
+        when storage is enabled (unavailable, with no fallback, when it could not be opened), memory otherwise."""
+        if not self.settings.storage_enabled:
+            await self.auth.start_volatile()
+            return
+        store, ingestion = self.telemetry.store, self.telemetry.ingestion
+        if store is None or ingestion is None or not store.is_open:
+            self.auth.mark_unavailable(self.telemetry.open_error or "storage_unavailable")
+            return
+        await self.auth.start_persistent(
+            store.transaction, ingestion.call_writer, CredentialAnchor(store.config.directory / ANCHOR_NAME)
         )
 
     def refresh_components(self) -> None:
-        """Re-read the states that change at run time (storage, ingestion)."""
+        """Re-read the states that change at run time (storage, ingestion, authentication)."""
         self.telemetry.report(self.components)
+        ready, detail, state = self.auth.readiness()
+        self.components.set(
+            "authentication",
+            ComponentStatus.READY if ready else ComponentStatus.NOT_READY,
+            required=True,
+            detail=detail,
+            state=state,
+        )
 
 
 def get_runtime(request: Request) -> AppRuntime:

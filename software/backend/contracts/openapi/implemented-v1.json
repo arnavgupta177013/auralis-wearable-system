@@ -1,6 +1,167 @@
 {
   "components": {
     "schemas": {
+      "AuthClient": {
+        "additionalProperties": false,
+        "description": "An enrolled client (administration). No credential or digest is ever returned.",
+        "properties": {
+          "client_id": {
+            "pattern": "^cli_[0-9a-f]{24}$",
+            "title": "Client Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Created At",
+            "type": "string"
+          },
+          "label": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$",
+            "title": "Label",
+            "type": "string"
+          },
+          "origin": {
+            "description": "The browser origin the client enrolled from.",
+            "maxLength": 255,
+            "title": "Origin",
+            "type": "string"
+          },
+          "refresh_expires_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Refresh Expires At",
+            "type": "string"
+          },
+          "refreshed_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Refreshed At",
+            "type": "string"
+          },
+          "revoke_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "logout",
+                  "refresh_reuse",
+                  "admin_revocation",
+                  "expired",
+                  "state_rollback",
+                  "state_unverified"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoke Reason"
+          },
+          "scopes": {
+            "items": {
+              "enum": [
+                "read",
+                "write",
+                "export",
+                "admin"
+              ],
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "active",
+              "revoked",
+              "expired"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client_id",
+          "label",
+          "scopes",
+          "origin",
+          "created_at",
+          "refreshed_at",
+          "refresh_expires_at",
+          "state",
+          "revoke_reason"
+        ],
+        "title": "AuthClient",
+        "type": "object"
+      },
+      "AuthSession": {
+        "additionalProperties": false,
+        "description": "Result of enrolment and of every refresh. Keep ``access_token`` in memory only (never localStorage,\nsessionStorage, IndexedDB or a URL). The refresh credential is set as an HttpOnly cookie and is not readable by\nthe page.",
+        "properties": {
+          "access_token": {
+            "description": "Send as Authorization: Bearer.",
+            "pattern": "^aur_at_[A-Za-z0-9_-]{43}$",
+            "title": "Access Token",
+            "type": "string"
+          },
+          "client_id": {
+            "pattern": "^cli_[0-9a-f]{24}$",
+            "title": "Client Id",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "Access credential expiry (at most 15 minutes after issue).",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "expires_in_s": {
+            "description": "Seconds until expires_at, for timers that ignore clocks.",
+            "maximum": 900.0,
+            "minimum": 1.0,
+            "title": "Expires In S",
+            "type": "integer"
+          },
+          "refresh_expires_at": {
+            "description": "The session ends at this time unless refreshed earlier (7 days idle, 30 days at most).",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Refresh Expires At",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "enum": [
+                "read",
+                "write",
+                "export",
+                "admin"
+              ],
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "token_type": {
+            "const": "Bearer",
+            "title": "Token Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_token",
+          "token_type",
+          "expires_at",
+          "expires_in_s",
+          "scopes",
+          "client_id",
+          "refresh_expires_at"
+        ],
+        "title": "AuthSession",
+        "type": "object"
+      },
       "ComponentReadiness": {
         "additionalProperties": false,
         "properties": {
@@ -53,6 +214,93 @@
         "title": "ComponentStatusName",
         "type": "string"
       },
+      "EnrolmentCodeReceipt": {
+        "additionalProperties": false,
+        "description": "The code itself is never returned: it is shown on the gateway console only.",
+        "properties": {
+          "code_ref": {
+            "description": "Short reference printed beside the code on the console. Show it to the user so they enter only the code that belongs to this page's request.",
+            "pattern": "^[0-9a-f]{8}$",
+            "title": "Code Ref",
+            "type": "string"
+          },
+          "delivery": {
+            "const": "gateway_console",
+            "title": "Delivery",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "The code is single use and expires 5 minutes after issue.",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Expires At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code_ref",
+          "expires_at",
+          "delivery"
+        ],
+        "title": "EnrolmentCodeReceipt",
+        "type": "object"
+      },
+      "EnrolmentCodeRequest": {
+        "additionalProperties": false,
+        "description": "Ask the gateway to show a one-time enrolment code on its console.",
+        "properties": {
+          "label": {
+            "description": "Name of this browser or device as the operator will see it (letters, digits, space, . _ -).",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$",
+            "title": "Label",
+            "type": "string"
+          },
+          "scopes": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "read",
+                    "write",
+                    "export",
+                    "admin"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 4,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Requested scopes. Omitted: read, write, export. admin is granted only when requested here, and the console shows every requested scope to the operator before the code is used.",
+            "title": "Scopes"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "EnrolmentCodeRequest",
+        "type": "object"
+      },
+      "EnrolmentRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "The one-time code from the gateway console. Single use.",
+            "pattern": "^aur_ec_[A-Za-z0-9_-]{43}$",
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "EnrolmentRequest",
+        "type": "object"
+      },
       "ErrorBody": {
         "additionalProperties": false,
         "properties": {
@@ -99,7 +347,7 @@
         "type": "object"
       },
       "ErrorCode": {
-        "description": "Machine-readable error codes. Codes are never renamed or reused; new codes are appended.\n\nThe first group is emitted by this release. The second group is reserved for the planned application API and is\nlisted so clients can be written against the complete catalogue (application-api-contract.md, \"Error codes\").",
+        "description": "Machine-readable error codes. Codes are never renamed or reused; new codes are appended.\n\nThe codes are listed in the order they were defined, so clients can be written against the complete catalogue\n(application-api-contract.md, \"Error codes\"). Which of them this release emits is ``EMITTED_ERROR_CODES``; the\nothers are reserved for the planned application API.",
         "enum": [
           "request_validation_failed",
           "malformed_request",
@@ -216,12 +464,61 @@
         "title": "LivenessResponse",
         "type": "object"
       },
+      "LocalIdentity": {
+        "additionalProperties": false,
+        "description": "The local operator of this gateway (single local user in the prototype; no account system).",
+        "properties": {
+          "authenticated": {
+            "title": "Authenticated",
+            "type": "boolean"
+          },
+          "mode": {
+            "const": "local_single_user",
+            "title": "Mode",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "enum": [
+                "read",
+                "write",
+                "export",
+                "admin"
+              ],
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "token_expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Expires At"
+          }
+        },
+        "required": [
+          "mode",
+          "authenticated",
+          "token_expires_at",
+          "scopes"
+        ],
+        "title": "LocalIdentity",
+        "type": "object"
+      },
       "ReadinessResponse": {
         "additionalProperties": false,
         "properties": {
           "application_api": {
             "const": "not_available",
-            "description": "This release serves no device, session or physiological data endpoints.",
+            "description": "This release serves no device, session or physiological data endpoints (only authentication, identity and real-time ticket operations).",
             "title": "Application Api",
             "type": "string"
           },
@@ -249,17 +546,1025 @@
         ],
         "title": "ReadinessResponse",
         "type": "object"
+      },
+      "RealtimeTicket": {
+        "additionalProperties": false,
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "ticket": {
+            "description": "Single use; valid for 30 s.",
+            "pattern": "^[A-Za-z0-9_-]{32,64}$",
+            "title": "Ticket",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "expires_at"
+        ],
+        "title": "RealtimeTicket",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "localBearer": {
+        "description": "Opaque local access credential (aur_at_...), 15 minutes, from enrol_client or refresh_session. Keep it in memory only; never in a URL or persistent browser storage.",
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "refreshCookie": {
+        "description": "HttpOnly, SameSite=Strict refresh cookie limited to /api/v1/auth/session (rotated on every use). Sent by the browser with credentials: 'include'; never readable by the page.",
+        "in": "cookie",
+        "name": "auralis_refresh",
+        "type": "apiKey"
       }
     }
   },
   "info": {
-    "description": "The HTTP surface served by this release: liveness and readiness only. The planned application API is described in planned-v1.json and is not served.",
+    "description": "The HTTP surface served by this release: liveness and readiness, local enrolment and session operations, the local identity and real-time tickets (ADR-B11). Every operation under /api/ requires an access credential (localBearer) unless it is marked otherwise; the public bootstrap and refresh operations require an allowed Origin and X-Auralis-Request: 1 instead. No device, session or physiological data operation is served; the rest of the application API is described in planned-v1.json.",
     "summary": "Local-first gateway for the AURALIS wearable (stress-pattern detection research prototype; not a medical device).",
     "title": "AURALIS backend gateway",
     "version": "0.1.0"
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/auth/clients": {
+      "get": {
+        "description": "Requires admin. No credential or digest is returned.",
+        "operationId": "list_auth_clients",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AuthClient"
+                  },
+                  "title": "Response List Auth Clients",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable (Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "localBearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "List enrolled clients",
+        "tags": [
+          "authentication"
+        ],
+        "x-authentication": "bearer",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "read",
+        "x-required-scope": "admin"
+      }
+    },
+    "/api/v1/auth/clients/{client_id}/revocation": {
+      "post": {
+        "description": "Requires admin. Idempotent. Every credential and ticket of the client stops working on its next use.",
+        "operationId": "revoke_auth_client",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "client_id",
+            "required": true,
+            "schema": {
+              "pattern": "^cli_[0-9a-f]{24}$",
+              "title": "Client Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthClient"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable (Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "localBearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Revoke an enrolled client",
+        "tags": [
+          "authentication"
+        ],
+        "x-authentication": "bearer",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "write",
+        "x-required-scope": "admin"
+      }
+    },
+    "/api/v1/auth/enrolment": {
+      "post": {
+        "description": "Public bootstrap: the code must come from the same origin that requested it. Sets the refresh cookie.",
+        "operationId": "enrol_client",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnrolmentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthSession"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "conflict (client limit)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unsupported_media_type"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable (Retry-After)"
+          }
+        },
+        "security": [],
+        "summary": "Exchange an enrolment code for a session",
+        "tags": [
+          "authentication"
+        ],
+        "x-authentication": "public_bootstrap",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "enrolment"
+      }
+    },
+    "/api/v1/auth/enrolment-codes": {
+      "post": {
+        "description": "Public bootstrap: requires an allowed Origin, X-Auralis-Request: 1 and a JSON body. The code is written to the\ngateway console only; the response carries a reference to match it.",
+        "operationId": "request_enrolment_code",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnrolmentCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnrolmentCodeReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unsupported_media_type"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable (Retry-After)"
+          }
+        },
+        "security": [],
+        "summary": "Show a one-time enrolment code on the gateway console",
+        "tags": [
+          "authentication"
+        ],
+        "x-authentication": "public_bootstrap",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "enrolment_code"
+      }
+    },
+    "/api/v1/auth/session/logout": {
+      "post": {
+        "description": "Requires the client's own Origin and X-Auralis-Request: 1 (like refresh). Idempotent: answers 204 whether or not\na session existed, and clears the cookie. From another configured origin it answers 403 and changes nothing, the\ncookie included (two frontends on one host share the cookie). Every credential of the client stops working.",
+        "operationId": "end_session",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unsupported_media_type"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable (Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "refreshCookie": []
+          }
+        ],
+        "summary": "End the session (revokes the client; clears the cookie)",
+        "tags": [
+          "authentication"
+        ],
+        "x-authentication": "refresh_cookie",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "refresh"
+      }
+    },
+    "/api/v1/auth/session/refresh": {
+      "post": {
+        "description": "Requires the refresh cookie, the client's own Origin and X-Auralis-Request: 1. A rotated-out refresh\ncredential ends the session (theft is assumed); the cookie is then cleared.",
+        "operationId": "refresh_session",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthSession"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unsupported_media_type"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable (Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "refreshCookie": []
+          }
+        ],
+        "summary": "Renew the access credential (rotates the refresh cookie)",
+        "tags": [
+          "authentication"
+        ],
+        "x-authentication": "refresh_cookie",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "refresh"
+      }
+    },
+    "/api/v1/identity": {
+      "get": {
+        "operationId": "get_local_identity",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalIdentity"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable (Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "localBearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Local operator identity and credential scopes",
+        "tags": [
+          "identity"
+        ],
+        "x-authentication": "bearer",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "read",
+        "x-required-scope": "read"
+      }
+    },
+    "/api/v1/realtime/tickets": {
+      "post": {
+        "description": "Valid for 30 s, once, from the client's own origin. The real-time stream itself is not served yet.",
+        "operationId": "create_realtime_ticket",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RealtimeTicket"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable (Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "localBearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Single-use ticket for opening the WebSocket (keeps the bearer credential out of URLs)",
+        "tags": [
+          "realtime"
+        ],
+        "x-authentication": "bearer",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "ticket",
+        "x-required-scope": "read"
+      }
+    },
     "/health/live": {
       "get": {
         "operationId": "live_health_live_get",

@@ -41,6 +41,8 @@ def test_liveness(client):
 
 
 def test_readiness_lists_planned_components_as_not_implemented(client):
+    """Authentication is implemented (required, volatile while storage is disabled); the other planned components
+    stay not_implemented."""
     r = client.get("/health/ready")
     assert r.status_code == 200
     body = r.json()
@@ -49,9 +51,11 @@ def test_readiness_lists_planned_components_as_not_implemented(client):
     states = {c["name"]: c for c in body["components"]}
     assert states["configuration"]["status"] == "ready"
     assert states["ble_compatibility_policy"]["status"] == "ready"
-    for name in ("application_api", "realtime_events", "authentication", "simulator"):
+    for name in ("application_api", "realtime_events", "simulator"):
         assert states[name]["status"] == "not_implemented"
         assert states[name]["required"] is False
+    assert (states["authentication"]["status"], states["authentication"]["required"]) == ("ready", True)
+    assert states["authentication"]["state"] == "volatile"
     # Implemented, but off by default: storage is not enabled, physical collection is not authorised.
     for name in ("persistence", "telemetry_ingestion", "synchronisation"):
         assert (states[name]["status"], states[name]["required"], states[name]["state"]) == (
@@ -93,7 +97,10 @@ def test_request_id_is_echoed_only_when_safe(client):
 
 
 def test_unknown_route_and_method(client):
-    assert_envelope(client.get("/api/v1/devices"), 404, ErrorCode.NOT_FOUND)
+    """Outside /api/ an unknown path is 404. Under /api/ every request is authenticated before routing, so an
+    unknown or planned path answers 401 to an anonymous caller (test_auth_http.py covers the authenticated case)."""
+    assert_envelope(client.get("/unknown"), 404, ErrorCode.NOT_FOUND)
+    assert_envelope(client.get("/api/v1/devices"), 401, ErrorCode.UNAUTHENTICATED)
     assert_envelope(client.post("/health/live"), 405, ErrorCode.METHOD_NOT_ALLOWED)
 
 
@@ -186,7 +193,8 @@ def test_cors_is_closed_by_default_and_exact_when_configured(client):
     with TestClient(app, base_url="http://127.0.0.1") as c:
         ok = c.options("/health/live", headers=pre)
         assert ok.headers["access-control-allow-origin"] == "http://localhost:5173"
-        assert "access-control-allow-credentials" not in ok.headers
+        # Credentialed (the refresh cookie) for the exact configured origin only, never a wildcard.
+        assert ok.headers["access-control-allow-credentials"] == "true"
         other = c.options("/health/live", headers={**pre, "Origin": "http://evil.example"})
         assert "access-control-allow-origin" not in other.headers
 
@@ -204,7 +212,7 @@ def test_access_log_has_route_status_and_no_query_string(capfd):
 def test_access_log_never_contains_an_unmatched_raw_path(capfd):
     app = create_app(Settings(environment="test", log_format="json"))
     with TestClient(app, base_url="http://127.0.0.1") as c:
-        assert c.get("/api/v1/devices/dev_someone-at-example-dot-com").status_code == 404
+        assert c.get("/api/v1/devices/dev_someone-at-example-dot-com").status_code == 401  # before routing
     err = capfd.readouterr().err
     assert '"route": "(unmatched)"' in err
     assert "someone-at-example" not in err

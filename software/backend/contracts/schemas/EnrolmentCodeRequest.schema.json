@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Ask the gateway to show a one-time enrolment code on its console.",
+  "properties": {
+    "label": {
+      "description": "Name of this browser or device as the operator will see it (letters, digits, space, . _ -).",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$",
+      "title": "Label",
+      "type": "string"
+    },
+    "scopes": {
+      "anyOf": [
+        {
+          "items": {
+            "enum": [
+              "read",
+              "write",
+              "export",
+              "admin"
+            ],
+            "type": "string"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Requested scopes. Omitted: read, write, export. admin is granted only when requested here, and the console shows every requested scope to the operator before the code is used.",
+      "title": "Scopes"
+    }
+  },
+  "required": [
+    "label"
+  ],
+  "title": "EnrolmentCodeRequest",
+  "type": "object"
+}

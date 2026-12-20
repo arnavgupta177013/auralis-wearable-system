@@ -5,9 +5,9 @@ Configuration comes from environment variables with the prefix ``AURALIS_BACKEND
 has a safe default:
 
 * the server binds to a loopback address only. **No setting enables network exposure in this release**: the
-  application API has no authentication yet, so binding any other interface would expose physiological data
-  to the network. Network exposure becomes possible only with the authentication, authorisation, TLS and
-  adversarial verification of the security milestone (ADR-B05, ADR-B11);
+  application API authenticates every request (ADR-B11), but TLS for network exposure and the adversarial
+  verification of the security milestone are not done, so binding any other interface is refused (ADR-B05,
+  ADR-B11 condition 19);
 * the bind address must be a loopback IP literal (127.0.0.0/8 or ::1), not a name: ``localhost`` resolves
   through the hosts file and could be redirected;
 * no cross-origin access is granted unless explicit origins are listed (never ``*``);
@@ -76,7 +76,10 @@ class Settings(BaseSettings):
         "localhost and the loopback literals are always accepted.",
     )
     cors_allowed_origins: tuple[str, ...] = Field(
-        default=(), description="Exact browser origins (scheme://host[:port]) allowed cross-origin access."
+        default=(),
+        description="Exact browser origins (scheme://host[:port]) allowed cross-origin access, credentialed "
+        "(the refresh cookie). Also the only origins from which a browser page can enrol, refresh and open the "
+        "real-time stream. Empty: no browser can enrol.",
     )
     expose_api_docs: bool = Field(default=False, description="Serve /docs and /openapi.json at run time.")
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"

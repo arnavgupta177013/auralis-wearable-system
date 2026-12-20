@@ -5,6 +5,7 @@
 | audience | the frontend developer of the companion application (desktop and mobile web) |
 | current frontend code | none (`software/dashboard/` and `software/mobile-app/` hold placeholders only) |
 | contracts | REST: `software/backend/contracts/openapi/planned-v1.json`; realtime: `contracts/asyncapi/realtime-v1.json`; schemas: `contracts/schemas/`; examples: `contracts/examples/`; errors: `contracts/catalogue/error-codes.json` |
+| authentication | [frontend-authentication-integration.md](frontend-authentication-integration.md): enrolment, credential handling, refresh, errors, WebSocket tickets, development topology (served since 20 Dec 2026) |
 | explanations | [application-api-contract.md](application-api-contract.md), [realtime-event-contract.md](realtime-event-contract.md), [backend-data-contracts.md](backend-data-contracts.md), [offline-synchronization-architecture.md](offline-synchronization-architecture.md) |
 
 **The backend owns** BLE decoding, compatibility enforcement, persistence, scientific logic, analytics,
@@ -25,7 +26,7 @@ vibration alert and the application's notifications are different things (sectio
 | class | meaning |
 |---|---|
 | **P4** | supported by current P4 contracts (the as-built P4 perfboard, BLE protocol 1.3): the device provides the data and the contract defines it |
-| **BE** | requires backend implementation (every planned operation; nothing beyond health is served yet) |
+| **BE** | requires backend implementation (every planned operation; only health and the authentication operations are served) |
 | **FE** | frontend-only implementation |
 | **FW** | requires an additional firmware capability (not available on P4) |
 | **PV** | requires physical verification on hardware before it can be relied on |
@@ -139,8 +140,8 @@ milestone, and the verification that must pass before the feature counts as done
 | data retention | P4 · BE | `get_privacy_summary`, `replace_retention` | `RetentionSettings` | - | admin | - | - | - | - | none | SEC | retention job test |
 | data export | P4 · BE | `create_export`, `get_export`, `download_export` | `ExportCreate.format`, `device_id`, `from`, `to`, `include_synthetic`; `ExportJob.status`, `records`, `sha256`, `expires_at` | - | export; consent `export` | job status polling | 409 `export_not_ready`, 410 `export_expired` | - | S05 | none | SEC | export manifest and origin separation tests |
 | data deletion | P4 · BE | `create_deletion_request`, `get_deletion_request` | `DeletionCreate.scope`, `target_id`, `confirm: true`; `DeletionRequest.status` | `resync_required` (cache drop) | admin | job status polling | 409 `deletion_in_progress` | cached data must be dropped | - | none | SEC | deletion removes records, exports and cache (test) |
-| device / session authorisation | P4 · BE | `revoke_device`, scopes | `RegisteredDevice.revoked`; token scopes | `closing` 4003 | admin | - | `device_revoked` | - | - | bond removal on the device (manual) | APP (authorisation with the first served operation), SEC (adversarial) | authorisation matrix test |
-| local identity lifecycle | P4 · BE | `get_local_identity` | `LocalIdentity.mode`, `authenticated`, `scopes`, `token_expires_at` | `closing` 4001 | read | - | 401 → re-authenticate | - | - | none | APP (authentication with the first served operation, ADR-B11) | token expiry test |
+| device / session authorisation | P4 · BE | `revoke_device`, scopes | `RegisteredDevice.revoked`; token scopes | `closing` 4003 | admin | - | `device_revoked` | - | - | bond removal on the device (manual) | operation-permission matrix and object-level mechanism implemented 20 Dec 2026; per-operation tests with each data operation; SEC (adversarial) | `test_auth_policy.py` (matrix), per-operation tests later |
+| local identity lifecycle | P4 · BE (served 20 Dec 2026) | `request_enrolment_code`, `enrol_client`, `refresh_session`, `end_session`, `get_local_identity`, `list_auth_clients`, `revoke_auth_client` | `AuthSession.*`, `LocalIdentity.mode`, `authenticated`, `scopes`, `token_expires_at`, `AuthClient.*` | `closing` 4001 | read; admin (client list, revocation) | enrolment screen while no session | 401 → refresh once (one refresh at a time across tabs), then enrol; 403 on refresh or logout → wrong origin for this client (nothing changed, cookie kept); 503 → retry after `Retry-After` (a 503 revocation is in force but not yet recorded); 429 → wait | access credential in memory only; reload → refresh; a session ends after 8 192 renewals (401, enrol again) | - | none | implemented (ADR-B11 amendment); adversarial verification later | `test_auth_http.py`, `test_auth_service.py`, frontend guide |
 
 ### 2.9 Notifications
 
@@ -177,8 +178,8 @@ preferences do not change it.
 
 | class | features | which |
 |---|---|---|
-| P4 contract exists | 65 | all of 2.1-2.9 except the offline cache contract, history recovery, display units and goals; plus four product-experience rows (trends, sync status, guided onboarding, explanations). **A designed contract only: none of the 65 is implemented (served) and none is physically verified** |
-| needs backend implementation (BE) | 63 | every feature that calls an operation: **nothing beyond `/health/*` is served yet** |
+| P4 contract exists | 65 | all of 2.1-2.9 except the offline cache contract, history recovery, display units and goals; plus four product-experience rows (trends, sync status, guided onboarding, explanations). **A designed contract only: of the 65, only the local identity lifecycle (authentication, 20 Dec 2026) is served, and none is physically verified** |
+| needs backend implementation (BE) | 63 | every feature that calls an operation: **only `/health/*` and the authentication operations are served** |
 | frontend-only (FE alone) | 7 | offline cache contract, user-defined goals, glanceable, responsive, accessible, explicit offline, premium visual |
 | frontend work as part of a mixed class | 6 | pairing guidance, plain-language explanations, recovery guidance, last sync time, display units, guided onboarding |
 | needs physical verification (PV) | 7 | discovery, pairing guidance, reconnection, battery information, signal-quality indicators, battery notifications, wearable alert behaviour |
@@ -277,7 +278,7 @@ The gate tests use the same building blocks.
 | TypeScript generation instructions | **available** (below); generated types not committed | this section |
 | example request and response payloads | **available** (synthetic) | `contracts/examples/rest/`, index `contracts/examples/index.json` |
 | example real-time payloads | **available** (synthetic) | `contracts/examples/realtime/` |
-| authentication instructions | design (ADR-B11 accepted with conditions; not implemented) | [application-api-contract.md](application-api-contract.md) section 2; ADR-B11 conditions 1-20: access credential in memory only, refresh through an HttpOnly `SameSite=Strict` cookie with `Origin` and custom-header checks, nothing in `localStorage`, WebSocket tickets |
+| authentication instructions | **available** (implemented 20 Dec 2026) | [frontend-authentication-integration.md](frontend-authentication-integration.md); [application-api-contract.md](application-api-contract.md) section 1.1 |
 | error-code catalogue | **available** | `contracts/catalogue/error-codes.json` |
 | frontend state-mapping guide | **available** | section 3 |
 | offline and sync behaviour | **available** (design) | [offline-synchronization-architecture.md](offline-synchronization-architecture.md) |
@@ -295,7 +296,8 @@ npx json2ts -i software/backend/contracts/schemas/ -o src/api/records/     # jso
 ```
 
 Regenerate after every `export-contracts` change. The `x-implementation-status` field of each operation tells the
-client whether it can be called.
+client whether it can be called. Generate the authentication types from `implemented-v1.json`, which holds the
+served operations (`planned-v1.json` no longer lists `get_local_identity` and `create_realtime_ticket`).
 
 **Constraints the frontend must respect:** request bodies ≤ 64 KiB; at most 4 WebSocket connections and 8 devices
 per subscription; page size ≤ 500; tokens never in URLs or logs; `Cache-Control: no-store` honoured (no service

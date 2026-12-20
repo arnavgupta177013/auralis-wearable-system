@@ -10,11 +10,15 @@ contains:
   queue, batches, one writer thread), the encrypted store (SQLCipher with keys protected by Windows DPAPI;
   migrations, integrity checks, backups, key rotation, retention, restore) and an internal change-feed reader.
   No endpoint serves them; storage is **off by default**
-- the versioned application API contract, which is designed but **not served**
+- **application authentication and authorisation:** local enrolment with a one-time code shown on this console,
+  short-lived scoped credentials, refresh rotation and revocation, a deny-by-default operation-permission matrix,
+  browser CSRF and cookie protections, rate limits and WebSocket ticket admission; the eight authentication
+  operations are served
+- the versioned application API contract; its data operations are designed but **not served**
 
 It does not connect to a device: physical BLE discovery, pairing, connection and collection are refused in code in
 this release, so the gateway runs over synthetic transports only (tests, demonstration, benchmark). It serves no
-application endpoint, and no participant data is stored. Nothing here is clinically validated or a medical device.
+application data endpoint, and no participant data is stored. Nothing here is clinically validated or a medical device.
 
 | topic | document |
 |---|---|
@@ -25,9 +29,9 @@ application endpoint, and no participant data is stored. Nothing here is clinica
 | REST contract | [application-api-contract.md](../../documentation/system-architecture/application-api-contract.md) |
 | real-time contract | [realtime-event-contract.md](../../documentation/system-architecture/realtime-event-contract.md) |
 | offline and sync | [offline-synchronization-architecture.md](../../documentation/system-architecture/offline-synchronization-architecture.md) |
-| frontend integration | [frontend-api-integration-matrix.md](../../documentation/system-architecture/frontend-api-integration-matrix.md) |
+| frontend integration | [frontend-api-integration-matrix.md](../../documentation/system-architecture/frontend-api-integration-matrix.md), [frontend-authentication-integration.md](../../documentation/system-architecture/frontend-authentication-integration.md) |
 | security | [backend-security-threat-model.md](../../documentation/system-architecture/backend-security-threat-model.md) |
-| verification | [backend-verification-strategy.md](../../documentation/system-architecture/backend-verification-strategy.md), test records: [foundation](../../documentation/system-architecture/test-evidence/backend-foundation-test-record.md), [gateway and persistence](../../documentation/system-architecture/test-evidence/gateway-persistence-test-record.md) |
+| verification | [backend-verification-strategy.md](../../documentation/system-architecture/backend-verification-strategy.md), test records: [foundation](../../documentation/system-architecture/test-evidence/backend-foundation-test-record.md), [gateway and persistence](../../documentation/system-architecture/test-evidence/gateway-persistence-test-record.md), [authentication and authorisation](../../documentation/system-architecture/test-evidence/authentication-authorization-test-record.md) |
 
 ## Environment
 
@@ -65,9 +69,16 @@ py -3.11 -m venv .venv
 
 - **Address.** The server listens on `127.0.0.1:8765`, and only on loopback: `AURALIS_BACKEND_BIND_HOST` accepts a
   loopback IP literal (`127.0.0.1` or `::1`) and nothing else. No setting exposes the server on a network; that
-  waits for authentication and its adversarial verification (ADR-B05, ADR-B11).
-- **Endpoints.** `GET /health/live` and `GET /health/ready` are the only endpoints. Every `/api/v1` path
-  returns 404 until it is implemented.
+  waits for the adversarial verification of the authentication and TLS (ADR-B05, ADR-B11).
+- **Endpoints.** `GET /health/live`, `GET /health/ready` and the authentication operations
+  (`/api/v1/auth/...`, `/api/v1/identity`, `/api/v1/realtime/tickets`). Every other `/api/v1` path needs a bearer
+  credential (401 without one) and returns 404 until it is implemented.
+- **Enrolment codes.** When a browser page asks to enrol, `serve` prints a one-time code on this console (standard
+  output) with the page's origin, its label and the requested scopes. Give the code only to the page you expect;
+  anyone who can read this console can enrol. Codes never reach the log. Browser pages can enrol only from origins
+  in `AURALIS_BACKEND_CORS_ALLOWED_ORIGINS` (none by default), for example
+  `$env:AURALIS_BACKEND_CORS_ALLOWED_ORIGINS = '["http://127.0.0.1:5173"]'`. The client procedure is in the
+  [frontend authentication guide](../../documentation/system-architecture/frontend-authentication-integration.md).
 - **Stopping.** Ctrl+C (or Ctrl+Break, or SIGTERM) stops the server gracefully. The exit status says what happened,
   and the last log line (`app.exit`) repeats it: 0 stopped cleanly, 1 shutdown incomplete, 2 invalid configuration,
   3 the server never started (for example the port is in use).
@@ -135,6 +146,33 @@ restore in the same instant gets `<time>-2`). Nothing displaced is ever overwrit
   restored. The next backup removes `*.partial` files. `storage-status` lists any other leftovers in
   `incomplete_backups`; remove them by hand with the server stopped.
 
+### Application clients
+
+With storage enabled, enrolled clients and their refresh credentials (as digests only) are kept in the encrypted
+store, and `auth-anchor.json` beside it records the credential revision. `storage-restore` ends every client of the
+restored copy (its output reports `credential_clients_revoked`; telemetry is kept), and an older database put in
+place by other means is detected by the anchor at the next start and revokes every client, so revoked clients never
+return. With storage disabled, credentials live in memory and a restart ends every session. If the store cannot be
+opened, authentication is unavailable (503); there is no fallback.
+
+The `authentication` entry of `/health/ready` is not ready with `state` `revocation_pending` while an
+administrative revocation is in force but not yet recorded by the store (it is retried with every credential
+operation, and a restart in the meantime revokes every client; if `auth-anchor.json` cannot be written either, the
+detail says that a restart would undo it), and ready with `anchor_stale` while `auth-anchor.json`
+could not be written (retried likewise; `auth-status` shows `anchor_behind`). A browser session ends after 8 192
+renewals (`max_refresh_generations`) and enrols again. Logout is accepted only from the origin the client enrolled
+from. A living session keeps the digest of every refresh credential it was issued (reuse detection); an ended one
+keeps only its last digest, and ended clients are deleted 7 days after they ended. With the default limits the
+credential tables hold at most about 161 000 digests (about 41 MiB written densely).
+
+```powershell
+.\.venv\Scripts\python.exe -m auralis_backend auth-status               # clients (no credentials) and the next start's check
+.\.venv\Scripts\python.exe -m auralis_backend auth-reset --confirm      # revoke every client
+```
+
+Run them with the server stopped. `auth-status` exits 1 and prints `credential_state_invalid` if a stored client
+row fails validation; authentication then stays unavailable until `auth-reset --confirm`.
+
 ### Synthetic demonstration and benchmark
 
 Both use synthetic wearables only and a fresh temporary store (DPAPI with a tool-specific entropy); every output
@@ -144,6 +182,7 @@ connection-interval or power behaviour.
 ```powershell
 .\.venv\Scripts\python.exe tools\synthetic_pipeline_demo.py            # nine end-to-end scenarios, JSON report
 .\.venv\Scripts\python.exe tools\ingestion_benchmark.py --realtime-minutes 10 --out bench.json
+.\.venv\Scripts\python.exe tools\auth_benchmark.py --out auth-bench.json  # authentication performance, about 40 min
 ```
 
 Keep benchmark reports out of the repository.

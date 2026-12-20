@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The local operator of this gateway (single local user in the prototype; no account system).",
+  "properties": {
+    "authenticated": {
+      "title": "Authenticated",
+      "type": "boolean"
+    },
+    "mode": {
+      "const": "local_single_user",
+      "title": "Mode",
+      "type": "string"
+    },
+    "scopes": {
+      "items": {
+        "enum": [
+          "read",
+          "write",
+          "export",
+          "admin"
+        ],
+        "type": "string"
+      },
+      "title": "Scopes",
+      "type": "array"
+    },
+    "token_expires_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Token Expires At"
+    }
+  },
+  "required": [
+    "mode",
+    "authenticated",
+    "token_expires_at",
+    "scopes"
+  ],
+  "title": "LocalIdentity",
+  "type": "object"
+}

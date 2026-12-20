@@ -46,7 +46,7 @@
       "type": "object"
     },
     "ErrorCode": {
-      "description": "Machine-readable error codes. Codes are never renamed or reused; new codes are appended.\n\nThe first group is emitted by this release. The second group is reserved for the planned application API and is\nlisted so clients can be written against the complete catalogue (application-api-contract.md, \"Error codes\").",
+      "description": "Machine-readable error codes. Codes are never renamed or reused; new codes are appended.\n\nThe codes are listed in the order they were defined, so clients can be written against the complete catalogue\n(application-api-contract.md, \"Error codes\"). Which of them this release emits is ``EMITTED_ERROR_CODES``; the\nothers are reserved for the planned application API.",
       "enum": [
         "request_validation_failed",
         "malformed_request",

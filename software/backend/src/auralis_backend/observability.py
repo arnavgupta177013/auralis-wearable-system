@@ -30,9 +30,13 @@ REDACTED: Final = "[redacted]"
 #: Field names whose values are never logged (credentials, tokens, personal identifiers).
 SECRET_FIELD_PATTERN: Final = re.compile(
     r"(authorization|password|passwd|secret|token|cookie|api[_-]?key|credential|private[_-]?key|session[_-]?key"
-    r"|email|phone|person|address)",
+    r"|email|phone|person|address|ticket|enrolment[_-]?code|bearer|label)",
     re.IGNORECASE,
 )
+
+#: Application credentials (``auth.credentials``) are recognisable by their prefix; any value that contains one is
+#: redacted whatever its field name, so a credential that reaches a log line by mistake is still never written.
+CREDENTIAL_VALUE_PATTERN: Final = re.compile(r"aur_(?:at|rt|wt|ec)_[A-Za-z0-9_-]*")
 
 #: Field names that carry physiological values or model outputs. Operational logs never contain them.
 PHYSIOLOGICAL_FIELDS: Final = frozenset(
@@ -107,6 +111,25 @@ class OperationalEvent(StrEnum):
     STORAGE_BACKUP_WRITTEN = "storage.backup_written"
     STORAGE_KEY_ROTATED = "storage.key_rotated"
     SYNC_CURSOR_REFUSED = "sync.cursor_refused"
+    AUTH_READY = "auth.ready"
+    AUTH_UNAVAILABLE = "auth.unavailable"
+    AUTH_STOPPED = "auth.stopped"
+    AUTH_ENROLMENT_CODE_ISSUED = "auth.enrolment_code_issued"
+    AUTH_CLIENT_ENROLLED = "auth.client_enrolled"
+    AUTH_SESSION_REFRESHED = "auth.session_refreshed"
+    AUTH_REFRESH_REUSE_DETECTED = "auth.refresh_reuse_detected"
+    AUTH_CLIENT_REVOKED = "auth.client_revoked"
+    AUTH_DENIED = "auth.denied"
+    AUTH_RATE_LIMITED = "auth.rate_limited"
+    AUTH_TICKET_ISSUED = "auth.ticket_issued"
+    AUTH_TICKET_CONSUMED = "auth.ticket_consumed"
+    AUTH_TICKET_REFUSED = "auth.ticket_refused"
+    AUTH_STATE_ROLLBACK_DETECTED = "auth.state_rollback_detected"
+    AUTH_PERSISTENCE_FAILED = "auth.persistence_failed"
+    AUTH_ANCHOR_WRITE_FAILED = "auth.anchor_write_failed"
+    AUTH_REVOCATION_PENDING = "auth.revocation_pending"
+    AUTH_CLEANUP = "auth.cleanup"
+    AUTH_OVERLOADED = "auth.overloaded"
 
 
 def _redact_value(key: str, value: Any) -> Any:
@@ -116,6 +139,8 @@ def _redact_value(key: str, value: Any) -> Any:
         return {k: _redact_value(str(k), v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [_redact_value(key, v) for v in value]
+    if isinstance(value, str) and CREDENTIAL_VALUE_PATTERN.search(value):
+        return CREDENTIAL_VALUE_PATTERN.sub(REDACTED, value)
     return value
 
 

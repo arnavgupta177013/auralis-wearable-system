@@ -3,7 +3,8 @@ export-contracts``; ``--check`` fails if the committed files differ, which the t
 
 Output (all JSON, sorted keys, two-space indent, LF):
 
-* ``openapi/implemented-v1.json``  the HTTP surface this release serves (health endpoints only);
+* ``openapi/implemented-v1.json``  the HTTP surface this release serves (health, authentication, identity and
+  real-time ticket operations);
 * ``openapi/planned-v1.json``      the planned application API (design stage; never served);
 * ``asyncapi/realtime-v1.json``    the planned WebSocket contract;
 * ``schemas/<Model>.schema.json``  JSON Schema 2020-12 of each canonical domain and API model (serialization form,
@@ -37,6 +38,15 @@ from ..domain.telemetry import InferenceWindow
 from ..settings import Settings
 from . import realtime as RT
 from .api_models import EMITTED_ERROR_CODES, ErrorCode, ErrorResponse, LivenessResponse, ReadinessResponse
+from .auth_models import (
+    AuthClient,
+    AuthSession,
+    EnrolmentCodeReceipt,
+    EnrolmentCodeRequest,
+    EnrolmentRequest,
+    LocalIdentity,
+    RealtimeTicket,
+)
 from .examples import build_examples
 from .planned_api import planned_openapi
 
@@ -74,6 +84,13 @@ SCHEMA_MODELS: tuple[type[BaseModel], ...] = (
     ErrorResponse,
     LivenessResponse,
     ReadinessResponse,
+    EnrolmentCodeRequest,
+    EnrolmentCodeReceipt,
+    EnrolmentRequest,
+    AuthSession,
+    AuthClient,
+    LocalIdentity,
+    RealtimeTicket,
 )
 
 #: HTTP status of each error code (application-api-contract.md, "Error codes").
@@ -121,9 +138,27 @@ def implemented_openapi() -> dict[str, Any]:
     doc = create_app(Settings(environment="test", log_format="text")).openapi()
     doc["x-implementation-status"] = "implemented"
     doc["info"]["description"] = (
-        "The HTTP surface served by this release: liveness and readiness only. The planned application API is "
-        "described in planned-v1.json and is not served."
+        "The HTTP surface served by this release: liveness and readiness, local enrolment and session operations, "
+        "the local identity and real-time tickets (ADR-B11). Every operation under /api/ requires an access "
+        "credential (localBearer) unless it is marked otherwise; the public bootstrap and refresh operations "
+        "require an allowed Origin and X-Auralis-Request: 1 instead. No device, session or physiological data "
+        "operation is served; the rest of the application API is described in planned-v1.json."
     )
+    doc.setdefault("components", {})["securitySchemes"] = {
+        "localBearer": {
+            "type": "http",
+            "scheme": "bearer",
+            "description": "Opaque local access credential (aur_at_...), 15 minutes, from enrol_client or "
+            "refresh_session. Keep it in memory only; never in a URL or persistent browser storage.",
+        },
+        "refreshCookie": {
+            "type": "apiKey",
+            "in": "cookie",
+            "name": "auralis_refresh",
+            "description": "HttpOnly, SameSite=Strict refresh cookie limited to /api/v1/auth/session (rotated on "
+            "every use). Sent by the browser with credentials: 'include'; never readable by the page.",
+        },
+    }
     return doc
 
 

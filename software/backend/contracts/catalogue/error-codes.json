@@ -50,31 +50,31 @@
     },
     {
       "code": "unauthenticated",
-      "emitted_by_this_release": false,
+      "emitted_by_this_release": true,
       "http_status": 401,
       "retryable": false
     },
     {
       "code": "forbidden",
-      "emitted_by_this_release": false,
+      "emitted_by_this_release": true,
       "http_status": 403,
       "retryable": false
     },
     {
       "code": "unsupported_media_type",
-      "emitted_by_this_release": false,
+      "emitted_by_this_release": true,
       "http_status": 415,
       "retryable": false
     },
     {
       "code": "rate_limited",
-      "emitted_by_this_release": false,
+      "emitted_by_this_release": true,
       "http_status": 429,
       "retryable": true
     },
     {
       "code": "conflict",
-      "emitted_by_this_release": false,
+      "emitted_by_this_release": true,
       "http_status": 409,
       "retryable": false
     },
@@ -158,7 +158,7 @@
     },
     {
       "code": "service_unavailable",
-      "emitted_by_this_release": false,
+      "emitted_by_this_release": true,
       "http_status": 503,
       "retryable": true
     }

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "code": {
+      "description": "The one-time code from the gateway console. Single use.",
+      "pattern": "^aur_ec_[A-Za-z0-9_-]{43}$",
+      "title": "Code",
+      "type": "string"
+    }
+  },
+  "required": [
+    "code"
+  ],
+  "title": "EnrolmentRequest",
+  "type": "object"
+}
