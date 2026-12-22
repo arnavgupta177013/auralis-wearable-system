@@ -3,8 +3,8 @@ export-contracts``; ``--check`` fails if the committed files differ, which the t
 
 Output (all JSON, sorted keys, two-space indent, LF):
 
-* ``openapi/implemented-v1.json``  the HTTP surface this release serves (health, authentication, identity and
-  real-time ticket operations);
+* ``openapi/implemented-v1.json``  the HTTP surface this release serves (health, authentication, identity,
+  real-time ticket, device management, discovery and live snapshot operations);
 * ``openapi/planned-v1.json``      the planned application API (design stage; never served);
 * ``asyncapi/realtime-v1.json``    the planned WebSocket contract;
 * ``schemas/<Model>.schema.json``  JSON Schema 2020-12 of each canonical domain and API model (serialization form,
@@ -46,6 +46,15 @@ from .auth_models import (
     EnrolmentRequest,
     LocalIdentity,
     RealtimeTicket,
+)
+from .device_models import (
+    CapabilityView,
+    ConnectionAttempt,
+    DeviceRegistration,
+    DeviceUpdate,
+    DiscoveryState,
+    FeatureAvailability,
+    ScanRequest,
 )
 from .examples import build_examples
 from .planned_api import planned_openapi
@@ -91,6 +100,13 @@ SCHEMA_MODELS: tuple[type[BaseModel], ...] = (
     AuthClient,
     LocalIdentity,
     RealtimeTicket,
+    FeatureAvailability,
+    DiscoveryState,
+    ScanRequest,
+    DeviceRegistration,
+    DeviceUpdate,
+    ConnectionAttempt,
+    CapabilityView,
 )
 
 #: HTTP status of each error code (application-api-contract.md, "Error codes").
@@ -139,9 +155,12 @@ def implemented_openapi() -> dict[str, Any]:
     doc["x-implementation-status"] = "implemented"
     doc["info"]["description"] = (
         "The HTTP surface served by this release: liveness and readiness, local enrolment and session operations, "
-        "the local identity and real-time tickets (ADR-B11). Every operation under /api/ requires an access "
-        "credential (localBearer) unless it is marked otherwise; the public bootstrap and refresh operations "
-        "require an allowed Origin and X-Auralis-Request: 1 instead. No device, session or physiological data "
+        "the local identity and real-time tickets (ADR-B11), the supported-feature matrix, device discovery, "
+        "registration, management and revocation, connection requests, and per-device health, capabilities, "
+        "compatibility and live snapshot. Every operation under /api/ requires an access credential (localBearer) "
+        "unless it is marked otherwise; the public bootstrap and refresh operations require an allowed Origin and "
+        "X-Auralis-Request: 1 instead. Device operations also check the credential's device and data-origin access "
+        "(an inaccessible device is answered as unknown). No session history, analytics, alert, export or deletion "
         "operation is served; the rest of the application API is described in planned-v1.json."
     )
     doc.setdefault("components", {})["securitySchemes"] = {

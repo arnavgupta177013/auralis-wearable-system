@@ -59,7 +59,5 @@ async def ready(runtime: AppRuntime = Depends(get_runtime)) -> JSONResponse:  # 
         for s in runtime.components.states()
     ]
     ok = runtime.components.ready() and not runtime.shutting_down
-    body = ReadinessResponse(
-        status="ready" if ok else "not_ready", components=components, application_api="not_available"
-    )
+    body = ReadinessResponse(status="ready" if ok else "not_ready", components=components, application_api="partial")
     return JSONResponse(status_code=200 if ok else 503, content=body.model_dump(mode="json"))

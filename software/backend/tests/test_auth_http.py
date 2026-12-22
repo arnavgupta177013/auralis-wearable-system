@@ -600,8 +600,8 @@ def test_a_route_outside_the_matrix_stops_the_start():
 def test_a_planned_operation_cannot_be_served_unmarked():
     r = APIRouter()
 
-    @r.get("/api/v1/devices", operation_id="list_devices", dependencies=[Depends(SEC.authorized("list_devices"))])
-    async def devices() -> list:
+    @r.get("/api/v1/sessions", operation_id="list_sessions", dependencies=[Depends(SEC.authorized("list_sessions"))])
+    async def sessions() -> list:
         return []
 
     with pytest.raises(SEC.RouteSecurityError, match="marked planned"):

@@ -14,11 +14,16 @@ contains:
   short-lived scoped credentials, refresh rotation and revocation, a deny-by-default operation-permission matrix,
   browser CSRF and cookie protections, rate limits and WebSocket ticket admission; the eight authentication
   operations are served
-- the versioned application API contract; its data operations are designed but **not served**
+- **device management and live telemetry:** feature availability, discovery, registration, listing, rename,
+  revocation, connection requests, device health, capabilities, compatibility and the live snapshot (thirteen
+  operations), behind the same authentication; they need the encrypted store
+- the versioned application API contract; its session, history, analytics, alert, export and deletion operations are
+  designed but **not served**
 
 It does not connect to a device: physical BLE discovery, pairing, connection and collection are refused in code in
-this release, so the gateway runs over synthetic transports only (tests, demonstration, benchmark). It serves no
-application data endpoint, and no participant data is stored. Nothing here is clinically validated or a medical device.
+this release, so the gateway runs over synthetic transports only (tests, demonstration, benchmark), which are
+injected through `create_app`; no setting selects one. Under `serve` there is no transport: the device operations
+answer, but a scan or a connection request is refused with `409 conflict`. No participant data is stored. Nothing here is clinically validated or a medical device.
 
 | topic | document |
 |---|---|
@@ -29,9 +34,9 @@ application data endpoint, and no participant data is stored. Nothing here is cl
 | REST contract | [application-api-contract.md](../../documentation/system-architecture/application-api-contract.md) |
 | real-time contract | [realtime-event-contract.md](../../documentation/system-architecture/realtime-event-contract.md) |
 | offline and sync | [offline-synchronization-architecture.md](../../documentation/system-architecture/offline-synchronization-architecture.md) |
-| frontend integration | [frontend-api-integration-matrix.md](../../documentation/system-architecture/frontend-api-integration-matrix.md), [frontend-authentication-integration.md](../../documentation/system-architecture/frontend-authentication-integration.md) |
+| frontend integration | [frontend-api-integration-matrix.md](../../documentation/system-architecture/frontend-api-integration-matrix.md), [frontend-authentication-integration.md](../../documentation/system-architecture/frontend-authentication-integration.md), [frontend-device-integration.md](../../documentation/system-architecture/frontend-device-integration.md) |
 | security | [backend-security-threat-model.md](../../documentation/system-architecture/backend-security-threat-model.md) |
-| verification | [backend-verification-strategy.md](../../documentation/system-architecture/backend-verification-strategy.md), test records: [foundation](../../documentation/system-architecture/test-evidence/backend-foundation-test-record.md), [gateway and persistence](../../documentation/system-architecture/test-evidence/gateway-persistence-test-record.md), [authentication and authorisation](../../documentation/system-architecture/test-evidence/authentication-authorization-test-record.md) |
+| verification | [backend-verification-strategy.md](../../documentation/system-architecture/backend-verification-strategy.md), test records: [foundation](../../documentation/system-architecture/test-evidence/backend-foundation-test-record.md), [gateway and persistence](../../documentation/system-architecture/test-evidence/gateway-persistence-test-record.md), [authentication and authorisation](../../documentation/system-architecture/test-evidence/authentication-authorization-test-record.md), [device management and live telemetry](../../documentation/system-architecture/test-evidence/device-management-telemetry-api-test-record.md) |
 
 ## Environment
 
@@ -126,7 +131,11 @@ error and exit 1; invalid configuration exits 2):
 Retention deletes whole recording sessions without an open connection; existing backups keep them until they
 rotate out. Restore verifies the backup, re-encrypts it with the active key, expires every synchronisation cursor
 and keeps the replaced database with its journal files in a directory of its own (`replaced/<time>`; a second
-restore in the same instant gets `<time>-2`). Nothing displaced is ever overwritten or deleted.
+restore in the same instant gets `<time>-2`). Nothing displaced is ever overwritten or deleted. A restore never
+restores permission to connect a device: at the next start every registered device that is not revoked needs
+reauthorisation (connection requests answer 409 until the device is registered again, which keeps its identifier and
+history; the device reads `reauthorisation_required: true` meanwhile), revoked devices stay revoked and every
+`Idempotency-Key` record is dropped.
 
 - **Interrupted restore.** The restore records its progress in `restore-intent.json` before it moves any file. If it
   is interrupted (crash, power loss), the store refuses to open (`restore_incomplete`) and `storage-status` reports
@@ -173,16 +182,31 @@ credential tables hold at most about 161 000 digests (about 41 MiB written dense
 Run them with the server stopped. `auth-status` exits 1 and prints `credential_state_invalid` if a stored client
 row fails validation; authentication then stays unavailable until `auth-reset --confirm`.
 
+### Devices and live telemetry
+
+The device operations (`/api/v1/features`, `/api/v1/discovery`, `/api/v1/devices/...`) keep registrations, display
+names, revocations and idempotency records in the encrypted store (migration `0003_device_management`, applied with
+a backup at the first start). Without storage, feature availability, discovery and scans still answer, the
+registry operations answer 503 `storage_disabled`, and `/api/v1/features` says which features need the store. At most 64 devices can be registered. Revocation needs the `admin` scope. A revoked device stays
+revoked across restarts, and no device reconnects on its own after a restart. Registration and revocation take an
+`Idempotency-Key` header (16-64 characters of `[A-Za-z0-9_-]`, kept 24 hours as a digest; a replay answers the first
+status with the device's current representation). Live values are `current` only while the gateway holds a link to
+the same device boot and the value is recent, measured from the instant the transport delivered it; otherwise they
+are `stale` or `unavailable`, never invented. The client procedure is
+[frontend-device-integration.md](../../documentation/system-architecture/frontend-device-integration.md).
+
 ### Synthetic demonstration and benchmark
 
-Both use synthetic wearables only and a fresh temporary store (DPAPI with a tool-specific entropy); every output
-is labelled synthetic. Neither touches a radio or a device, and their numbers say nothing about radio,
+All of them use synthetic wearables only and a fresh temporary store (DPAPI with a tool-specific entropy); every output
+is labelled synthetic. None touches a radio or a device, and their numbers say nothing about radio,
 connection-interval or power behaviour.
 
 ```powershell
 .\.venv\Scripts\python.exe tools\synthetic_pipeline_demo.py            # nine end-to-end scenarios, JSON report
 .\.venv\Scripts\python.exe tools\ingestion_benchmark.py --realtime-minutes 10 --out bench.json
 .\.venv\Scripts\python.exe tools\auth_benchmark.py --out auth-bench.json  # authentication performance, about 40 min
+.\.venv\Scripts\python.exe tools\device_api_demo.py                   # device workflow on a loopback server, JSON report
+.\.venv\Scripts\python.exe tools\device_api_benchmark.py --out device-bench.json  # device API performance
 ```
 
 Keep benchmark reports out of the repository.

@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "detail": {
+      "title": "Detail",
+      "type": "string"
+    },
+    "feature": {
+      "pattern": "^[a-z_.]+$",
+      "title": "Feature",
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "available",
+        "requires_backend",
+        "requires_firmware",
+        "requires_physical_verification",
+        "roadmap"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "feature",
+    "status",
+    "detail"
+  ],
+  "title": "FeatureAvailability",
+  "type": "object"
+}

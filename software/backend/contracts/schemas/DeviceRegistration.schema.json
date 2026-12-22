@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "candidate_id": {
+      "pattern": "^cnd_[0-9a-z]{20,40}$",
+      "title": "Candidate Id",
+      "type": "string"
+    },
+    "display_name": {
+      "anyOf": [
+        {
+          "maxLength": 64,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Display Name"
+    }
+  },
+  "required": [
+    "candidate_id"
+  ],
+  "title": "DeviceRegistration",
+  "type": "object"
+}

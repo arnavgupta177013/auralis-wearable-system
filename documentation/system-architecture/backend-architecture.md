@@ -5,8 +5,8 @@
 | code | `software/backend/` (package `auralis_backend`, Python 3.11) |
 | decisions | [backend-architecture-decisions.md](backend-architecture-decisions.md) (ADR-B01 to ADR-B14) |
 | related | [ble-session-compatibility.md](ble-session-compatibility.md), [backend-data-contracts.md](backend-data-contracts.md), [application-api-contract.md](application-api-contract.md), [realtime-event-contract.md](realtime-event-contract.md), [offline-synchronization-architecture.md](offline-synchronization-architecture.md), [frontend-api-integration-matrix.md](frontend-api-integration-matrix.md), [backend-security-threat-model.md](backend-security-threat-model.md), [backend-verification-strategy.md](backend-verification-strategy.md) |
-| evidence | [test-evidence/backend-foundation-test-record.md](test-evidence/backend-foundation-test-record.md), [test-evidence/gateway-persistence-test-record.md](test-evidence/gateway-persistence-test-record.md) |
-| status | **Implemented and host-verified**: HTTP service with health endpoints, settings, lifecycle, logging, BLE compatibility gate and domain contracts (foundation); the gateway service, telemetry ingestion, the encrypted store and the internal change feed (**operational-internal**: no endpoint serves them, and the gateway runs over synthetic transports only, because physical collection is not authorised in this release); application authentication and authorisation with eight served authentication operations (20 Dec 2026, section 2.1). **Everything else on this page is design** and is marked *planned* |
+| evidence | [test-evidence/backend-foundation-test-record.md](test-evidence/backend-foundation-test-record.md), [test-evidence/gateway-persistence-test-record.md](test-evidence/gateway-persistence-test-record.md), [test-evidence/authentication-authorization-test-record.md](test-evidence/authentication-authorization-test-record.md), [test-evidence/device-management-telemetry-api-test-record.md](test-evidence/device-management-telemetry-api-test-record.md) |
+| status | **Implemented and host-verified**: HTTP service with health endpoints, settings, lifecycle, logging, BLE compatibility gate and domain contracts (foundation); the gateway service, telemetry ingestion, the encrypted store and the internal change feed (**operational-internal**: no endpoint serves them, and the gateway runs over synthetic transports only, because physical collection is not authorised in this release); application authentication and authorisation with eight served authentication operations (20 Dec 2026, section 2.1); thirteen device management and live telemetry operations (21 Dec 2026, section 2.2), verified with injected simulated transports only. **Everything else on this page is design** and is marked *planned* |
 
 AURALIS detects stress-like physiological patterns learned from a laboratory stressor (WESAD). Its score is an
 uncalibrated logit, not a probability, and the system is not a medical device. The backend carries these limits
@@ -68,6 +68,10 @@ flowchart LR
 | `api/middleware.py` | correlation id, trusted host, request-size limit, security headers, access log, uniform error envelope | ASGI |
 | `api/health.py`, `api/errors.py` | `/health/live`, `/health/ready`; error mapping | FastAPI |
 | `api/security.py` | authentication of every `/api` path before routing, in-flight bound, the per-operation authorisation dependency, start-up route verification (deny by default) | auth |
+| `api/devices.py` | the thirteen device management and live telemetry operations; maps service refusals to stable error codes | devices, auth |
+| `devices/service.py` | device registry operations, idempotency, revocation, connection requests, health, capability and compatibility views, readiness | persistence, gateway |
+| `devices/discovery.py`, `devices/live.py`, `devices/features.py`, `devices/cursor.py` | bounded discovery candidates; the live tracker and freshness rule; the feature availability matrix; signed device-list cursors | gateway, ingestion (committed-record bus) |
+| `persistence/devices.py` | device registry and idempotency records on the store's writer thread | persistence |
 | `api/auth.py` | the eight authentication operations, browser protections (Origin, custom header, media type, Sec-Fetch-Site), the refresh cookie | auth |
 | `auth/credentials.py`, `auth/policy.py`, `auth/ratelimit.py` | credential format, hashing and lifetimes; the operation-permission matrix, topics, resource access; token-bucket limits | - |
 | `auth/repository.py`, `auth/service.py` | credential tables (encrypted store, or memory when storage is off), rollback anchor; issuance, rotation, revocation, tickets, enrolment codes, cleanup, readiness | persistence (store transaction, writer thread) |
@@ -83,7 +87,7 @@ flowchart LR
 | `security/keys.py` | key ring: DPAPI-protected 256-bit keys per purpose (`database`, `cursor`), rotation, fail-closed loading | Windows DPAPI (ctypes) |
 | `security/paths.py` | storage location checks: absolute, local, not a link or junction, not inside a source checkout | - |
 | `persistence/engine.py` | SQLCipher connections (raw key, encryption proof, pragmas) and SQLAlchemy engines | `sqlcipher3`, SQLAlchemy |
-| `persistence/schema.py`, `migrations/`, `migrate.py` | tables, constraints, indexes; static Alembic revisions (`0001_initial`, `0002_authentication`); forward-only upgrade | SQLAlchemy, Alembic |
+| `persistence/schema.py`, `migrations/`, `migrate.py` | tables, constraints, indexes; static Alembic revisions (`0001_initial`, `0002_authentication`, `0003_device_management`); forward-only upgrade | SQLAlchemy, Alembic |
 | `persistence/store.py`, `batches.py`, `identity.py`, `lock.py` | the store: fail-closed opening, atomic batches, record identity and conflicts, sessions and gaps, backups, rotation, retention, restore | engine, schema, security |
 | `ingestion/` | bounded queue, batching, single writer thread, retries, loss accounting, committed-record bus, counters | persistence |
 | `gateway/transport.py`, `gateway/bleak_adapter.py`, `gateway/service.py` | transport interface; bleak adapter (lazy import); device workers through `DeviceLink` into ingestion | ble, ingestion |
@@ -101,7 +105,7 @@ implemented ones, never the reverse.
 | `transport/simulated.py` | simulator and frontend handoff | deterministic scenarios ([frontend-api-integration-matrix.md](frontend-api-integration-matrix.md) section 4) |
 | `services/` (application) | application API and analytics | sessions, analytics, preferences, notifications, privacy |
 | physical transport authorisation | a later milestone with physical verification | `PHYSICAL_COLLECTION_AUTHORISED` is a code constant (`False`), not a setting |
-| `api/v1/`, `realtime/` | application API and analytics | serve the published contracts |
+| session, history, analytics, export and deletion routes; `realtime/` | application API and analytics | serve the remaining published contracts |
 | adversarial verification of `auth/` | security and adversarial verification | attack the implemented authentication ([backend-security-threat-model.md](backend-security-threat-model.md)) |
 
 ## 2. Request path (implemented)
@@ -142,14 +146,36 @@ is the client procedure; [application-api-contract.md](application-api-contract.
 | concurrency | one asyncio lock around every state change; each change runs shielded so a cancelled request cannot leave memory and store apart; revocation is applied in memory before the store (effective even if the store write fails) |
 | revocation not recorded | an administrative revocation whose transaction fails stays pending: it is applied again inside every later credential transaction (refresh, enrolment, logout, cleanup) until one commits, and only then counted as recorded; readiness `revocation_pending` (not ready); the anchor is put one revision ahead (`hold_ahead`) so that a restart revokes every client, and the next transaction raises the stored revision to it. A transaction acknowledges only the pending revocations it carried; while another is outstanding (it failed after that transaction began), the transaction first writes the anchor above its own commit, so recording one never removes the protection of another, also when the process ends right after the commit. Readiness states the protection the anchor actually gives. A failed logout, reuse check or expiry changes nothing and answers 503 |
 | restore and rollback | `storage-restore` revokes every client of the restored copy (`state_rollback`) and raises its revision in the transaction that prepares the copy, before the swap (telemetry untouched; the result reports `credential_clients_revoked`). A store revision older than the anchor revokes every client at start. A failed anchor write is retried with every later credential transaction (readiness `anchor_stale`, `auth-status` `anchor_behind`) |
-| lifecycle | `start` resets memory and begins a new run (epoch); `stop(timeout)` refuses new operations (`stopping`, 503), waits for the running ones up to the shutdown deadline, records pending revocations, retries the anchor, clears memory and returns what did not finish; an operation that outlives its run changes nothing. The application stops the supervisor's tasks, then authentication, then telemetry, so the writer serves authentication until it has drained. One application object runs once; `serve` restarts by starting a new process |
-| authorisation | `OPERATION_POLICIES`: 50 operations (42 planned, 8 served), each with authentication, scope, rate class and resource guards; `verify_routes` stops the start if a route has no entry, a planned entry, a different method or path, or lacks its dependency |
+| lifecycle | `start` resets memory and begins a new run (epoch); `stop(timeout)` refuses new operations (`stopping`, 503), waits for the running ones up to the shutdown deadline, records pending revocations, retries the anchor, clears memory and returns what did not finish; an operation that outlives its run changes nothing. The application stops the supervisor's tasks, then device management (21 Dec 2026), then authentication, then telemetry, so the writer serves authentication until it has drained. One application object runs once; `serve` restarts by starting a new process |
+| authorisation | `OPERATION_POLICIES`: 50 operations (29 planned and 21 served since 21 Dec 2026; 42 and 8 on 20 Dec 2026), each with authentication, scope, rate class and resource guards; `verify_routes` stops the start if a route has no entry, a planned entry, a different method or path, or lacks its dependency |
 | bounds | 16 clients, 8 access credentials per client, 64 tickets, 4 enrolment codes; 8 192 refresh generations per client, every digest of a living family kept (reuse detected over its whole life; at most 16 x 8 192 = 131 072 digest rows in active families); an ended family keeps only its last digest; ended clients are deleted 7 days after they ended, and how many exist is bounded by the enrolment-code rate (3 per minute): at most about 30 262, so at most about 161 334 digest rows and 30 278 client rows in all (about 41 MiB written densely; the file keeps its largest size until a `VACUUM`); at most 16 pending revocations; rate-limit key tables bounded; a cleanup task every 60 s drops expired memory, marks clients past their lifetime expired and deletes clients 7 days after they ended, with their last digest |
 | events | `auth.*` operational events with client identifiers, a non-secret code reference, reasons and counts only (section 5.1) |
 | readiness | required component `authentication`; `state` volatile, persistent or anchor_stale (ready); revocation_pending, persistence_failed, storage_unavailable, credential_state_invalid, initializing, stopping or stopped (not ready). The wearable plays no part in it |
 
 The OpenAPI UI and schema routes are off (`expose_api_docs=false`). The published contracts live in files
 (`software/backend/contracts/`), not behind an endpoint.
+
+### 2.2 Device management and live telemetry (implemented 21 Dec 2026)
+
+ADR-B08 and ADR-B11 with their amendments of 21 Dec 2026 are the decisions;
+[application-api-contract.md](application-api-contract.md) section 1.2 lists the operations and
+[frontend-device-integration.md](frontend-device-integration.md) is the client procedure.
+
+| aspect | implementation |
+|---|---|
+| transport | injected into `create_app` (dependency injection only; no setting selects one). Without a transport a scan answers `409 conflict` (`adapter_unavailable`) and a connection request `409 conflict` (`transport_unavailable`). A physical transport is refused at start (`PHYSICAL_COLLECTION_AUTHORISED = False`) |
+| discovery | one scan at a time in a supervised task, bounded duration; at most 32 candidates, kept 120 s, only peers advertising the AURALIS name (others counted, never listed); a new scan invalidates earlier candidates; discovery never connects |
+| registry | `devices` table with `display_name` and `revoked_at` (migration `0003_device_management`); at most 64 registered devices; registration of a candidate starts its connection through the gateway |
+| idempotency | `idempotency_records` keyed by client, operation and the domain-separated SHA-256 digest of the `Idempotency-Key`, with a digest of the canonical request, the first status and the device identifier (no response body: a replay answers the first status with the current representation after the same access checks); 24 h lifetime, purged by a cleanup task; per-key lock against concurrent first requests, held until a submitted write has ended |
+| revocation | `admin` scope; the gateway withdraws the device first (link closed, later connections refused), then `revoked_at` is written; a failed write answers 503 and leaves the device registered; revoked devices are restored as revoked at start. No registered device is reconnected automatically at start; the user requests a connection. A withdrawal that does not end in time is cancelled; the worker stays tracked until its task ends and the revocation is still recorded (logged with `withdrawn=false`) |
+| restore and device trust | `storage-restore` writes a `device_trust_reset` marker into the restored copy; the first open after migration marks every unrevoked registration `reauthorisation_required_at`, deletes every idempotency record and records a storage event; marked devices are refused by connection requests and by the gateway until registered again (same `device_id`); `RegisteredDevice` and `DiscoveredCandidate` expose the mark as the derived, response-only `reauthorisation_required` (false when revoked; on candidates only for accessible registrations) |
+| writes and cancellation | every registry write runs on the store's writer thread and is owned to its end: a cancelled request waits for its submitted write before the cancellation propagates, so locks and the in-flight count cover it |
+| connection requests | `202` with `accepted` and, when the attempt was not started, a reason (`busy`, `reconnect_scheduled`, `cooldown`); 5 s cooldown per device; the gateway's device limit refuses with `409 conflict` |
+| live values | a tracker subscribed to the committed-record bus keeps the latest inference and status per device with the run, the monotonic receipt instant stamped in the transport callback (carried in memory with the record, never stored) and the boot; freshness is computed at read time (current, stale or unavailable; backend-data-contracts.md section 6) from one observation point taken after the views' store reads; a tracker that falls behind marks values stale |
+| concurrency | registry writes on the store's single writer thread; reads in worker threads; each view is assembled from one consistent snapshot of gateway state, identity and live report |
+| access | every operation applies `ResourceAccess`; an inaccessible device is answered as missing; origins filter live values |
+| readiness | component `device_management`: `disabled` without storage, `not_ready` while stopping or with the store unavailable, otherwise `ready` (`no_transport` or `ready`); `/health/ready` reports `application_api` `partial` |
+| lifecycle | started after authentication; stopped after the supervisor's tasks and before authentication: new operations answer 503, running ones drain, scans stop, the gateway admits no device once its stop began, connections close within the shutdown deadline; unfinished operations, scans and workers that had to be cancelled are reported (`device_operations`, `device_discovery`, `gateway`) |
 
 ## 3. Lifecycle
 
@@ -306,7 +332,7 @@ synthetic and simulated data only. Threats and residual risks:
 
 | part | state (18 Dec 2026) |
 |---|---|
-| devices, boot history, recording sessions (one per boot), connections, records, gaps, change log, ingestion batch markers, counters, consumer checkpoints, deletion audit, storage events and metadata | implemented |
+| devices (registry fields and idempotency records since 21 Dec 2026), boot history, recording sessions (one per boot), connections, records, gaps, change log, ingestion batch markers, counters, consumer checkpoints, deletion audit, storage events and metadata | implemented |
 | record identity, conflicts, late records (6.2) | implemented as designed; one `records` table holds every record type |
 | one writer, atomic batches, crash recovery, integrity checks (6.4) | implemented |
 | migrations (6.5) | implemented: one static revision `0001_initial` |
@@ -337,7 +363,7 @@ erDiagram
 
 Implemented tables: `devices`, `boots` (boot history with generation and sequence floors), `recording_sessions`,
 `connections` (with the compatibility verdict and termination cause), `records`, `gaps`, `change_log`,
-`ingest_batches`, `ingest_counters`, `sync_checkpoints`, `deletion_audit`, `storage_events`, `storage_metadata`.
+`ingest_batches`, `ingest_counters`, `sync_checkpoints`, `deletion_audit`, `storage_events`, `storage_metadata`, the credential tables (20 Dec 2026) and `idempotency_records` (21 Dec 2026).
 Foreign keys are enforced on every connection. The planned entities above (annotations, consent, identity, export
 and deletion requests) are not created yet.
 
@@ -433,7 +459,7 @@ with live data; `(recording_session_id, kind)` for gaps. Pagination is by keyset
 Alembic, with one linear history and no automatic downgrade on user data. Each migration is tested
 forward-only on a copy of a fixture database. Before migrating, the service writes a backup (section 6.9).
 `schema_version` is checked at start-up, and an unknown newer version refuses to start. *Implemented:* revision
-`0001_initial` and `0002_authentication` (20 Dec 2026: the two credential tables, additive) are static (not
+`0001_initial`, `0002_authentication` (20 Dec 2026: the two credential tables, additive) and `0003_device_management` (21 Dec 2026: three nullable device columns, the last being the reauthorisation marker added on 22 Dec 2026 before the revision was released, and the idempotency table, additive) are static (not
 autogenerated at run time); migrations run only through the store's own encrypted
 connection, never offline; a failing revision is rolled back as a whole; a database with tables but no revision
 is refused (`schema_unversioned`); downgrade is refused.
@@ -600,7 +626,8 @@ operation that starts acquisition, drives the actuator, changes thresholds or ca
 |---|---|---|
 | gateway, ingestion and persistence | **delivered (operational-internal, 18 Dec 2026):** gateway service and bleak adapter (physical collection refused), ingestion service, encrypted store (SQLCipher, DPAPI key ring), migrations, persisted boot history, internal change feed, storage commands; synthetic and simulated data only. Not delivered: device registration endpoint, feed endpoint | this foundation approved and merged |
 | authentication and authorisation | **delivered (20 Dec 2026):** ADR-B11 conditions 1-20 implemented (5-6 per data operation as they are served), eight authentication operations, WebSocket ticket admission, migration `0002_authentication` | persistence merged |
-| application API and analytics | REST v1 and WebSocket served from the published contracts, **behind the implemented ADR-B11 authentication and authorisation, with per-operation object-level tests**; session analytics; preferences; notifications | persistence merged |
+| device management and live telemetry | **delivered (21 Dec 2026):** thirteen operations (features, discovery, registration, listing, rename, revocation, connection requests, health, capabilities, compatibility, live snapshot), migration `0003_device_management`; simulated transports only | authentication merged |
+| application API and analytics | remaining REST v1 operations and WebSocket served from the published contracts, **behind the implemented ADR-B11 authentication and authorisation, with per-operation object-level tests**; session analytics; preferences; notifications | persistence merged |
 | security and adversarial verification | adversarial testing of authentication and authorisation, consent enforcement, export and deletion, encryption at rest (threat model section 3.1), fuzzing of every endpoint, threat-model tests; only then may network exposure be reconsidered | API merged |
 | simulator and frontend handoff | deterministic simulator with the 20 scenarios, simulator profile, generated client types, handoff to the frontend | API contract stable |
 | physical verification (separate approval) | bench connection, compatibility and reconnection on the P4 device, latency and power measurements | hardware safety blockers resolved; explicit approval |
@@ -609,8 +636,10 @@ operation that starts acquisition, drives the actuator, changes thresholds or ca
 
 - Nothing has run against a BLE radio or a device. The gate and gateway are host-verified with golden vectors,
   scripted synthetic transports and a substitute bleak library only; physical collection is refused in code.
-- No application data endpoint or WebSocket is served; `/health/ready` reports them as `not_implemented`. The
-  authentication operations are served (20 Dec 2026) and have not been adversarially verified. Persistence, ingestion and the change feed are internal (no endpoint).
+- Session, history, analytics, export and deletion endpoints and the WebSocket are not served; `/health/ready`
+  reports `application_api` as `partial`. The authentication operations (20 Dec 2026) and the device management
+  and live telemetry operations (21 Dec 2026) are served and have not been adversarially verified; the device
+  operations have run only against simulated transports. Persistence, ingestion and the change feed are internal (no endpoint).
 - The key protector is Windows DPAPI (current user) only; data is bound to that Windows profile.
 - Resource limits marked provisional have not been measured.
 - The device does not buffer while disconnected, so any data loss during a disconnection is permanent. The

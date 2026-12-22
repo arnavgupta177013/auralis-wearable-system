@@ -1,0 +1,125 @@
+{
+  "$defs": {
+    "DiscoveredCandidate": {
+      "additionalProperties": false,
+      "properties": {
+        "advertised_name": {
+          "const": "Auralis",
+          "title": "Advertised Name",
+          "type": "string"
+        },
+        "already_registered_device_id": {
+          "anyOf": [
+            {
+              "pattern": "^dev_[0-9a-z]{20,40}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Already Registered Device Id"
+        },
+        "candidate_id": {
+          "description": "Valid for the current scan only.",
+          "pattern": "^cnd_[0-9a-z]{20,40}$",
+          "title": "Candidate Id",
+          "type": "string"
+        },
+        "first_seen_at": {
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+          "title": "First Seen At",
+          "type": "string"
+        },
+        "reauthorisation_required": {
+          "description": "True when the candidate is an accessible, unrevoked registration that a backup restore marked for renewed trust (registering it again keeps its device_id); false for unregistered, ordinary and revoked registrations. Response-only presentation hint; the backend enforces eligibility independently.",
+          "title": "Reauthorisation Required",
+          "type": "boolean"
+        },
+        "rssi_dbm": {
+          "anyOf": [
+            {
+              "maximum": 20,
+              "minimum": -127,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Rssi Dbm"
+        },
+        "service_uuid_present": {
+          "title": "Service Uuid Present",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "candidate_id",
+        "advertised_name",
+        "service_uuid_present",
+        "rssi_dbm",
+        "already_registered_device_id",
+        "reauthorisation_required",
+        "first_seen_at"
+      ],
+      "title": "DiscoveredCandidate",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "adapter": {
+      "enum": [
+        "available",
+        "unavailable",
+        "permission_denied"
+      ],
+      "title": "Adapter",
+      "type": "string"
+    },
+    "candidates": {
+      "items": {
+        "$ref": "#/$defs/DiscoveredCandidate"
+      },
+      "title": "Candidates",
+      "type": "array"
+    },
+    "guidance": {
+      "description": "Pairing steps (open the pairing window on the device, keep it close).",
+      "items": {
+        "type": "string"
+      },
+      "title": "Guidance",
+      "type": "array"
+    },
+    "scan_ends_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Scan Ends At"
+    },
+    "scanning": {
+      "title": "Scanning",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "scanning",
+    "scan_ends_at",
+    "candidates",
+    "adapter",
+    "guidance"
+  ],
+  "title": "DiscoveryState",
+  "type": "object"
+}

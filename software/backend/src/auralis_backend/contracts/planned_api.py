@@ -29,9 +29,7 @@ from ..domain.application import (
     ConsentPurpose,
     ConsentRecord,
     DeletionRequest,
-    DeviceHealth,
     ExportJob,
-    LiveSnapshot,
     Preferences,
     PrivacySummary,
     RecordingSession,
@@ -42,68 +40,18 @@ from ..domain.application import (
 )
 from ..domain.common import ContractModel, DeviceId, UtcTimestamp
 from ..domain.events import UserAnnotation
-from ..domain.identity import RegisteredDevice
 from ..domain.records import (
     AdmittedRecord,
     DeviceEventRecord,
     DeviceStatusRecord,
     InferenceWindowRecord,
 )
-from ..domain.sessions import CompatibilityReport, DataGap
+from ..domain.sessions import DataGap
 from .api_models import API_VERSION, ErrorResponse, Page
 
 PREFIX = f"/api/{API_VERSION}"
 
 # ------------------------------------------------------------------------------------------- request / views
-
-
-class DiscoveredCandidate(ContractModel):
-    candidate_id: str = Field(pattern=r"^cnd_[0-9a-z]{20,40}$", description="Valid for the current scan only.")
-    advertised_name: Literal["Auralis"]
-    service_uuid_present: bool
-    rssi_dbm: int | None = Field(ge=-127, le=20)
-    already_registered_device_id: DeviceId | None
-    first_seen_at: UtcTimestamp
-
-
-class DiscoveryState(ContractModel):
-    scanning: bool
-    scan_ends_at: UtcTimestamp | None
-    candidates: list[DiscoveredCandidate]
-    adapter: Literal["available", "unavailable", "permission_denied"]
-    guidance: list[str] = Field(description="Pairing steps (open the pairing window on the device, keep it close).")
-
-
-class ScanRequest(ContractModel):
-    duration_s: int = Field(default=10, ge=1, le=30)
-
-
-class DeviceRegistration(ContractModel):
-    candidate_id: str = Field(pattern=r"^cnd_[0-9a-z]{20,40}$")
-    display_name: str | None = Field(default=None, max_length=64)
-
-
-class DeviceUpdate(ContractModel):
-    display_name: str | None = Field(max_length=64)
-
-
-class ConnectionAttempt(ContractModel):
-    device_id: DeviceId
-    accepted: bool
-    state: str
-    reason: str | None = Field(description="Why the attempt was not started (revoked, incompatible, busy).")
-
-
-class CapabilityView(ContractModel):
-    """Capabilities as assessed by the gateway policy. ``negotiated`` is always false in protocol v1.1."""
-
-    device_id: DeviceId
-    negotiated: Literal[False]
-    declared: list[str]
-    supported_by_gateway: dict[str, Literal["mandatory", "optional", "state_command", "not_supported", "provenance"]]
-    refused: list[str]
-    record_types: list[Literal["inference", "device_status", "event", "comm_diag", "cmd_response"]]
-    assessed_at: UtcTimestamp | None
 
 
 class RecordChange(ContractModel):
@@ -158,12 +106,6 @@ class DeletionCreate(ContractModel):
     confirm: Literal[True] = Field(description="Explicit confirmation; deletion cannot be undone.")
 
 
-class FeatureAvailability(ContractModel):
-    feature: str = Field(pattern=r"^[a-z_.]+$")
-    status: Literal["available", "requires_backend", "requires_firmware", "requires_physical_verification", "roadmap"]
-    detail: str
-
-
 class SimulatorScenario(ContractModel):
     scenario: str = Field(pattern=r"^[a-z_]+$")
     description: str
@@ -187,11 +129,14 @@ class SimulatorRunCreate(ContractModel):
 # ------------------------------------------------------------------------------------------------- operations
 Cursor = Annotated[str | None, Query(pattern=r"^[A-Za-z0-9_-]{16,128}$", description="Opaque page cursor.")]
 Limit = Annotated[int, Query(ge=1, le=500, description="Page size.")]
-DevicePath = Annotated[str, Path(pattern=r"^dev_[0-9a-z]{20,40}$")]
 SessionPath = Annotated[str, Path(pattern=r"^ses_[0-9a-z]{20,40}$")]
 IdempotencyKey = Annotated[
     str | None,
-    Header(alias="Idempotency-Key", pattern=r"^[A-Za-z0-9_-]{16,64}$", description="Replays return the first result."),
+    Header(
+        alias="Idempotency-Key",
+        pattern=r"^[A-Za-z0-9_-]{16,64}$",
+        description="Replays answer the first status with the current representation.",
+    ),
 ]
 
 COMMON_ERRORS: dict[int | str, dict[str, Any]] = {
@@ -269,89 +214,8 @@ def build_planned_app() -> FastAPI:  # noqa: PLR0915 - one declaration per plann
             operation_id=endpoint.__name__,
         )
 
-    # --- identity and system (GET /identity and POST /realtime/tickets are served: implemented-v1.json)
-    async def list_feature_availability() -> list[FeatureAvailability]:
-        """Which product features this deployment supports (supported-feature matrix)."""
-        _not_implemented()
-
-    op("GET", "/features", list_feature_availability, tag="identity", response=list[FeatureAvailability],
-       milestone=APPLICATION)  # fmt: skip
-
-    # --- discovery and onboarding
-    async def get_discovery() -> DiscoveryState:
-        """Current BLE scan state, candidates and pairing guidance."""
-        _not_implemented()
-
-    async def start_scan(body: ScanRequest) -> DiscoveryState:
-        """Start a bounded BLE scan for AURALIS advertisers."""
-        _not_implemented()
-
-    async def register_device(body: DeviceRegistration, idempotency_key: IdempotencyKey = None) -> RegisteredDevice:
-        """Register a discovered device and start its first connection (pairing happens at OS level)."""
-        _not_implemented()
-
-    op("GET", "/discovery", get_discovery, tag="onboarding", response=DiscoveryState, milestone=GATEWAY)
-    op("POST", "/discovery/scans", start_scan, tag="onboarding", response=DiscoveryState, milestone=GATEWAY,
-       scope="write", code=202, errors=(409,))  # fmt: skip
-    op("POST", "/devices", register_device, tag="onboarding", response=RegisteredDevice, milestone=GATEWAY,
-       scope="write", code=201, errors=(409,))  # fmt: skip
-
-    # --- devices
-    async def list_devices(cursor: Cursor = None, limit: Limit = 50) -> Page[RegisteredDevice]:
-        """Registered devices, most recently seen first."""
-        _not_implemented()
-
-    async def get_device(device_id: DevicePath) -> RegisteredDevice:
-        """One registered device."""
-        _not_implemented()
-
-    async def update_device(device_id: DevicePath, body: DeviceUpdate) -> RegisteredDevice:
-        """Change the display name of a device."""
-        _not_implemented()
-
-    async def revoke_device(device_id: DevicePath, idempotency_key: IdempotencyKey = None) -> RegisteredDevice:
-        """Revoke a device: the gateway refuses its connections; its records stay until deleted."""
-        _not_implemented()
-
-    async def request_connection(device_id: DevicePath) -> ConnectionAttempt:
-        """Ask the gateway to connect (or reconnect) now, within the reconnect policy."""
-        _not_implemented()
-
-    async def get_device_health(device_id: DevicePath) -> DeviceHealth:
-        """Connection, freshness, latest status, battery (uncalibrated), faults and compatibility."""
-        _not_implemented()
-
-    async def get_device_capabilities(device_id: DevicePath) -> CapabilityView:
-        """Declared capabilities as classified by the gateway policy (not negotiated)."""
-        _not_implemented()
-
-    async def get_device_compatibility(device_id: DevicePath) -> CompatibilityReport:
-        """Latest compatibility assessment with every finding."""
-        _not_implemented()
-
-    async def get_live_snapshot(device_id: DevicePath) -> LiveSnapshot:
-        """Latest inference and status with freshness (the REST twin of the WebSocket snapshot)."""
-        _not_implemented()
-
-    dev_errors = (404,)
-    op("GET", "/devices", list_devices, tag="devices", response=Page[RegisteredDevice], milestone=GATEWAY)
-    op("GET", "/devices/{device_id}", get_device, tag="devices", response=RegisteredDevice, milestone=GATEWAY,
-       errors=dev_errors)  # fmt: skip
-    op("PATCH", "/devices/{device_id}", update_device, tag="devices", response=RegisteredDevice, milestone=GATEWAY,
-       scope="write", errors=dev_errors)  # fmt: skip
-    op("POST", "/devices/{device_id}/revocation", revoke_device, tag="devices", response=RegisteredDevice,
-       milestone=SECURITY, scope="admin", errors=dev_errors)  # fmt: skip
-    op("POST", "/devices/{device_id}/connection-attempts", request_connection, tag="devices",
-       response=ConnectionAttempt, milestone=GATEWAY, scope="write", code=202, errors=(404, 409),
-       idempotent=False)  # fmt: skip
-    op("GET", "/devices/{device_id}/status", get_device_health, tag="devices", response=DeviceHealth,
-       milestone=GATEWAY, errors=dev_errors)  # fmt: skip
-    op("GET", "/devices/{device_id}/capabilities", get_device_capabilities, tag="devices", response=CapabilityView,
-       milestone=GATEWAY, errors=dev_errors)  # fmt: skip
-    op("GET", "/devices/{device_id}/compatibility", get_device_compatibility, tag="devices",
-       response=CompatibilityReport, milestone=GATEWAY, errors=dev_errors)  # fmt: skip
-    op("GET", "/devices/{device_id}/live", get_live_snapshot, tag="live", response=LiveSnapshot, milestone=APPLICATION,
-       errors=dev_errors)  # fmt: skip
+    # --- served elsewhere: identity, real-time tickets and authentication (api/auth.py); features, discovery,
+    # onboarding, devices and the live snapshot (api/devices.py). See implemented-v1.json.
 
     # --- recording sessions and history
     async def list_sessions(

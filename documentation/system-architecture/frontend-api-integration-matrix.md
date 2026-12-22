@@ -4,8 +4,9 @@
 |---|---|
 | audience | the frontend developer of the companion application (desktop and mobile web) |
 | current frontend code | none (`software/dashboard/` and `software/mobile-app/` hold placeholders only) |
-| contracts | REST: `software/backend/contracts/openapi/planned-v1.json`; realtime: `contracts/asyncapi/realtime-v1.json`; schemas: `contracts/schemas/`; examples: `contracts/examples/`; errors: `contracts/catalogue/error-codes.json` |
+| contracts | REST: `software/backend/contracts/openapi/implemented-v1.json` (served) and `planned-v1.json` (design); realtime: `contracts/asyncapi/realtime-v1.json`; schemas: `contracts/schemas/`; examples: `contracts/examples/`; errors: `contracts/catalogue/error-codes.json` |
 | authentication | [frontend-authentication-integration.md](frontend-authentication-integration.md): enrolment, credential handling, refresh, errors, WebSocket tickets, development topology (served since 20 Dec 2026) |
+| devices and live telemetry | [frontend-device-integration.md](frontend-device-integration.md): feature availability, discovery, registration, connection requests, device list and detail, health, capabilities, compatibility, live snapshot, revocation, idempotency (served since 21 Dec 2026) |
 | explanations | [application-api-contract.md](application-api-contract.md), [realtime-event-contract.md](realtime-event-contract.md), [backend-data-contracts.md](backend-data-contracts.md), [offline-synchronization-architecture.md](offline-synchronization-architecture.md) |
 
 **The backend owns** BLE decoding, compatibility enforcement, persistence, scientific logic, analytics,
@@ -26,7 +27,7 @@ vibration alert and the application's notifications are different things (sectio
 | class | meaning |
 |---|---|
 | **P4** | supported by current P4 contracts (the as-built P4 perfboard, BLE protocol 1.3): the device provides the data and the contract defines it |
-| **BE** | requires backend implementation (every planned operation; only health and the authentication operations are served) |
+| **BE** | requires backend implementation (every planned operation; health, the authentication operations and the thirteen device and live-snapshot operations are served) |
 | **FE** | frontend-only implementation |
 | **FW** | requires an additional firmware capability (not available on P4) |
 | **PV** | requires physical verification on hardware before it can be relied on |
@@ -48,14 +49,14 @@ milestone, and the verification that must pass before the feature counts as done
 
 | feature | class | operations | data fields | realtime | scope | loading / empty | errors / recovery | offline / stale | sim | firmware dependency | milestone | verification |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| device discovery | P4 · BE · PV | `start_scan`, `get_discovery` | `DiscoveryState.scanning`, `scan_ends_at`, `candidates[]`, `adapter`, `guidance` | - (poll `get_discovery` every 1 s while scanning) | write (scan), read | scanning spinner until `scan_ends_at`; empty list = "no AURALIS device found" + guidance | `adapter` = `unavailable`/`off` → show OS Bluetooth guidance; 409 scan already running → keep polling | discovery needs the gateway; show offline | S01 | advertising with the AURALIS service UUID (exists) | GW | bleak adapter test on hardware (PHY); simulated discovery test |
-| supported-device identification | P4 · BE | `get_discovery` | `DiscoveredCandidate.service_uuid_present`, `advertised_name`, `already_registered_device_id`, `rssi_dbm` | - | read | - | a candidate without the service is listed as unsupported, not hidden | - | S01, S03 | none | GW | candidate classification unit test |
+| device discovery | P4 · BE (served 21 Dec 2026) · PV | `start_scan` (202), `get_discovery` | `DiscoveryState.scanning`, `scan_ends_at`, `candidates[]`, `adapter` (`available`/`unavailable`/`permission_denied`), `guidance` | - (poll `get_discovery` every 1 s while scanning) | write (scan), read | scanning spinner until `scanning = false`; empty list = "no AURALIS device found" + guidance | 409 `conflict`: a scan is already running (keep polling) or no Bluetooth transport (`adapter = unavailable`: physical BLE is not authorised in this release) → show guidance | candidates expire 120 s after their scan ends; a new scan replaces them | S01 | advertising with the AURALIS name (exists) | GW | `test_device_api.py` (simulated transport); bleak adapter test on hardware (PHY) |
+| supported-device identification | P4 · BE (served) | `get_discovery` | `DiscoveredCandidate.advertised_name` (always `Auralis`), `service_uuid_present`, `already_registered_device_id`, `reauthorisation_required` (true: offer "Register again"; only for accessible registrations), `rssi_dbm` (nullable) | - | read | - | only AURALIS advertisers are listed (the contract's `advertised_name` admits no other value); other advertisers are counted by the backend, not listed; compatibility is decided after connection (`get_device_compatibility`) | - | S01, S03 | none | GW | `test_device_api.py`, `test_device_units.py` |
 | compatibility status | P4 · BE | `get_device_compatibility` | `CompatibilityReport.verdict`, `findings[]` (code, severity, detail), `hardware_line`, `data_origin`, `negotiated: false`, `physical_verification` | `compatibility_assessed` | read | "checking" while `connection_state = compatibility_checking` | `incompatible`: show each finding with plain text per code (table in ble-session-compatibility.md section 4) and no retry button | last report shown with its time | S03, S19 | DEVICE_INFO (exists) | GW | gate tests (done, host); finding-to-text table review |
 | pairing guidance | P4 · FE · PV | `get_discovery` (`guidance`), `get_device_compatibility` | `guidance` strings; finding `inconsistent_security_declaration` | `connection_state_changed` | read | static steps: keep the wearable close; the OS shows the pairing dialog; no PIN (Just Works) | pairing failure (S02) → reason, retry from scan | - | S02 | bonding window on the device (exists) | FE, PHY | usability check with the real OS dialog (PHY) |
-| connection progress | P4 · BE | `request_connection`, `get_device_health` | `connection_state` (9 states) | `connection_state_changed` | write (connect) | map states to steps: connecting → checking → ready → streaming | `ConnectionAttempt.accepted = false` + `reason` | stale state after 2 heartbeats lost → "reconnecting to gateway" | S01, S15, S16 | none | GW | state-sequence test with the simulator |
+| connection progress | P4 · BE (served) | `request_connection` (202), `get_device`, `get_device_health` | `connection_state` (9 states); `ConnectionAttempt.accepted`, `state`, `reason` (`busy`, `reconnect_scheduled`, `cooldown`) | `connection_state_changed` (planned) | write (connect) | map states to steps: connecting → checking → ready → streaming; poll `get_device` until the stream is not served | `accepted = false` is not an error: the gateway is already connecting, its reconnect policy is running, or a request was made in the last 5 s; 409 `device_revoked`; 409 `conflict` (no transport, gateway at its device limit) | - | S01, S15, S16 | none | GW | `test_device_api.py` |
 | connection failure reasons | P4 · BE | `get_device_compatibility`, `get_device_health` | `findings[]`, `ConnectionStateChanged.reason`, fault reasons | `connection_state_changed`, `compatibility_assessed` | read | - | one message per stable code; unknown codes shown generically | - | S02, S03, S19 | none | GW | every `Finding` and `FaultReason` has UI text (review) |
 | recovery and reconnection | P4 · BE · PV | `request_connection` | `connection_state = reconnecting`, attempt counter (planned field) | `connection_state_changed` | write | "reconnecting (attempt n of 8)" | after the last attempt: manual "connect" | offline: frontend shows "gateway unreachable" separately from "device disconnected" | S15, S16, S17 | none | GW, PHY | reconnect policy tests (done); physical reconnect benchmark (PHY) |
-| device registration and management | P4 · BE | `register_device`, `list_devices`, `get_device`, `update_device`, `revoke_device` | `RegisteredDevice.*` (`display_name`, `hardware_line`, `revoked`, `last_seen_at`) | - | write; admin (revoke) | empty list → onboarding | 409 already registered; 404; `device_revoked` | cached list with age | S01 | bonded identity (exists) | GW, SEC | registration idempotency test; revocation refuses connections |
+| device registration and management | P4 · BE (served 21 Dec 2026) | `register_device` (201 + `Location`), `list_devices`, `get_device`, `update_device`, `revoke_device` | `RegisteredDevice.*` (`display_name`, `hardware_line`, `revoked`, `last_seen_at`, `reauthorisation_required`: response-only presentation hint after a restore, false when revoked; the 409 refusal is enforced independently) | - | write; admin (revoke) | empty list → onboarding | 409 `conflict` (already registered, candidate expired, registry full); 409 `device_revoked`; 404 `device_not_found`; 422 `idempotency_key_reused`; 503 `service_unavailable` (storage disabled or unavailable) | cached list with age | S01 | bonded identity (exists) | GW, SEC | `test_device_api.py` (idempotency, revocation, restart), `test_device_reauthorisation_field.py` |
 
 ### 2.2 Device health
 
@@ -75,7 +76,7 @@ milestone, and the verification that must pass before the feature counts as done
 
 | feature | class | operations | data fields | realtime | scope | loading / empty | errors / recovery | offline / stale | sim | firmware dependency | milestone | verification |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| supported physiological features | P4 · BE | `list_feature_availability`, `get_device_capabilities` | `FeatureAvailability.feature`, `status`, `detail` | - | read | - | unsupported features are listed as unsupported, not hidden: no HRV, SpO2, raw PPG or finger EDA | - | S01 | none | APP | feature list matches the capability classes (test) |
+| supported physiological features | P4 · BE | `list_feature_availability`, `get_device_capabilities` | `FeatureAvailability.feature`, `status`, `detail` | - | read | - | unsupported features are listed as unsupported, not hidden: no HRV, blood oxygen saturation, raw PPG, finger EDA or battery voltage on P4 (`device.hrv`, `device.oxygen_saturation`, `device.raw_ppg_stream`, `device.finger_eda`, `device.battery_voltage`) | - | S01 | none | APP | feature list matches the capability classes (test) |
 | current inference | P4 · BE | `get_live_snapshot` | `inference.decision.window_alert`, `.smoothed_alert`, `inference.state`, `phase`, `alert.state` | `snapshot`, `inference_window` | read | before the first window: "warming up" / "calibrating" from `phase` | - | stale after 15 s: grey out, show age, never keep showing "current" | S05, S06 | INFERENCE (exists) | APP | stale transition test with the simulator |
 | inference validity | P4 · BE | `get_live_snapshot` | `inference.state` (`valid`/`withheld`/`not_ready`), `inference.reasons[]` | `inference_window` | read | - | withheld → reason text (18 codes), **not** "no stress" | - | S07, S08 | none | APP | withheld rendering review; reason text table |
 | signal-quality indicators | P4 · BE · PV | `get_live_snapshot` | `signal.ppg_quality`, `ppg_beats`, `ppg_rate_hz`, `eda_mean_us`, `eda_range_us`; `status.sensors.*` | `inference_window`, `device_status` | read | nulls shown as "not available" | - | stale | S08 | none | APP, PHY | thresholds for "good contact" need physical data (PHY) |
@@ -178,8 +179,8 @@ preferences do not change it.
 
 | class | features | which |
 |---|---|---|
-| P4 contract exists | 65 | all of 2.1-2.9 except the offline cache contract, history recovery, display units and goals; plus four product-experience rows (trends, sync status, guided onboarding, explanations). **A designed contract only: of the 65, only the local identity lifecycle (authentication, 20 Dec 2026) is served, and none is physically verified** |
-| needs backend implementation (BE) | 63 | every feature that calls an operation: **only `/health/*` and the authentication operations are served** |
+| P4 contract exists | 65 | all of 2.1-2.9 except the offline cache contract, history recovery, display units and goals; plus four product-experience rows (trends, sync status, guided onboarding, explanations). **A designed contract only: of the 65, the local identity lifecycle (authentication, 20 Dec 2026) and the device onboarding, management, health and live-snapshot rows (21 Dec 2026, over a simulated transport) are served, and none is physically verified** |
+| needs backend implementation (BE) | 63 | every feature that calls an operation: **served are `/health/*`, the authentication operations and the thirteen device and live-snapshot operations; the other 29 are planned** |
 | frontend-only (FE alone) | 7 | offline cache contract, user-defined goals, glanceable, responsive, accessible, explicit offline, premium visual |
 | frontend work as part of a mixed class | 6 | pairing guidance, plain-language explanations, recovery guidance, last sync time, display units, guided onboarding |
 | needs physical verification (PV) | 7 | discovery, pairing guidance, reconnection, battery information, signal-quality indicators, battery notifications, wearable alert behaviour |
@@ -278,13 +279,14 @@ The gate tests use the same building blocks.
 | TypeScript generation instructions | **available** (below); generated types not committed | this section |
 | example request and response payloads | **available** (synthetic) | `contracts/examples/rest/`, index `contracts/examples/index.json` |
 | example real-time payloads | **available** (synthetic) | `contracts/examples/realtime/` |
+| device and live-snapshot instructions | **available** (implemented 21 Dec 2026) | [frontend-device-integration.md](frontend-device-integration.md) |
 | authentication instructions | **available** (implemented 20 Dec 2026) | [frontend-authentication-integration.md](frontend-authentication-integration.md); [application-api-contract.md](application-api-contract.md) section 1.1 |
 | error-code catalogue | **available** | `contracts/catalogue/error-codes.json` |
 | frontend state-mapping guide | **available** | section 3 |
 | offline and sync behaviour | **available** (design) | [offline-synchronization-architecture.md](offline-synchronization-architecture.md) |
 | simulator start-up commands | design | section 4 |
 | backend start-up instructions | **available** | `software/backend/README.md` |
-| supported-feature matrix | **available** (design); served as `list_feature_availability` later | section 2 |
+| supported-feature matrix | **available**; served as `list_feature_availability` (21 Dec 2026) | section 2; [frontend-device-integration.md](frontend-device-integration.md) section 3 |
 | end-to-end integration examples | planned (with the simulator) | - |
 | performance and security constraints | **available** | backend-architecture.md section 7; threat model |
 
@@ -296,8 +298,8 @@ npx json2ts -i software/backend/contracts/schemas/ -o src/api/records/     # jso
 ```
 
 Regenerate after every `export-contracts` change. The `x-implementation-status` field of each operation tells the
-client whether it can be called. Generate the authentication types from `implemented-v1.json`, which holds the
-served operations (`planned-v1.json` no longer lists `get_local_identity` and `create_realtime_ticket`).
+client whether it can be called. Generate the types of served operations from `implemented-v1.json`, which holds
+them (`planned-v1.json` no longer lists the authentication, identity, ticket, device and live-snapshot operations).
 
 **Constraints the frontend must respect:** request bodies ≤ 64 KiB; at most 4 WebSocket connections and 8 devices
 per subscription; page size ≤ 500; tokens never in URLs or logs; `Cache-Control: no-store` honoured (no service

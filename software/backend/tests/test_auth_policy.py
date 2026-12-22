@@ -23,6 +23,20 @@ IMPLEMENTED = {
     "revoke_auth_client",
     "get_local_identity",
     "create_realtime_ticket",
+    # device management and live telemetry
+    "list_feature_availability",
+    "get_discovery",
+    "start_scan",
+    "register_device",
+    "list_devices",
+    "get_device",
+    "update_device",
+    "revoke_device",
+    "request_connection",
+    "get_device_health",
+    "get_device_capabilities",
+    "get_device_compatibility",
+    "get_live_snapshot",
 }
 
 
@@ -41,7 +55,7 @@ def principal(*scopes: Scope, access: P.ResourceAccess = P.LOCAL_OPERATOR_ACCESS
 
 def test_the_matrix_covers_the_planned_contract_exactly_with_its_scopes():
     planned = planned_operations()
-    assert len(planned) == 42
+    assert len(planned) == 29  # 42 before the thirteen device operations were implemented
     matrix_planned = {k: v for k, v in P.OPERATION_POLICIES.items() if v.status == "planned"}
     assert set(matrix_planned) == set(planned)
     for op_id, (method, path, scope) in planned.items():

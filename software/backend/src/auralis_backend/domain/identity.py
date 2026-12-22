@@ -101,3 +101,11 @@ class RegisteredDevice(ContractModel):
     registered_at: UtcTimestamp
     last_seen_at: UtcTimestamp | None = Field(description="Last record admitted from the device; null if none.")
     revoked: bool
+    reauthorisation_required: bool = Field(
+        description=(
+            "True when a backup restore brought this registration back and the device must be scanned and registered "
+            "again before it may connect; false otherwise, including for a revoked device (revoked stays "
+            "authoritative). Response-only presentation hint: the backend enforces eligibility independently and the "
+            "value never implies verified pairing or hardware compatibility."
+        )
+    )

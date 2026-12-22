@@ -79,6 +79,15 @@ devices = Table(
     #: The last compatible DEVICE_INFO (JSON), restored into the gate so a same-boot identity conflict is still refused
     #: after a gateway restart.
     Column("last_identity_json", Text, nullable=True),
+    #: User-chosen label (personal data; application API). Null: no name. Added by 0003_device_management.
+    Column("display_name", String(64), nullable=True),
+    #: When the device was revoked through the application API; null while it is not. A revoked device keeps its
+    #: records; the gateway refuses its connections. Added by 0003_device_management.
+    Column("revoked_at", String(40), nullable=True),
+    #: Set when a backup restore brought the registration back: its trust as of now cannot be established (the device
+    #: may have been revoked after the backup was written), so it is not connected until an operator registers it
+    #: again (``register_device`` for the same peer), which clears this. Null: trusted. Added by 0003_device_management.
+    Column("reauthorisation_required_at", String(40), nullable=True),
     UniqueConstraint("transport_kind", "peer_ref"),
     CheckConstraint("transport_kind IN ('physical_ble', 'simulated')", name="transport_kind"),
 )
@@ -314,5 +323,29 @@ auth_refresh_tokens = Table(
     Index("ix_auth_refresh_tokens_one_current", "client_pk", unique=True, sqlite_where=text("state = 'current'")),
 )
 
+#: Outcomes of state-changing application requests that carried an ``Idempotency-Key`` (application-api-contract.md,
+#: "idempotency"): scoped by client, operation and the key's SHA-256 (the key itself is never stored), with the
+#: digest of the request it answered. Only successful outcomes are recorded, in the transaction of the change they
+#: describe; no response body is kept (a replay answers with the resource's current representation). Rows expire
+#: after the replay window and are deleted by the cleanup task.
+idempotency_records = Table(
+    "idempotency_records",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("client_id", String(48), nullable=False),
+    Column("operation_id", String(64), nullable=False),
+    Column("key_digest", String(64), nullable=False),
+    Column("request_digest", String(64), nullable=False),
+    Column("resource_id", String(48), nullable=False),
+    Column("status_code", Integer, nullable=False),
+    Column("created_at", String(40), nullable=False),
+    Column("expires_at", String(40), nullable=False),
+    UniqueConstraint("client_id", "operation_id", "key_digest"),
+    CheckConstraint("length(key_digest) = 64", name="key_digest"),
+    CheckConstraint("length(request_digest) = 64", name="request_digest"),
+    CheckConstraint("status_code >= 200 AND status_code < 300", name="status_code"),
+    Index(None, "expires_at"),
+)
+
 #: The schema revision this code writes (Alembic head).
-SCHEMA_REVISION: Final = "0002_authentication"
+SCHEMA_REVISION: Final = "0003_device_management"

@@ -104,8 +104,11 @@ ignore = [
 # assert is the pytest idiom; magic values are the test data
 "tests/**" = ["S101", "PLR2004", "S105", "S106", "S311"]  # S311: seeded generators make tests deterministic
 "tools/**" = ["S603", "T201"]
-# The synthetic demonstration states its scenario expectations inline, as the tests do.
+# The synthetic demonstrations state their scenario expectations inline, as the tests do.
 "tools/synthetic_pipeline_demo.py" = ["PLR2004"]
+"tools/device_api_demo.py" = ["PLR2004"]
+# The benchmark verdicts compare with the documented bounds inline, one rule per threshold.
+"tools/device_api_benchmark.py" = ["PLR2004"]
 # Contract checklists: one branch per documented rule, in the documented order, each covered by its own test.
 # Splitting them would scatter the rule list the contract documents enumerate.
 "src/auralis_backend/ble/compatibility.py" = ["PLR0911", "PLR0912", "PLR0915"]
@@ -129,7 +132,7 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 # the synthetic wearable used by tools/ is test support (tests/, not on the mypy path)
-module = ["_synthetic", "_wire", "_harness", "_store"]
+module = ["_synthetic", "_wire", "_harness", "_store", "_devices", "_auth"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

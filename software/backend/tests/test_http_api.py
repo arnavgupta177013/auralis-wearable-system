@@ -41,19 +41,20 @@ def test_liveness(client):
 
 
 def test_readiness_lists_planned_components_as_not_implemented(client):
-    """Authentication is implemented (required, volatile while storage is disabled); the other planned components
-    stay not_implemented."""
+    """Authentication is implemented (required, volatile while storage is disabled); device management is reported
+    and never required (disabled without storage); the other planned components stay not_implemented."""
     r = client.get("/health/ready")
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "ready"
-    assert body["application_api"] == "not_available"
+    assert body["application_api"] == "partial"
     states = {c["name"]: c for c in body["components"]}
     assert states["configuration"]["status"] == "ready"
     assert states["ble_compatibility_policy"]["status"] == "ready"
     for name in ("application_api", "realtime_events", "simulator"):
         assert states[name]["status"] == "not_implemented"
         assert states[name]["required"] is False
+    assert (states["device_management"]["status"], states["device_management"]["required"]) == ("disabled", False)
     assert (states["authentication"]["status"], states["authentication"]["required"]) == ("ready", True)
     assert states["authentication"]["state"] == "volatile"
     # Implemented, but off by default: storage is not enabled, physical collection is not authorised.

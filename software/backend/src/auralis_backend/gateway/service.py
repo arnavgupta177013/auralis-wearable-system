@@ -83,6 +83,9 @@ GATEWAY_COUNTERS: Final = (
     "envelopes_submitted",
     "envelopes_unsubmitted",
     "worker_failures",
+    "workers_cancelled",
+    "withdrawals_unfinished",
+    "devices_refused_stopping",
     *(f"rejected_{r.value}" for r in RejectionReason),
 )
 
@@ -148,7 +151,7 @@ class _Handoff:
         self,
         loop: asyncio.AbstractEventLoop,
         capacity: int,
-        deliver: Callable[[int, bytes], None],
+        deliver: Callable[[int, bytes, float], None],
         on_overflow: Callable[[int, int], None],
         on_closed: Callable[[], None],
     ) -> None:
@@ -158,15 +161,15 @@ class _Handoff:
         self._on_overflow = on_overflow
         self._on_closed = on_closed
         self._lock = threading.Lock()
-        self._items: deque[tuple[int, bytes]] = deque()
+        self._items: deque[tuple[int, bytes, float]] = deque()
         self._dropped: dict[int, int] = {}
         self._scheduled = False
 
-    def put(self, token: int, data: bytes) -> None:
-        """Any thread."""
+    def put(self, token: int, data: bytes, arrived: float) -> None:
+        """Any thread. ``arrived``: the gateway's monotonic instant at which the transport delivered ``data``."""
         with self._lock:
             if len(self._items) < self._capacity:
-                self._items.append((token, data))
+                self._items.append((token, data, arrived))
             else:
                 self._dropped[token] = self._dropped.get(token, 0) + 1
             if self._scheduled:
@@ -198,8 +201,8 @@ class _Handoff:
         with self._lock:
             items, self._items = self._items, deque()
             dropped, self._dropped = self._dropped, {}
-        for token, data in items:
-            self._deliver(token, data)
+        for token, data, arrived in items:
+            self._deliver(token, data, arrived)
         for token, n in dropped.items():
             self._on_overflow(token, n)
 
@@ -221,11 +224,15 @@ class DeviceWorker:
         self.attempt = 0
         self.last_cause: str | None = None
         self.finished_reason: str | None = None
-        self._queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=gw.config.notification_queue_capacity)
+        #: (notification, monotonic arrival instant on the gateway's clock).
+        self._queue: asyncio.Queue[tuple[bytes, float]] = asyncio.Queue(maxsize=gw.config.notification_queue_capacity)
         self._handoff = _Handoff(
             gw.loop, gw.config.notification_queue_capacity, self._offer, self._dropped, self._after_close
         )
         self._overflowed = False
+        #: Monotonic arrival of the first input fed while the gate may hold records (compatibility checking): a
+        #: record the gate releases later was received no later than this. None when nothing can be held.
+        self._held_since: float | None = None
         self._link_lost = asyncio.Event()
         self._has_data = asyncio.Event()
         self.stop_event = asyncio.Event()
@@ -236,21 +243,22 @@ class DeviceWorker:
     # ------------------------------------------------------------------------------- callbacks
     def _notification_sink(self, token: int) -> Callable[[bytes], None]:
         def sink(data: bytes) -> None:
+            arrived = self.gw.monotonic()  # the receipt instant, before any queueing in the gateway
             if threading.get_ident() == self.gw.loop_thread:
                 self._handoff.drain()  # anything a foreign thread handed over first: order is kept
-                self._offer(token, data)
+                self._offer(token, data, arrived)
             else:
-                self._handoff.put(token, data)
+                self._handoff.put(token, data, arrived)
 
         return sink
 
-    def _offer(self, token: int, data: bytes) -> None:
+    def _offer(self, token: int, data: bytes, arrived: float) -> None:
         if token != self.epoch:
             self.gw.counters.add("stale_callbacks")
             return
         self.gw.counters.add("notifications_received")
         try:
-            self._queue.put_nowait(data)
+            self._queue.put_nowait((data, arrived))
             self._has_data.set()
         except asyncio.QueueFull:
             self._overflow()
@@ -311,9 +319,34 @@ class DeviceWorker:
             return report.data_origin
         return DataOrigin.SIMULATED if self.ref.transport_kind is TransportKind.SIMULATED else DataOrigin.DEVICE_LIVE
 
+    def _receipt(self, arrived: float) -> float:
+        """The receipt instant of what the gate admits for input that arrived at ``arrived``: never later than the
+        first input fed while the gate could hold records, because held records are released with later input."""
+        if self.link.state is ConnectionState.COMPATIBILITY_CHECKING and self._held_since is None:
+            self._held_since = arrived
+        return arrived if self._held_since is None else min(arrived, self._held_since)
+
+    def _gate_input_done(self) -> None:
+        """After a gate step: once nothing can be held any more, later records carry their own arrival."""
+        if self.link.state is not ConnectionState.COMPATIBILITY_CHECKING:
+            self._held_since = None
+
+    async def _feed(self, data: bytes, arrived: float) -> None:
+        received = self._receipt(arrived)
+        r = self.link.notification(data, self._now_ms())
+        self._gate_input_done()
+        await self._emit(r, received_mono=received)
+
     async def _emit(
-        self, r: GateResult, events: tuple[ConnectionEvent, ...] = (), extra_gaps: tuple[DataGap, ...] = ()
+        self,
+        r: GateResult,
+        events: tuple[ConnectionEvent, ...] = (),
+        extra_gaps: tuple[DataGap, ...] = (),
+        *,
+        received_mono: float | None = None,
     ) -> None:
+        """``received_mono``: the gateway's monotonic receipt instant of the records in ``r`` (process-local, never
+        stored); None when no trustworthy instant exists (a deadline step), which keeps their values stale."""
         c = self.gw.counters
         c.add("records_admitted", len(r.admitted))
         c.add("records_rejected", len(r.rejections))
@@ -336,6 +369,7 @@ class DeviceWorker:
             if identity is not None and report is not None and report.verdict == "compatible"
             else None,
             local_utc_offset_minutes=self.gw.config.local_utc_offset_minutes,
+            received_mono=received_mono,
         )
         try:
             await self.gw.ingestion.submit(env)
@@ -417,6 +451,7 @@ class DeviceWorker:
     async def _connected(self, conn: BleConnection, token: int) -> bool:
         cause = "link_lost"
         connection_id: str | None = None
+        self._held_since = None  # a new connection holds nothing yet
         try:
             try:
                 gatt = await self._bounded(conn.gatt_profile(), self.gw.config.transport_op_timeout_s)
@@ -436,9 +471,15 @@ class DeviceWorker:
                     self.gw.counters.add("info_read_failures")
                     cause = "info_read_failed"
                     return False
+                received = self._receipt(self.gw.monotonic())
                 r = self.link.info_characteristic(raw, self._now_ms())
+                self._gate_input_done()
+            else:
+                received = None
             report = self.link.compatibility
-            await self._emit(r, (self._event("assessed", connection_id, report=report),) if report else ())
+            await self._emit(
+                r, (self._event("assessed", connection_id, report=report),) if report else (), received_mono=received
+            )
             if self.link.state is ConnectionState.INCOMPATIBLE:
                 self.gw.counters.add("connections_incompatible")
                 log_event(_log, OperationalEvent.BLE_COMPATIBILITY_REJECTED, level=logging.WARNING, device=self.slot)
@@ -481,7 +522,7 @@ class DeviceWorker:
                 streaming_logged = True
                 log_event(_log, OperationalEvent.BLE_SESSION_STREAMING, device=self.slot)
             try:
-                data = self._queue.get_nowait()
+                data, arrived = self._queue.get_nowait()
             except asyncio.QueueEmpty:
                 now = self.gw.monotonic()
                 # A wait that ends without input is the deadline, whatever the clock reads: the event loop fires
@@ -491,7 +532,7 @@ class DeviceWorker:
                     next_tick = self.gw.monotonic() + interval
                     await self._emit(self.link.tick(self._now_ms()))
                 continue
-            await self._emit(self.link.notification(data, self._now_ms()))
+            await self._feed(data, arrived)
 
     async def _wait_for_input(self, timeout_s: float) -> bool:
         """Sleep until a notification, the end of the link, a stop request or the next deadline. True when
@@ -530,7 +571,7 @@ class DeviceWorker:
             self._drain()
         else:
             while not self._queue.empty():
-                await self._emit(self.link.notification(self._queue.get_nowait(), self._now_ms()))
+                await self._feed(*self._queue.get_nowait())
         r = self.link.disconnected(cause)
         self.last_cause = cause
         self.gw.counters.add("disconnects")
@@ -622,6 +663,20 @@ class GatewayService:
         if len(self.workers) >= self.config.max_devices:
             raise GatewayRefusedError("device_limit_reached", "the gateway manages the maximum number of devices")
         reg = await self.ingestion.call_writer(self.store.ensure_device, self.transport.kind, peer_ref)
+        if reg.revoked:
+            # Checked against the store itself (not a caller's cache): a revoked device is never connected again.
+            raise GatewayRefusedError("device_revoked", "the device is revoked")
+        if reg.reauthorisation_required:
+            # A registration a restore brought back is not connected until an operator registers the device again.
+            raise GatewayRefusedError("reauthorisation_required", "the device must be registered again after a restore")
+        if not self._running():
+            # stop() began while the registration was read: a worker started now would outlive the shutdown.
+            self.counters.add("devices_refused_stopping")
+            raise GatewayRefusedError("gateway_not_running", "the gateway is not running")
+        if peer_ref in self.workers:  # added by a concurrent caller while the registration was read
+            raise GatewayRefusedError("device_already_added", "the device is already managed")
+        if len(self.workers) >= self.config.max_devices:
+            raise GatewayRefusedError("device_limit_reached", "the gateway manages the maximum number of devices")
         link = DeviceLink(
             peer_ref, transport=self.transport.kind, policy=self.policy, limits=self.limits, utc_now=self.utc_now
         )
@@ -638,34 +693,72 @@ class GatewayService:
         worker._task = self.loop.create_task(worker.run(), name=f"auralis-gateway-{worker.slot}")
         return worker
 
-    async def remove_device(self, peer_ref: str, *, timeout_s: float = 10.0) -> None:
-        """Close the device's connection (cause ``device_removed``) and stop its worker."""
-        worker = self.workers.pop(peer_ref, None)
-        if worker is not None:
-            worker.request_stop("device_removed")
-            await self._join([worker], timeout_s)
+    async def remove_device(self, peer_ref: str, *, timeout_s: float = 10.0, cause: str = "device_removed") -> bool:
+        """Close the device's connection (recorded with ``cause``) and stop its worker. True when the worker ended
+        by itself within ``timeout_s`` (or there was none); False when it had to be cancelled or is still running.
 
-    @staticmethod
-    async def _join(workers: list[DeviceWorker], timeout_s: float) -> None:
-        tasks = [w._task for w in workers if w._task is not None and not w._task.done()]
-        if not tasks:
-            return
-        _, pending = await asyncio.wait(tasks, timeout=timeout_s)
+        The worker stays in ``workers`` until its task has ended, so an unfinished withdrawal remains visible (its
+        state, ``status()``, shutdown accounting) and a second worker for the same peer is refused meanwhile. It is
+        forgotten when its task ends, also when the caller is cancelled while waiting."""
+        worker = self.workers.get(peer_ref)
+        if worker is None:
+            return True
+        worker.request_stop(cause)
+        task = worker._task
+        if task is None or task.done():
+            self._forget(peer_ref, worker)
+            return True
+        task.add_done_callback(lambda _t: self._forget(peer_ref, worker))
+        unfinished = await self._join([worker], timeout_s)
+        if task.done():
+            self._forget(peer_ref, worker)
+        if unfinished:
+            self.counters.add("withdrawals_unfinished")
+        return not unfinished
+
+    def _running(self) -> bool:
+        return self.state is GatewayState.RUNNING
+
+    def _forget(self, peer_ref: str, worker: DeviceWorker) -> None:
+        if self.workers.get(peer_ref) is worker:
+            del self.workers[peer_ref]
+
+    async def _join(self, workers: list[DeviceWorker], timeout_s: float) -> list[DeviceWorker]:
+        """Wait for the workers' tasks; cancel those still running after ``timeout_s`` and wait once more, bounded.
+        Returns the workers that did not end by themselves (cancelled, or still running after the cancellation)."""
+        running = {w._task: w for w in workers if w._task is not None and not w._task.done()}
+        if not running:
+            return []
+        _, pending = await asyncio.wait(running, timeout=timeout_s)
         for t in pending:
             t.cancel()
         if pending:
+            self.counters.add("workers_cancelled", len(pending))
             await asyncio.wait(pending, timeout=timeout_s)
+        return [running[t] for t in pending]
 
-    async def stop(self, *, timeout_s: float = 10.0) -> None:
-        """Close every connection (recorded with cause ``gateway_shutdown``) and stop the workers."""
+    async def stop(self, *, timeout_s: float = 10.0) -> list[str]:
+        """Close every connection (recorded with cause ``gateway_shutdown``) and stop the workers. Returns the slots
+        of workers that did not end by themselves (cancelled, or still running): an empty list is a clean stop.
+        No device is added once the stop has begun."""
         if self.state is GatewayState.STOPPED:
-            return
+            return self._running_slots()
         self.state = GatewayState.STOPPING
         for w in self.workers.values():
             w.request_stop("gateway_shutdown")
-        await self._join(list(self.workers.values()), timeout_s)
+        unfinished = {w.slot for w in await self._join(list(self.workers.values()), timeout_s)}
+        unfinished.update(self._running_slots())
         self.state = GatewayState.STOPPED
-        log_event(_log, OperationalEvent.GATEWAY_STOPPED)
+        log_event(
+            _log,
+            OperationalEvent.GATEWAY_STOPPED,
+            logging.WARNING if unfinished else logging.INFO,
+            unfinished=sorted(unfinished),
+        )
+        return sorted(unfinished)
+
+    def _running_slots(self) -> list[str]:
+        return sorted(w.slot for w in self.workers.values() if w._task is not None and not w._task.done())
 
     def status(self) -> dict[str, Any]:
         return {

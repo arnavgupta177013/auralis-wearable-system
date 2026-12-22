@@ -21,6 +21,7 @@ from auralis_backend import cli_auth, cli_storage
 from auralis_backend.auth import repository as R
 from auralis_backend.persistence import migrate
 from auralis_backend.persistence.engine import writer_engine
+from auralis_backend.persistence.schema import SCHEMA_REVISION
 from auralis_backend.persistence.store import DB_NAME, StorageError, TelemetryStore
 from auralis_backend.security.keys import SecretKey
 from auralis_backend.services.telemetry import storage_config
@@ -111,11 +112,17 @@ SCHEMA_SQL = text("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE
 
 
 def downgrade_to_previous_schema(directory) -> list[tuple]:
-    """Turn a current database into exactly what the previous release wrote (0002 only adds tables). Returns the
-    resulting schema, read before anything reopens (and so re-migrates) the database."""
+    """Turn a current database into exactly what the release before authentication wrote (0001): undo the device
+    management revision (three added columns, one table) and then the authentication revision (tables only). Returns
+    the resulting schema, read before anything reopens (and so re-migrates) the database."""
     store = TelemetryStore(storage_config(auth_settings(directory)), PROTECTOR)
     store.open()
     with store.transaction() as conn:
+        conn.execute(text("DROP INDEX ix_idempotency_records_expires_at"))
+        conn.execute(text("DROP TABLE idempotency_records"))
+        conn.execute(text("ALTER TABLE devices DROP COLUMN reauthorisation_required_at"))
+        conn.execute(text("ALTER TABLE devices DROP COLUMN revoked_at"))
+        conn.execute(text("ALTER TABLE devices DROP COLUMN display_name"))
         conn.execute(text("DROP INDEX ix_auth_refresh_tokens_one_current"))
         conn.execute(text("DROP TABLE auth_refresh_tokens"))
         conn.execute(text("DROP TABLE auth_clients"))
@@ -143,17 +150,18 @@ def test_a_database_of_the_previous_schema_is_migrated_with_its_telemetry_intact
         assert auth_component(c)["status"] == "ready"
         enrol(c)
         store = c.app.state.runtime.telemetry.store
-        assert store.schema_revision() == "0002_authentication"
+        assert store.schema_revision() == SCHEMA_REVISION
     after = storage_cli(tmp_path, capsys, "storage-status")[1]
     assert after["records_by_origin"] == before["records_by_origin"]
     assert after["counters"] == before["counters"]
     assert any(b["reason"] == "before_migration" and b["schema_revision"] == "0001_initial" for b in after["backups"])
-    assert any("0001_initial -> 0002_authentication" in e["detail"] for e in after["recent_storage_events"])
+    assert any(f"0001_initial -> {SCHEMA_REVISION}" in e["detail"] for e in after["recent_storage_events"])
 
 
 def test_the_previous_schema_is_exactly_the_first_revision(tmp_path):
     """The downgrade helper reproduces the previous release's schema exactly (compared with a database migrated to
-    0001 only), so the migration test starts from a faithful copy; and 0002 only adds its own objects."""
+    0001 only), so the migration test starts from a faithful copy; 0002 only adds its own objects, and 0003 adds
+    its own table and index and two nullable columns of ``devices``."""
 
     populate(tmp_path)
     downgraded = downgrade_to_previous_schema(tmp_path)
@@ -170,10 +178,26 @@ def test_the_previous_schema_is_exactly_the_first_revision(tmp_path):
         head = [tuple(r) for r in conn.execute(SCHEMA_SQL).all()]
     engine.dispose()
     assert downgraded == fresh
-    assert set(head) - set(fresh) == {
-        r for r in head if r[1] in {"auth_clients", "auth_refresh_tokens", "ix_auth_refresh_tokens_one_current"}
+    added = {
+        "auth_clients",
+        "auth_refresh_tokens",
+        "ix_auth_refresh_tokens_one_current",
+        "idempotency_records",
+        "ix_idempotency_records_expires_at",
     }
-    assert set(fresh) <= set(head)
+    assert set(head) - set(fresh) == {r for r in head if r[1] in added | {"devices"}}
+    assert {r for r in fresh if r[1] != "devices"} <= set(head)
+    (devices_head,) = [r[2] for r in head if r[1] == "devices"]
+    (devices_fresh,) = [r[2] for r in fresh if r[1] == "devices"]
+    # SQLite records ADD COLUMN by appending the column definitions to the stored CREATE statement
+    added_columns = (
+        ", display_name VARCHAR(64)",
+        ", revoked_at VARCHAR(40)",
+        ", reauthorisation_required_at VARCHAR(40)",
+    )
+    for column in added_columns:
+        devices_head = devices_head.replace(column, "")
+    assert devices_head == devices_fresh
 
 
 def test_an_interrupted_migration_leaves_the_previous_schema_and_can_be_repeated(tmp_path, monkeypatch, capsys):
@@ -192,7 +216,7 @@ def test_an_interrupted_migration_leaves_the_previous_schema_and_can_be_repeated
         store.open()
     monkeypatch.setattr(Operations, "execute", real)
     status = storage_cli(tmp_path, capsys, "storage-status")[1]  # opening again completes the migration
-    assert status["schema_revision"] == "0002_authentication"
+    assert status["schema_revision"] == SCHEMA_REVISION
     assert status["records_by_origin"]["simulated"] == {"session_start": 1, "inference": 3}
 
 

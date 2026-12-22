@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from types import SimpleNamespace
 
 from auralis_backend.gateway.service import GATEWAY_COUNTERS, DeviceWorker, GatewayConfig
@@ -26,6 +27,7 @@ def _worker(loop: asyncio.AbstractEventLoop) -> DeviceWorker:
         loop_thread=threading.get_ident(),
         config=GatewayConfig(notification_queue_capacity=CAPACITY),
         counters=Counters(GATEWAY_COUNTERS),
+        monotonic=time.monotonic,
     )
     w = DeviceWorker(gw, "device-1", "peer", None, None)  # type: ignore[arg-type]
     w.epoch = 1
@@ -41,7 +43,7 @@ def _from_thread(fn, items) -> None:
 def _queued(w: DeviceWorker) -> list[bytes]:
     out = []
     while not w._queue.empty():
-        out.append(w._queue.get_nowait())
+        out.append(w._queue.get_nowait()[0])  # (notification, arrival instant)
     return out
 
 
