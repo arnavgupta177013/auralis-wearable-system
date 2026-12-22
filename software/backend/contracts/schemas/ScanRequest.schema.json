@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "duration_s": {
+      "default": 10,
+      "maximum": 30,
+      "minimum": 1,
+      "title": "Duration S",
+      "type": "integer"
+    }
+  },
+  "title": "ScanRequest",
+  "type": "object"
+}

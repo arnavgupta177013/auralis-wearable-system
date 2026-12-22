@@ -130,6 +130,22 @@ class OperationalEvent(StrEnum):
     AUTH_REVOCATION_PENDING = "auth.revocation_pending"
     AUTH_CLEANUP = "auth.cleanup"
     AUTH_OVERLOADED = "auth.overloaded"
+    DEVICE_SCAN_STARTED = "device.scan_started"
+    DEVICE_SCAN_COMPLETED = "device.scan_completed"
+    DEVICE_SCAN_FAILED = "device.scan_failed"
+    DEVICE_CANDIDATES_EXPIRED = "device.candidates_expired"
+    DEVICE_REGISTERED = "device.registered"
+    DEVICE_REGISTRATION_REFUSED = "device.registration_refused"
+    DEVICE_UPDATED = "device.updated"
+    DEVICE_REVOKED = "device.revoked"
+    DEVICE_CONNECTION_REQUESTED = "device.connection_requested"
+    DEVICE_CONNECTION_REFUSED = "device.connection_refused"
+    DEVICE_ACCESS_DENIED = "device.access_denied"
+    DEVICE_PERSISTENCE_FAILED = "device.persistence_failed"
+    DEVICE_SERVICE_STOPPED = "device.service_stopped"
+    IDEMPOTENCY_REPLAYED = "idempotency.replayed"
+    IDEMPOTENCY_KEY_REUSED = "idempotency.key_reused"
+    IDEMPOTENCY_CLEANUP = "idempotency.cleanup"
 
 
 def _redact_value(key: str, value: Any) -> Any:

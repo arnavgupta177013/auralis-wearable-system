@@ -561,7 +561,7 @@ def test_a_wait_with_input_already_queued_returns_at_once(tmp_path):
         async with Rig(tmp_path / "s") as r:
             r.t.add("syn-1", connect_hang=True)
             w = await r.gw.add_device("syn-1")
-            w._queue.put_nowait(b"\x00")
+            w._queue.put_nowait((b"\x00", 0.0))  # (notification, arrival instant)
             assert await asyncio.wait_for(w._wait_for_input(10.0), 1.0)
             w._drain()
 

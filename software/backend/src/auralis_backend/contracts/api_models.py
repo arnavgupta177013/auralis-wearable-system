@@ -71,6 +71,12 @@ EMITTED_ERROR_CODES = frozenset(
         ErrorCode.RATE_LIMITED,
         ErrorCode.CONFLICT,
         ErrorCode.SERVICE_UNAVAILABLE,
+        # device management and live telemetry
+        ErrorCode.IDEMPOTENCY_KEY_REUSED,
+        ErrorCode.CURSOR_INVALID,
+        ErrorCode.CURSOR_EXPIRED,
+        ErrorCode.DEVICE_NOT_FOUND,
+        ErrorCode.DEVICE_REVOKED,
     }
 )
 
@@ -130,9 +136,10 @@ class ReadinessResponse(ContractModel):
         description="Every backend component, including planned ones (status not_implemented). A planned "
         "component is never reported ready."
     )
-    application_api: Literal["not_available"] = Field(
-        description="This release serves no device, session or physiological data endpoints (only "
-        "authentication, identity and real-time ticket operations)."
+    application_api: Literal["not_available", "partial"] = Field(
+        description="``partial``: authentication, identity, real-time ticket, device management and live snapshot "
+        "operations are served; session, history, analytics, alert, export and deletion operations are not. "
+        "``not_available`` is no longer emitted (kept so that earlier clients still validate)."
     )
 
 

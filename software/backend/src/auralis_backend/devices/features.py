@@ -1,0 +1,134 @@
+"""The supported-feature matrix served by ``list_feature_availability``: what this deployment can do now.
+
+Each entry is computed from the running configuration, never from the existence of a schema, a planned endpoint,
+another hardware revision or a frontend screen:
+
+* an operation that is not served is ``requires_backend``;
+* a served operation whose dependency is off or unavailable (storage disabled, the encrypted store not open, no BLE
+  transport) is not ``available``: ``requires_backend`` for a backend dependency, ``requires_physical_verification``
+  for physical BLE, which this release refuses in code;
+* a capability the current hardware (the as-built P4 perfboard, BLE protocol 1.3, hardware code 5) lacks or holds
+  inhibited is never ``available``, whatever the backend implements.
+
+Details are plain text for the frontend. They name no path, credential, key or host-specific value.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Final, Literal
+
+FeatureStatus = Literal[
+    "available", "requires_backend", "requires_firmware", "requires_physical_verification", "roadmap"
+]
+
+
+@dataclass(frozen=True)
+class DeploymentFacts:
+    storage_enabled: bool
+    store_open: bool
+    #: "none": no transport (the default deployment: physical BLE is not authorised); "simulated": a synthetic
+    #: transport injected by the test or demonstration harness.
+    transport: Literal["none", "simulated"]
+
+
+@dataclass(frozen=True)
+class Feature:
+    feature: str
+    status: FeatureStatus
+    detail: str
+
+
+NOT_SERVED: Final = "The backend does not serve this yet (planned operation)."
+NO_TRANSPORT: Final = (
+    "Physical BLE discovery, pairing and connection are not authorised in this release; no transport is configured."
+)
+SIMULATED_TRANSPORT: Final = "Runs over a synthetic transport: every record is labelled simulated, never device data."
+
+#: Operations not yet served, by feature (application-api-contract.md section 4).
+_PLANNED: Final = (
+    ("sessions.history", "Recording sessions and their records (planned: list_sessions and the session operations)."),
+    ("sessions.gaps", "Data gaps of a recording session (planned: list_session_gaps)."),
+    ("sessions.annotations", "User annotations of a session (planned)."),
+    ("analytics.session_summary", "Coverage-aware session summaries (planned: get_session_analytics)."),
+    ("analytics.trends", "Coverage-aware trends (planned: get_trends)."),
+    ("sync.changes", "Incremental change feed (planned: get_sync_changes; the internal feed exists)."),
+    ("sync.status", "Synchronisation status of a device (planned: get_sync_status)."),
+    ("realtime.stream", "WebSocket stream (planned; tickets are served, the stream is not)."),
+    ("preferences", "Display and notification preferences (planned)."),
+    ("notifications", "Application notifications (planned)."),
+    ("privacy.summary", "Privacy summary and retention settings (planned)."),
+    ("privacy.consent", "Consent management (planned)."),
+    ("privacy.export", "Exports of personal data (planned)."),
+    ("privacy.deletion", "Deletion requests (planned)."),
+    ("simulator", "Simulator profile (planned)."),
+)
+
+#: What the current hardware does not provide, whatever the backend implements (perfboard-p4-as-built-hardware-
+#: reconciliation.md; ble-session-compatibility.md).
+_HARDWARE: Final[tuple[tuple[str, FeatureStatus, str], ...]] = (
+    (
+        "device.battery_voltage",
+        "roadmap",
+        "Not available on the as-built P4 perfboard: it has no battery divider (battery_state not_fitted). Never "
+        "shown as a percentage, zero or full.",
+    ),
+    (
+        "device.monitoring",
+        "requires_physical_verification",
+        "On the as-built P4 perfboard monitoring, normal-build excitation and the motor are held by the "
+        "battery_not_fitted interlock; nothing has been flashed or measured on hardware.",
+    ),
+    (
+        "device.haptic_alert",
+        "requires_physical_verification",
+        "Motor operation is not confirmed on the P4 perfboard; the backend never controls the actuator.",
+    ),
+    ("device.finger_eda", "roadmap", "Finger EDA is refused by the gateway policy and not fitted on P4."),
+    ("device.raw_ppg_stream", "requires_firmware", "Raw signals are not transmitted (no record contract)."),
+    ("device.hrv", "requires_firmware", "Heart-rate variability is not computed or transmitted."),
+    ("device.oxygen_saturation", "requires_firmware", "Blood oxygen saturation is not computed or transmitted."),
+    (
+        "device.history_recovery",
+        "requires_firmware",
+        "Protocol v1 devices keep no history while disconnected: intervals without a session are permanent gaps.",
+    ),
+)
+
+
+def feature_matrix(facts: DeploymentFacts) -> list[Feature]:
+    registry: tuple[FeatureStatus, str]
+    if not facts.storage_enabled:
+        registry = ("requires_backend", "Needs the encrypted gateway store, which is not enabled in this deployment.")
+    elif not facts.store_open:
+        registry = ("requires_backend", "The encrypted gateway store is not available; see /health/ready.")
+    else:
+        registry = ("available", "Served; registered devices are kept in the encrypted gateway store.")
+
+    transport: tuple[FeatureStatus, str] = (
+        ("available", SIMULATED_TRANSPORT)
+        if facts.transport == "simulated"
+        else ("requires_physical_verification", NO_TRANSPORT)
+    )
+    connection = transport if registry[0] == "available" else registry
+
+    out = [
+        Feature("devices.discovery", *transport),
+        Feature("devices.registration", *(connection if transport[0] != "available" else registry)),
+        Feature("devices.management", *registry),
+        Feature("devices.revocation", *registry),
+        Feature("devices.connection", *connection),
+        Feature("devices.health", *registry),
+        Feature("devices.capabilities", *registry),
+        Feature("devices.compatibility", *registry),
+        Feature(
+            "live.snapshot",
+            registry[0],
+            registry[1]
+            if registry[0] != "available"
+            else "Served (polling). Values are model outputs of a research prototype, not a diagnosis.",
+        ),
+    ]
+    out += [Feature(name, "requires_backend", detail) for name, detail in _PLANNED]
+    out += [Feature(name, status, detail) for name, status, detail in _HARDWARE]
+    return out

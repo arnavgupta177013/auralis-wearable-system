@@ -56,6 +56,16 @@
 "Planned API model" means that the model, its schema and its examples exist and are tested, but no service
 produces it yet.
 
+**Device trust after a restore (amended 22 Dec 2026).** `RegisteredDevice` and `DiscoveredCandidate`
+(`contracts/device_models.py`) carry the required Boolean `reauthorisation_required`. It is a response-only, derived
+value, never a stored field of its own: it is true when the registration carries the restore mark (the registry
+column `reauthorisation_required_at`) and is not revoked, and false otherwise, including for every revoked
+registration (`revoked` stays authoritative) and every unregistered candidate. A candidate reports it only for a
+registration the caller may access. Both schemas keep `additionalProperties: false`; the request models
+(`DeviceRegistration`, `DeviceUpdate`) do not declare it and refuse it as an unknown field. It is a presentation hint:
+it implies no pairing, authenticated identity or compatibility, and eligibility to connect is enforced separately
+(application-api-contract.md section 1.2).
+
 ## 3. Field catalogue: identity and inference
 
 Column key. **Src**: `D` device-reported, `G` gateway-derived, `A` application, `S` origin may be synthetic or
@@ -205,6 +215,9 @@ counts from an expected total.
 
 ### 3.7 Application models (planned API; summary)
 
+`DeviceHealth` and `LiveSnapshot` are served since 21 Dec 2026 (application-api-contract.md section 1.2); the other
+models are planned.
+
 | model | key fields and rules |
 |---|---|
 | `RecordingSession` | `session_id` (`ses_…`), one per device boot (`boot_id` + `boot_generation`); `origin`; `model_identity` (`D/stepc-1/f52d357a`); `protocol_version`; `local_utc_offset_minutes` (gateway host offset at the first record, null when unavailable; section 5); `coverage` |
@@ -341,6 +354,25 @@ moment it is delivered. These limits are provisional and will be checked against
 
 A stale value is shown as stale with its age, never as current. A stream with no value in the current session is
 `unavailable`, not zero.
+
+**Implemented rule (21 Dec 2026, `get_device_health` and `get_live_snapshot`).** A value is `current` only if all
+of these hold: it was received during this run of the backend (receipt measured on the monotonic clock, so a
+wall-clock change neither refreshes nor expires it), it is younger than its stream's limit above, and the gateway
+holds an admitting link to the same device boot (`boot_id` and boot generation) that produced it. A value read
+from storage after a restart, a value of an earlier boot, and a value whose link was lost are `stale`. No value
+is `unavailable`. Inference and status freshness are computed independently; link diagnostics are not part of
+these views.
+
+**Receipt instant (amended 22 Dec 2026).** The age is measured from the monotonic instant at which the transport
+delivered the notification that carried the value, stamped in the transport callback before the gateway queue, the
+gate, ingestion batching, the writer and publication. Records the gate holds while a connection is checked carry the
+earliest arrival of that hold (never a later one). The instant travels with the record in memory
+(`IngestEnvelope.received_mono` to `CommittedRecord.received_mono`) and is never stored: a value without it (read back
+from storage, or produced without a transport notification) is never current. Delays inside the backend are
+therefore part of the age; nothing subtracts or caps them, and the limits above are unchanged. The wall clock remains
+the timestamp of every API field and of history (`*_received_at`) but plays no part in freshness. The snapshot and
+health views read the tracked values, connection state, admitting boot and clock in one step after their store reads
+(application-api-contract.md section 1.2), so the three conditions are evaluated at one observation point.
 
 ## 7. Explaining withheld windows and missing data
 

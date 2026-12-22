@@ -2,25 +2,25 @@
 
 | item | value |
 |---|---|
-| served now | `GET /health/live`, `GET /health/ready` and, since 20 Dec 2026, the eight authentication operations of section 1.1: `software/backend/contracts/openapi/implemented-v1.json` (10 paths) |
-| planned | 42 operations on 37 paths (44 on 39 before `get_local_identity` and `create_realtime_ticket` were served): `software/backend/contracts/openapi/planned-v1.json` (every operation has `x-implementation-status: planned`, `x-milestone`, `x-required-scope`, `x-idempotent`) |
-| source of truth | the Pydantic models (`auralis_backend.domain`, `contracts/planned_api.py`); files regenerated with `python -m auralis_backend export-contracts` and checked with `--check` |
+| served now | `GET /health/live`, `GET /health/ready`, since 20 Dec 2026 the eight authentication operations of section 1.1 and since 21 Dec 2026 the thirteen device management and live telemetry operations of section 1.2: `software/backend/contracts/openapi/implemented-v1.json` (21 operations on 19 `/api/v1` paths, plus the 2 health paths) |
+| planned | 29 operations on 26 paths (42 on 37 before the device operations were served; 44 on 39 before `get_local_identity` and `create_realtime_ticket`): `software/backend/contracts/openapi/planned-v1.json` (every operation has `x-implementation-status: planned`, `x-milestone`, `x-required-scope`, `x-idempotent`) |
+| source of truth | the Pydantic models (`auralis_backend.domain`, `contracts/device_models.py`, `contracts/planned_api.py`) and the served routes (`api/`); files regenerated with `python -m auralis_backend export-contracts` and checked with `--check` |
 | errors | `contracts/catalogue/error-codes.json` (code, HTTP status, retryable, whether this release emits it) |
 | examples | `contracts/examples/rest/` (synthetic; each validates against its schema in `tests/test_contracts.py`) |
 
-**No planned operation is served.** The served application exposes the two health paths and the authentication
-operations of section 1.1. Every other `/api/v1/...` path needs a bearer access credential before anything else:
+**No planned operation is served.** The served application exposes the two health paths, the authentication
+operations of section 1.1 and the device operations of section 1.2 (50 operations in all: 21 served, 29 planned). Every other `/api/v1/...` path needs a bearer access credential before anything else:
 without one it answers 401 `unauthenticated` (also for planned and unknown paths, so an anonymous caller learns
 nothing about which paths exist); with a valid one, a planned or unknown path answers 404 `not_found`. The tests check
 both. Planned operations may change until they are first implemented. The frontend may generate types from the planned document but must treat
-every planned operation as unavailable until `GET /api/v1/features` (itself planned) reports it.
+every planned operation as unavailable until `GET /api/v1/features` (served) reports it.
 
 ## 1. Implemented endpoints
 
 | method | path | success | body | notes |
 |---|---|---|---|---|
 | GET | `/health/live` | 200 | `LivenessResponse`: `status = alive`, service, version, uptime | process is running; no dependency checks |
-| GET | `/health/ready` | 200 / 503 | `ReadinessResponse`: overall status, one entry per component (`ready`, `not_ready`, `not_implemented`, `disabled`) with an optional machine-readable `state` (added 18 Dec 2026, e.g. `recovery_required` for the store, `physical_collection_not_authorised` for the BLE transport), `application_api = not_available`. A disconnected or incompatible wearable never makes the backend not ready | 503 `not_ready` when a required component is not ready |
+| GET | `/health/ready` | 200 / 503 | `ReadinessResponse`: overall status, one entry per component (`ready`, `not_ready`, `not_implemented`, `disabled`) with an optional machine-readable `state` (added 18 Dec 2026, e.g. `recovery_required` for the store, `physical_collection_not_authorised` for the BLE transport), `application_api = partial` (since 21 Dec 2026; `not_available` before). A disconnected or incompatible wearable never makes the backend not ready | 503 `not_ready` when a required component is not ready |
 
 Both are unauthenticated, loopback-only by default, and return no physiological or personal data. Since 20 Dec 2026
 readiness has a required `authentication` component; it never reports a credential or a client. Its `state`:
@@ -28,7 +28,10 @@ readiness has a required `authentication` component; it never reports a credenti
 with every credential transaction), `revocation_pending` (not ready: an administrative revocation is in force in
 memory but the store has not recorded it yet; the detail gives the number and whether a restart would keep it),
 `persistence_failed`, `storage_unavailable`, `credential_state_invalid`, `initializing`, `stopping` and `stopped`
-(not ready).
+(not ready). Since 21 Dec 2026 a `device_management` component (never required) reports `ready` with state `ready`
+(registry and gateway) or `no_transport` (registry only: the production configuration), `disabled` without storage,
+and `not_ready` with `storage_unavailable` or `stopping`; the `ble_transport` component stays `disabled`
+(`physical_collection_not_authorised`) unless a simulated transport was injected in code (tests, demonstration).
 
 ### 1.1 Authentication operations (served since 20 Dec 2026; ADR-B11)
 
@@ -61,6 +64,169 @@ must not parse it. **Unavailable**: when the credential store cannot be used, ev
 503 `service_unavailable` with `Retry-After: 5`; nothing is accepted from a fallback. The frontend procedure is in
 [frontend-authentication-integration.md](frontend-authentication-integration.md).
 
+### 1.2 Device management and live telemetry operations (served since 21 Dec 2026)
+
+Every operation is a bearer operation with the scope of the authorisation matrix; device-level and data-origin
+access are checked by the device service (an inaccessible device is answered exactly like an unknown one).
+Common refusals of every operation: 401, 403 (scope), 422 (validation), 429, 500, 503 (`service_unavailable`:
+storage disabled, `retryable: false`; or temporarily unavailable, `Retry-After: 5`).
+
+| method | path (under `/api/v1`) | operationId | scope | request | success | specific refusals |
+|---|---|---|---|---|---|---|
+| GET | /features | list_feature_availability | read | - | 200 list[`FeatureAvailability`] | - |
+| GET | /discovery | get_discovery | read | - | 200 `DiscoveryState` | - |
+| POST | /discovery/scans | start_scan | write | `ScanRequest` (`duration_s` 1-30, default 10) | 202 `DiscoveryState` (accepted; the scan runs in the background) | 409 `conflict` (a scan is running; no transport) |
+| POST | /devices | register_device | write | `DeviceRegistration`; optional `Idempotency-Key` | 201 `RegisteredDevice` + `Location` | 403 (restricted credential), 409 `conflict` (candidate unavailable, already registered, registry full), 409 `device_revoked`, 422 `idempotency_key_reused` |
+| GET | /devices | list_devices | read | `cursor`, `limit` (1-500, default 50) | 200 `Page[RegisteredDevice]` | 400 `cursor_invalid`, 410 `cursor_expired` |
+| GET | /devices/{device_id} | get_device | read | - | 200 `RegisteredDevice` | 404 `device_not_found` |
+| PATCH | /devices/{device_id} | update_device | write | `DeviceUpdate` (`display_name`, null clears) | 200 `RegisteredDevice` | 404 `device_not_found` |
+| POST | /devices/{device_id}/revocation | revoke_device | admin | optional `Idempotency-Key` | 200 `RegisteredDevice` (repeats keep the first revocation) | 404 `device_not_found`, 422 `idempotency_key_reused` |
+| POST | /devices/{device_id}/connection-attempts | request_connection | write | - (not idempotent) | 202 `ConnectionAttempt` (`accepted`, `state`, `reason`: `busy`, `reconnect_scheduled`, `cooldown`) | 404 `device_not_found`, 409 `device_revoked`, 409 `conflict` (no transport; gateway device limit; reauthorisation required after a restore) |
+| GET | /devices/{device_id}/status | get_device_health | read | - | 200 `DeviceHealth` | 404 `device_not_found` |
+| GET | /devices/{device_id}/capabilities | get_device_capabilities | read | - | 200 `CapabilityView` (empty and `assessed_at: null` before an assessment) | 404 `device_not_found` |
+| GET | /devices/{device_id}/compatibility | get_device_compatibility | read | - | 200 `CompatibilityReport` | 404 `device_not_found`; 404 `not_found` (never assessed) |
+| GET | /devices/{device_id}/live | get_live_snapshot | read | - | 200 `LiveSnapshot` | 404 `device_not_found` |
+
+**Discovery.** Only a transport injected in code (tests, the synthetic demonstration) can scan; the production
+configuration has none (physical BLE is not authorised): `adapter = unavailable` and `start_scan` answers 409. The
+server never fabricates a scan result or a device; the synthetic demonstration and the tests drive the production
+services through a simulated transport, and no setting bypasses the physical-collection interlock. A scan lists at
+most 32 candidates, only advertisers of the AURALIS name (`DiscoveredCandidate.advertised_name` is the closed value
+`Auralis`; other advertisers are counted, not listed). The name is the one of BLE protocol v1.3 and the firmware
+(`BLP_DEVICE_NAME`, the same on the as-built P4 perfboard); the firmware sends it in the scan response, beside the
+service UUID in the advertisement, so a physical scan must be active (passive scanning would report the service
+without the name, which is counted as unsupported; physical discovery is NOT RUN). A matching name grants nothing:
+anyone can advertise it. Discovery is not pairing, registration, compatibility or trust; compatibility is assessed
+from DEVICE_INFO only after a connection. Identifiers are distinct: `candidate_id` is random per scan, valid until 120 s
+after the scan ends and invalidated by the next scan; the operating system's peer handle (an address or an OS
+identifier) is stored encrypted with the registration and never returned or logged; `device_id` is the stable
+registry identifier. A candidate already registered to a device the credential may not see is not listed.
+
+**Registration.** The device row, its audit entry and the idempotency record are written in one transaction on the
+store's single writer; the first connection is requested after the commit and its outcome is the device's
+`connection_state`, never a registration failure. At most 64 devices are registered, revoked ones included (a
+revoked registration is kept for its history and its permanent refusal); when the limit is reached registration
+answers 409 `conflict` (registry full) and there is no operation that deletes a registration in this release. A
+credential restricted to some devices cannot register (the new device would be outside its grant). If the request is
+cancelled after the commit (the client went away, or shutdown), the device stays registered and disconnected; a
+replay with the same key answers 201 with its current state, and a connection request connects it.
+
+**Idempotency** (`register_device`, `revoke_device`; ADR-B11 condition 7). `Idempotency-Key`: 16-64 characters of
+`[A-Za-z0-9_-]`. Records are scoped by client, operation and a domain-separated SHA-256 digest of the key (SHA-256
+over a fixed prefix and the key; no secret is involved, and the key itself is never stored or logged). They keep the
+request digest (operation, path parameters and normalised body), the resulting status and the device identifier,
+never a response body, and expire exactly 24 hours after the first request (a repeat at that instant is a new
+request; expired rows are deleted hourly). A repeat with the same request answers the **recorded status with the
+device's current representation**, after the same access checks as a first request: a replay after a rename shows the
+new name, after a revocation `revoked: true`, after a loss of access 404 `device_not_found`. A repeat with another
+request (another body, or another device for a revocation) answers 422 `idempotency_key_reused`. Only successes are
+recorded, in the same transaction as the effect (a failed write records nothing, so a retry runs the request). Concurrent
+requests of one scope are serialised, and a request whose write was submitted holds that serialisation until the write
+has ended, even if the request was cancelled meanwhile. A restore drops every record (below). Resource accounting
+(device test record section 12): one row of about 450 bytes per successful keyed request, both indexes included
+(measured with SQLite). Registration records have a conservative strict upper bound of 128 rows, registrations and
+reauthorisations combined: the registry holds at most 64 devices, revoked ones included, and accepts no deletion, so
+at most 64 registrations ever; reauthorisations happen only after a restore, which drops every record, so at most 64
+more. Revocation records have no hard row cap enforced by the database: repeating a revocation succeeds, and each new
+key adds a row, limited only by the per-client write rate (2 per second, burst 4), held in memory and reset on
+restart. Rows expire after 24 hours and are deleted at startup and then hourly, so during continuous operation a row
+is retained for up to about 25 hours. With at most 16 active clients revoking continuously, that rate allows about
+2.9 million rows (about 1.3 GB); this is a rate-derived estimate under those assumptions, not a guaranteed storage
+bound.
+
+**Revocation.** The gateway's worker for the device is withdrawn first (its connection is closed with cause
+`device_revoked`), then the revocation is recorded; if recording fails the answer is 503 and the device is
+disconnected but not revoked. The withdrawal is bounded by the connection timeout: a worker that does not end in time
+is cancelled, and one still running after the cancellation stays tracked by the gateway until it ends (its state is
+reported as it is, a second connection for the device is refused meanwhile, and shutdown reports it). The revocation
+is recorded even then, logged as a warning with `withdrawn=false` and counted (`withdrawals_unfinished`). A
+revocation cancelled before its write leaves the device disconnected and not revoked (reported so); repeating it
+revokes. The gateway checks the stored revocation itself before every connection; nothing reconnects automatically
+after a restart.
+
+**Restore and device trust.** A backup knows the registry as it was when written, so a restore never restores
+permission to connect. At the first start after `storage-restore` (and after any migration of an older backup), every
+restored registration that is not revoked is marked as requiring reauthorisation, every idempotency record is
+deleted, revoked registrations stay revoked, and a storage event `device_trust_reset` records the counts; every
+application credential was already revoked by the restore and cursors expire (new cursor epoch). A marked device is
+never connected: `request_connection` answers 409 `conflict` with the message "A restore brought this registration
+back; scan and register the device again." and the gateway refuses it as well. The recovery path is an explicit
+registration of the same advertiser (`register_device` with a fresh candidate): it answers 201 with the **same**
+`device_id`, history and name (or the new name given), clears the mark and connects as a registration does. The
+marker is persistent (it survives restarts) and only that registration clears it. Telemetry, sessions and gaps are
+kept unchanged.
+
+**`reauthorisation_required` (amended 22 Dec 2026, owner-approved additive field).** `RegisteredDevice` and
+`DiscoveredCandidate` carry a required, response-only Boolean `reauthorisation_required`, derived from the existing
+registry mark (no second source of truth, no new operation). It is true exactly when the registration is not revoked
+and a restore marked it; on a candidate, only when the candidate belongs to a registration the caller may access
+(a candidate of an inaccessible registration is not listed at all). It is false for an ordinary registration,
+connected or disconnected, after the device was registered again, for every revoked registration (`revoked: true`
+stays authoritative; revocation is never turned into eligibility for the recovery path) and for an unregistered
+candidate. Every representation computes it from the row it shows: listing, retrieval, registration, update,
+revocation, discovery and an idempotency replay (which answers the current representation); it survives restarts
+and only the re-registration clears it. Supplying it in `register_device` or `update_device` answers 422
+`request_validation_failed` (the request models refuse unknown fields). The field is a presentation hint: the
+connection refusal above is enforced independently of it, and it never implies verified pairing, an authenticated
+device or completed compatibility.
+
+**Cancellation and shutdown.** A store write, once submitted to the single writer, is owned to its end: a cancelled
+request still waits for it (it may commit) before the cancellation propagates, so the request's locks and in-flight
+accounting cover it and no concurrent request acts on state it is about to change. Authorisation is decided at
+admission: a request already admitted completes if its credential is revoked meanwhile; later requests are refused.
+At shutdown new operations answer 503, running ones are drained within the shutdown timeout, and the gateway admits
+no device once its stop has begun; anything that did not end by itself (an operation, a write, a worker that had to
+be cancelled) is reported as unfinished, never as a clean stop.
+
+**Connection requests** respect the gateway: a link being managed answers `accepted: false` (`busy`, or
+`reconnect_scheduled` while the reconnect policy runs); a manual request within 5 s of the previous one answers
+`cooldown`; a revoked device 409 `device_revoked`; no transport or a full gateway 409 `conflict`.
+
+**Health, capabilities, compatibility.** Capabilities come from the latest compatible DEVICE_INFO. The battery value
+is reported only when the device's hardware line senses its battery and the status reports a measured state; the
+as-built P4 perfboard has no divider, so `battery_mv_uncalibrated` is always null for it (never zero).
+While a connection is open, compatibility is the gateway's assessment of it. The gateway discards a connection's
+state when the connection ends, and the report is then read from the store once ingestion has committed it. In
+between (the ingestion commit latency) the view shows the previously stored report, or `404 not_found` if none was
+stored yet; it never shows a report the gateway did not make.
+
+**Live snapshot and freshness.** The view shows the device's most recent open recording session of an origin the
+credential may read, its latest inference window and device status (conflicting records excluded), and the latest
+gap of that session when nothing has been received since it. A value is `current` only when it was received in this
+run of the backend, within 3 × `step_s` (inference) or 2 × `status_period_s` (status) of the device's DEVICE_INFO,
+while the gateway holds an admitting link on the same boot (boot id and generation); otherwise a value is `stale`, and
+no value is `unavailable`. Its age is measured from its **receipt**: the monotonic instant at which the transport
+delivered the notification that carried it, taken in the transport callback before any queue, gate, ingestion batch
+or commit. Delays in the gateway queue, ingestion, the writer, publication or a slow reader therefore count against
+freshness and are never subtracted or capped. Records held by the gate while a connection is checked carry the
+earliest receipt of that hold. A value without a trustworthy receipt (none recorded, or read back from the store) is
+never current. The wall clock is not used for freshness (stepping it changes nothing); it remains the timestamp of
+the API and of history, and monotonic instants are never stored. Inference and status freshness are independent.
+
+The live snapshot and the health view are each one coherent observation: all store reads happen first, then the
+tracked values, the connection state, the admitting boot, the limits, the live compatibility report and the clock are
+read together with no intervening await. If a value or report vanished between the two steps (a connection ended,
+the tracker moved on), the reads are repeated once from the store; there is no unbounded retry and no transaction is
+held across transport operations. A disconnect, reboot, revocation, reconnection or shutdown during the reads can
+therefore never yield `current` beside a state or boot that does not admit it. No inference or analytics are computed
+for this view.
+
+**Cursors** of `list_devices`: opaque, HMAC-protected with the store's cursor key, bound to the client and its device
+grant (another client, or the same client with other device access: 400 `cursor_invalid`) and to the store's cursor
+epoch (a restore or a cursor-key rotation changes it: 410 `cursor_expired`), valid 24 hours (then 410). Order: most
+recently registered first (`registered_at` descending), ties broken by the internal row number descending: a total,
+deterministic order on a key fixed at registration. A traversal therefore lists every device registered before it
+began exactly once, whatever happens meanwhile: `last_seen_at` changes, renames, revocations and reauthorisations do
+not move a device (revoked devices stay listed with `revoked: true`); a device registered during the traversal sorts
+before the first page and is not listed by it. `registered_at` is the wall clock at registration: after a clock
+correction a later registration can carry an earlier time and then sorts by that time (still listed at most once).
+The last page has `next_cursor: null`. A cursor is opaque but not encrypted: it carries the position (registration
+time and row number of the last listed device), the epoch, its expiry and a digest of its scope, never a device id,
+name or peer handle. Sorting one page sorts only that page: a client that wants another order (for example the most
+recently seen device first) fetches every page (at most 64 devices) and sorts the whole list.
+
+The frontend procedure is in [frontend-device-integration.md](frontend-device-integration.md).
+
 ## 2. Conventions (planned operations)
 
 | topic | rule |
@@ -73,7 +239,7 @@ must not parse it. **Unavailable**: when the credential store cannot be used, ev
 | filtering | only the listed query parameters (`device_id`, `origin`, `state`, `started_after`, `started_before`, `from`, `to`, `kind`, `unacknowledged`, `bucket`); unknown parameters are refused |
 | origin | `origin` omitted means `device_live` only (stated in the parameter description); simulated and synthetic data appear only when requested by name |
 | request size | 64 KiB per body (setting `max_request_body_bytes`), 413 `payload_too_large` |
-| idempotency | `GET`, `PUT` and `DELETE` are idempotent by method. A state-changing `POST` accepts `Idempotency-Key` (16-64 chars): a replay within 24 h returns the first result; the same key with a different body is 422 `idempotency_key_reused`. `request_connection`, `create_realtime_ticket` and `start_simulator_run` are not idempotent by design (`x-idempotent: false`) |
+| idempotency | `GET`, `PUT` and `DELETE` are idempotent by method. A state-changing `POST` accepts `Idempotency-Key` (16-64 chars): a replay within 24 h answers the first request's status with the resource's current representation, after the same access checks (no response body is stored); the same key with a different request is 422 `idempotency_key_reused`. `request_connection`, `create_realtime_ticket` and `start_simulator_run` are not idempotent by design (`x-idempotent: false`) |
 | concurrency | `PUT /preferences` requires `If-Match` with the current `revision`; a missing header is 422 `request_validation_failed`, a stale revision 412 `precondition_failed` |
 | rate limits | per client, token bucket: 20 req/s burst 40 for reads; 2 req/s burst 4 for writes; 1 running export; 10 tickets/min (burst 10). Bootstrap, shared by all callers: 3 enrolment codes/min, 10 enrolments/min (burst 5), 30 refreshes/min (burst 10). Failed authentications with a presented credential: 1/s, burst 30. Exceeding a limit returns 429 `rate_limited` with `Retry-After` (provisional values; implemented 20 Dec 2026). Buckets refill: there is no lockout |
 | authentication | `Authorization: Bearer <token>` (`localBearer` scheme, ADR-B11), scopes `read`, `write`, `export`, `admin` per operation (`x-required-scope`); 401 `unauthenticated` with `WWW-Authenticate: Bearer realm="auralis"`, 403 `forbidden`; 503 `service_unavailable` with `Retry-After` while authentication is unavailable (implemented 20 Dec 2026, section 1.1) |
@@ -109,12 +275,12 @@ tells the client whether retrying the same request can succeed.
 | `rate_limited` | 429 | yes | yes |
 | `conflict` | 409 | no | yes |
 | `precondition_failed` | 412 | no | planned |
-| `idempotency_key_reused` | 422 | no | planned |
-| `cursor_invalid` | 400 | no | planned |
-| `cursor_expired` | 410 | no | planned |
-| `device_not_found` | 404 | no | planned |
+| `idempotency_key_reused` | 422 | no | yes |
+| `cursor_invalid` | 400 | no | yes |
+| `cursor_expired` | 410 | no | yes |
+| `device_not_found` | 404 | no | yes |
 | `device_incompatible` | 409 | no | planned |
-| `device_revoked` | 409 | no | planned |
+| `device_revoked` | 409 | no | yes |
 | `session_not_found` | 404 | no | planned |
 | `consent_required` | 403 | no | planned |
 | `export_not_ready` | 409 | yes | planned |
@@ -150,28 +316,15 @@ classified as state commands that the gateway never uses.
 ## 4. Operations
 
 The planned operations follow. `get_local_identity` and `create_realtime_ticket` were in this table until they were
-served; they are in section 1.1 now. Every operation also declares the common errors 400, 401, 403, 413, 422, 429, 500 and 503. *Specific errors* lists the
+served (section 1.1), and so were the thirteen device and live-snapshot operations (section 1.2). Every operation also declares the common errors 400, 401, 403, 413, 422, 429, 500 and 503. *Specific errors* lists the
 additional ones.
 
 | tag | method | path (under `/api/v1`) | operationId | request | query / headers | success | specific errors | scope | milestone | idempotent |
 |---|---|---|---|---|---|---|---|---|---|---|
 | analytics | GET | /analytics/trends | get_trends | - | device_id, from, to, bucket | 200 list[TrendBucket] | - | read | application | yes |
 | analytics | GET | /sessions/{session_id}/analytics | get_session_analytics | - | - | 200 SessionAnalytics | 404 | read | application | yes |
-| devices | GET | /devices | list_devices | - | cursor, limit | 200 Page_RegisteredDevice_ | - | read | gateway | yes |
-| devices | GET | /devices/{device_id} | get_device | - | - | 200 RegisteredDevice | 404 | read | gateway | yes |
-| devices | PATCH | /devices/{device_id} | update_device | DeviceUpdate | - | 200 RegisteredDevice | 404 | write | gateway | yes |
-| devices | GET | /devices/{device_id}/capabilities | get_device_capabilities | - | - | 200 CapabilityView | 404 | read | gateway | yes |
-| devices | GET | /devices/{device_id}/compatibility | get_device_compatibility | - | - | 200 CompatibilityReport | 404 | read | gateway | yes |
-| devices | POST | /devices/{device_id}/connection-attempts | request_connection | - | - | 202 ConnectionAttempt | 404,409 | write | gateway | no |
-| devices | POST | /devices/{device_id}/revocation | revoke_device | - | Idempotency-Key | 200 RegisteredDevice | 404 | admin | security | yes |
-| devices | GET | /devices/{device_id}/status | get_device_health | - | - | 200 DeviceHealth | 404 | read | gateway | yes |
-| identity | GET | /features | list_feature_availability | - | - | 200 list[FeatureAvailability] | - | read | application | yes |
-| live | GET | /devices/{device_id}/live | get_live_snapshot | - | - | 200 LiveSnapshot | 404 | read | application | yes |
 | notifications | GET | /notifications | list_notifications | - | unacknowledged, cursor, limit | 200 Page_AppNotification_ | - | read | application | yes |
 | notifications | POST | /notifications/{notification_id}/acknowledgement | acknowledge_notification | - | - | 200 AppNotification | 404 | write | application | yes |
-| onboarding | POST | /devices | register_device | DeviceRegistration | Idempotency-Key | 201 RegisteredDevice | 409 | write | gateway | yes |
-| onboarding | GET | /discovery | get_discovery | - | - | 200 DiscoveryState | - | read | gateway | yes |
-| onboarding | POST | /discovery/scans | start_scan | ScanRequest | - | 202 DiscoveryState | 409 | write | gateway | yes |
 | preferences | GET | /preferences | get_preferences | - | - | 200 Preferences | - | read | application | yes |
 | preferences | PUT | /preferences | replace_preferences | Preferences | If-Match | 200 Preferences | 412 | write | application | yes |
 | privacy | GET | /consents | list_consents | - | - | 200 list[ConsentRecord] | - | read | security | yes |
@@ -202,21 +355,8 @@ What each operation does:
 
 - `get_trends`: Coverage-aware trend buckets (at most 366).
 - `get_session_analytics`: Coverage-aware session summary with denominators, alert episodes and limitations.
-- `list_devices`: Registered devices, most recently seen first.
-- `get_device`: One registered device.
-- `update_device`: Change the display name of a device.
-- `get_device_capabilities`: Declared capabilities as classified by the gateway policy (not negotiated).
-- `get_device_compatibility`: Latest compatibility assessment with every finding.
-- `request_connection`: Ask the gateway to connect (or reconnect) now, within the reconnect policy.
-- `revoke_device`: Revoke a device: the gateway refuses its connections; its records stay until deleted.
-- `get_device_health`: Connection, freshness, latest status, battery (uncalibrated), faults and compatibility.
-- `list_feature_availability`: Which product features this deployment supports (supported-feature matrix).
-- `get_live_snapshot`: Latest inference and status with freshness (the REST twin of the WebSocket snapshot).
 - `list_notifications`: Application notifications, newest first.
 - `acknowledge_notification`: Mark a notification as seen (does not affect the wearable's alert).
-- `register_device`: Register a discovered device and start its first connection (pairing happens at OS level).
-- `get_discovery`: Current BLE scan state, candidates and pairing guidance.
-- `start_scan`: Start a bounded BLE scan for AURALIS advertisers.
 - `get_preferences`: Display and application-notification preferences (ETag = revision).
 - `replace_preferences`: Replace preferences; 412 precondition_failed if the revision changed since it was read.
 - `list_consents`: Consent status per purpose.

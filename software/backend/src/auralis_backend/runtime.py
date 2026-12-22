@@ -1,8 +1,8 @@
 """Application runtime: the dependency-injection boundary between the HTTP layer and backend services.
 
 ``AppRuntime`` is created by the application factory, stored on ``app.state.runtime`` and handed to route handlers
-through ``get_runtime``. Later milestones add their services (gateway, ingestion, repositories, realtime hub) here,
-so routes never construct services or reach module globals.
+through ``get_runtime``. Services (telemetry storage and ingestion, authentication,
+device management with its gateway) live here, so routes never construct services or reach module globals.
 """
 
 from __future__ import annotations
@@ -23,6 +23,10 @@ from .ble.compatibility import (
     KNOWN_PROTOCOL_MINORS,
     CompatibilityPolicy,
 )
+from .ble.gate import GateLimits
+from .devices.service import DeviceService
+from .gateway.service import GatewayConfig
+from .gateway.transport import BleTransport
 from .lifecycle import ComponentRegistry, ComponentStatus, TaskSupervisor
 from .security.keys import KeyProtector
 from .services.telemetry import TelemetryServices
@@ -33,8 +37,8 @@ EXPECTED_BLE_CLIENT_VERSION: Final = "1.3.0"
 
 #: Components planned for later milestones: listed, never reported ready.
 PLANNED_COMPONENTS: Final = {
-    "application_api": "planned: device, session and analytics operations (only authentication, identity and "
-    "real-time ticket operations are served)",
+    "application_api": "planned: session, history, analytics, alert, export and deletion operations (authentication, "
+    "identity, real-time ticket, device management and live snapshot operations are served)",
     "realtime_events": "planned: the WebSocket stream (ticket admission is implemented; the stream is not served)",
     "simulator": "planned: simulator and frontend handoff milestone",
 }
@@ -60,6 +64,7 @@ class AppRuntime:
     compatibility_policy: CompatibilityPolicy
     telemetry: TelemetryServices
     auth: AuthService
+    devices: DeviceService
     #: Key protector for the store (None: the operating system's, DPAPI). Tests substitute failing protectors.
     key_protector: KeyProtector | None = None
     started_monotonic: float = field(default_factory=time.monotonic)
@@ -76,7 +81,12 @@ class AppRuntime:
         key_protector: KeyProtector | None = None,
         auth: AuthService | None = None,
         enrolment_console: ConsoleSink | None = None,
+        transport: BleTransport | None = None,
+        gateway_config: GatewayConfig | None = None,
+        gate_limits: GateLimits | None = None,
     ) -> AppRuntime:
+        """``transport`` is the BLE transport of the device gateway. The production entry point passes none (physical
+        collection is not authorised); tests and the synthetic demonstration inject a simulated transport."""
         reg = ComponentRegistry()
         reg.set("configuration", ComponentStatus.READY, required=True, detail="validated at start-up")
         problems = ble_policy_self_check()
@@ -100,6 +110,12 @@ class AppRuntime:
             compatibility_policy=CompatibilityPolicy.from_settings(settings),
             telemetry=telemetry,
             auth=auth or AuthService(allowed_origins=settings.cors_allowed_origins, console=enrolment_console),
+            devices=DeviceService(
+                transport=transport,
+                storage_enabled=settings.storage_enabled,
+                gateway_config=gateway_config,
+                gate_limits=gate_limits,
+            ),
             key_protector=key_protector,
         )
         runtime.refresh_components()
@@ -119,9 +135,25 @@ class AppRuntime:
             store.transaction, ingestion.call_writer, CredentialAnchor(store.config.directory / ANCHOR_NAME)
         )
 
+    def start_devices(self) -> None:
+        """Bind device management to the open encrypted store (unavailable, with no fallback, otherwise) and start
+        the gateway when a transport is configured."""
+        self.devices.start(self.telemetry.store, self.telemetry.ingestion, self.compatibility_policy)
+
     def refresh_components(self) -> None:
-        """Re-read the states that change at run time (storage, ingestion, authentication)."""
+        """Re-read the states that change at run time (storage, ingestion, authentication, device management)."""
         self.telemetry.report(self.components)
+        if self.devices.transport is not None:
+            # Only code-level injection (tests, the synthetic demonstration) supplies a transport; never ``serve``.
+            self.components.set(
+                "ble_transport",
+                ComponentStatus.READY,
+                required=False,
+                detail=f"{self.devices.transport.kind.value} transport injected (no physical BLE)",
+                state=self.devices.transport.kind.value,
+            )
+        status, detail, state = self.devices.readiness()
+        self.components.set("device_management", ComponentStatus(status), required=False, detail=detail, state=state)
         ready, detail, state = self.auth.readiness()
         self.components.set(
             "authentication",

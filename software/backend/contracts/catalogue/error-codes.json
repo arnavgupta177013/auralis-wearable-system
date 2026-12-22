@@ -86,25 +86,25 @@
     },
     {
       "code": "idempotency_key_reused",
-      "emitted_by_this_release": false,
+      "emitted_by_this_release": true,
       "http_status": 422,
       "retryable": false
     },
     {
       "code": "cursor_invalid",
-      "emitted_by_this_release": false,
+      "emitted_by_this_release": true,
       "http_status": 400,
       "retryable": false
     },
     {
       "code": "cursor_expired",
-      "emitted_by_this_release": false,
+      "emitted_by_this_release": true,
       "http_status": 410,
       "retryable": false
     },
     {
       "code": "device_not_found",
-      "emitted_by_this_release": false,
+      "emitted_by_this_release": true,
       "http_status": 404,
       "retryable": false
     },
@@ -116,7 +116,7 @@
     },
     {
       "code": "device_revoked",
-      "emitted_by_this_release": false,
+      "emitted_by_this_release": true,
       "http_status": 409,
       "retryable": false
     },

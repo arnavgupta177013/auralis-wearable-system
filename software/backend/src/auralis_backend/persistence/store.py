@@ -47,7 +47,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Final
 
-from sqlalchemy import Connection, Engine, Row, func, insert, select, text, update
+from sqlalchemy import Connection, Engine, Row, delete, func, insert, select, text, update
 from sqlalchemy.exc import DBAPIError
 
 from ..ble.compatibility import TransportKind
@@ -82,6 +82,7 @@ from .schema import (
     deletion_audit,
     devices,
     gaps,
+    idempotency_records,
     ingest_batches,
     ingest_counters,
     recording_sessions,
@@ -100,6 +101,8 @@ LOCK_NAME: Final = "gateway.lock"
 #: Written before a restore moves any file and removed once the restored copy is in place: while it exists the
 #: store refuses to open and a repeated restore completes the same sequence (``restore_backup``).
 RESTORE_INTENT: Final = "restore-intent.json"
+#: ``storage_metadata`` name of a restore's pending device-trust reset (the restore time), applied at the next open.
+DEVICE_TRUST_RESET: Final = "device_trust_reset"
 #: Databases displaced by a restore, each with its journal files in a directory of its own (never deleted).
 REPLACED_DIR: Final = "replaced"
 U32: Final = 1 << 32
@@ -171,6 +174,10 @@ class DeviceRegistration:
     ref: DeviceRef
     last_identity: DeviceInfo | None
     boots: list[BootSnapshot]
+    #: The device was revoked through the application API: the gateway must not connect it.
+    revoked: bool = False
+    #: A restore brought the registration back and it was not registered again since: the gateway must not connect it.
+    reauthorisation_required: bool = False
 
 
 @dataclass(frozen=True)
@@ -380,6 +387,7 @@ class TelemetryStore:
                 self._interruption_gaps(conn, dangling, now, unclean=report.unclean_shutdown)
             conn.execute(update(recording_sessions).where(recording_sessions.c.state == "active").values(state="idle"))
             report.connections_closed_at_recovery = len(dangling)
+            self._apply_device_trust_reset(conn, meta, now)
             if report.unclean_shutdown:
                 self._event(
                     conn,
@@ -389,6 +397,29 @@ class TelemetryStore:
                 self._count(conn, "recoveries", 1)
             self._set_meta(conn, "clean_shutdown", "false")
         self._reader = reader_engine(self.db_path, self._key)
+
+    def _apply_device_trust_reset(self, conn: Connection, meta: dict[str, str], now: str) -> None:
+        """After a restore (``DEVICE_TRUST_RESET`` recorded in the restored copy, applied here once the copy has its
+        current schema, so a backup of an older schema is covered too): every restored registration that is not
+        revoked requires reauthorisation before it is connected again, and the restored idempotency records are
+        dropped (a replay must never re-grant what the restore made uncertain). Revoked registrations stay revoked;
+        telemetry, sessions, gaps and device metadata are untouched. One transaction with the rest of the start."""
+        marker = meta.get(DEVICE_TRUST_RESET)
+        if marker is None:
+            return
+        marked = conn.execute(
+            update(devices)
+            .where(devices.c.revoked_at.is_(None), devices.c.reauthorisation_required_at.is_(None))
+            .values(reauthorisation_required_at=marker)
+        ).rowcount
+        dropped = conn.execute(delete(idempotency_records)).rowcount
+        conn.execute(delete(storage_metadata).where(storage_metadata.c.name == DEVICE_TRUST_RESET))
+        self._event(
+            conn,
+            "device_trust_reset",
+            f"restored on {marker}: {marked} device(s) require reauthorisation; "
+            f"{dropped} idempotency record(s) dropped",
+        )
 
     def _backup_before_migration(self) -> str:
         """An existing database is migrated only after an encrypted backup of it was written and verified."""
@@ -712,6 +743,8 @@ class TelemetryStore:
                     )
                     for b in history
                 ],
+                revoked=row.revoked_at is not None,
+                reauthorisation_required=row.reauthorisation_required_at is not None,
             )
 
     # --------------------------------------------------------------------------------------- writing
@@ -1208,7 +1241,14 @@ class _EnvelopeWriter:
         if conflict_of is not None:
             self.out.conflicts += 1
         self.out.committed.append(
-            CommittedRecord(seq_no, self.env.device.device_id, sess.session_id, conflict_of is not None, rec)
+            CommittedRecord(
+                seq_no,
+                self.env.device.device_id,
+                sess.session_id,
+                conflict_of is not None,
+                rec,
+                received_mono=self.env.received_mono,
+            )
         )
 
     def _connection_open(self, conn_pk: int) -> bool:
@@ -1794,6 +1834,10 @@ def _prepare_restored_copy(
         conn.execute("UPDATE storage_metadata SET value = ? WHERE name = 'cursor_epoch'", (str(secrets.randbits(32)),))
         conn.execute("UPDATE storage_metadata SET value = 'true' WHERE name = 'clean_shutdown'")
         revoked = _revoke_restored_clients(conn, clock())
+        # Device trust is reset when the copy is next opened, after its schema is current (an older backup may have
+        # no column to mark): the marker travels inside the restored copy, so it is applied exactly once, with it.
+        conn.execute("DELETE FROM storage_metadata WHERE name = ?", (DEVICE_TRUST_RESET,))
+        conn.execute("INSERT INTO storage_metadata (name, value) VALUES (?, ?)", (DEVICE_TRUST_RESET, iso(clock())))
         conn.execute(
             "INSERT INTO storage_events (at, kind, detail) VALUES (?, 'backup_restored', ?)",
             (iso(clock()), f"{detail}; {revoked} application client(s) revoked"),

@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Capabilities as assessed by the gateway policy. ``negotiated`` is always false in protocol v1.1.",
+  "properties": {
+    "assessed_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Assessed At"
+    },
+    "declared": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Declared",
+      "type": "array"
+    },
+    "device_id": {
+      "pattern": "^dev_[0-9a-z]{20,40}$",
+      "title": "Device Id",
+      "type": "string"
+    },
+    "negotiated": {
+      "const": false,
+      "title": "Negotiated",
+      "type": "boolean"
+    },
+    "record_types": {
+      "items": {
+        "enum": [
+          "inference",
+          "device_status",
+          "event",
+          "comm_diag",
+          "cmd_response"
+        ],
+        "type": "string"
+      },
+      "title": "Record Types",
+      "type": "array"
+    },
+    "refused": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Refused",
+      "type": "array"
+    },
+    "supported_by_gateway": {
+      "additionalProperties": {
+        "enum": [
+          "mandatory",
+          "optional",
+          "state_command",
+          "not_supported",
+          "provenance"
+        ],
+        "type": "string"
+      },
+      "title": "Supported By Gateway",
+      "type": "object"
+    }
+  },
+  "required": [
+    "device_id",
+    "negotiated",
+    "declared",
+    "supported_by_gateway",
+    "refused",
+    "record_types",
+    "assessed_at"
+  ],
+  "title": "CapabilityView",
+  "type": "object"
+}

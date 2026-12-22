@@ -5,13 +5,16 @@
 application not ready first (``/health/ready`` answers 503), then cancels and awaits every supervised task within
 ``shutdown_timeout_s``.
 
-Served: the health endpoints and the authentication, identity and real-time ticket operations (``api/auth.py``).
+Served: the health endpoints, the authentication, identity and real-time ticket operations (``api/auth.py``) and
+the device management, discovery and live snapshot operations (``api/devices.py``).
 Every ``/api/`` request is authenticated before routing (``api/security.py``) and every served route is checked
 against the authorisation matrix when the application is built (``verify_routes``). The rest of the planned
 application API is a design-stage contract (``contracts/openapi/planned-v1.json``) and is not mounted.
 
-Start-up order: storage, then authentication (whose persistent state lives in the store), then the credential
-cleanup task. Shutdown runs in reverse: tasks, authentication, storage.
+Start-up order: storage, then authentication (whose persistent state lives in the store), then device management
+(registry, live tracker and, when a transport is injected, the gateway), then the supervised tasks (credential and
+idempotency cleanup, live tracker). Shutdown runs in reverse: tasks, device management (running operations drain,
+the gateway's connections close), authentication, storage.
 """
 
 from __future__ import annotations
@@ -25,11 +28,15 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from . import __version__
 from .api.auth import router as auth_router
+from .api.devices import router as devices_router
 from .api.errors import install_exception_handlers
 from .api.health import router as health_router
 from .api.middleware import BodySizeLimitMiddleware, RequestContextMiddleware, TrustedHostMiddleware
 from .api.security import ApiSecurityMiddleware, verify_routes
 from .auth.service import AuthService, ConsoleSink
+from .ble.gate import GateLimits
+from .gateway.service import GatewayConfig
+from .gateway.transport import BleTransport
 from .observability import OperationalEvent, configure_logging, get_logger, log_event
 from .runtime import AppRuntime
 from .security.keys import KeyProtector
@@ -44,12 +51,25 @@ def create_app(
     key_protector: KeyProtector | None = None,
     enrolment_console: ConsoleSink | None = None,
     auth: AuthService | None = None,
+    transport: BleTransport | None = None,
+    gateway_config: GatewayConfig | None = None,
+    gate_limits: GateLimits | None = None,
 ) -> FastAPI:
     """``enrolment_console`` receives each one-time enrolment code (``serve`` passes standard output); without it
-    no enrolment code can be issued. ``auth`` substitutes the authentication service (tests)."""
+    no enrolment code can be issued. ``auth`` substitutes the authentication service (tests). ``transport`` is the
+    device gateway's BLE transport: ``serve`` passes none (physical collection is not authorised); tests and the
+    synthetic demonstration inject a simulated one. A physical transport is refused when the gateway starts."""
     settings = settings or Settings()
     configure_logging(settings.log_level, settings.log_format)
-    runtime = AppRuntime.create(settings, key_protector=key_protector, auth=auth, enrolment_console=enrolment_console)
+    runtime = AppRuntime.create(
+        settings,
+        key_protector=key_protector,
+        auth=auth,
+        enrolment_console=enrolment_console,
+        transport=transport,
+        gateway_config=gateway_config,
+        gate_limits=gate_limits,
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -66,6 +86,10 @@ def create_app(
         await runtime.telemetry.start(runtime.key_protector)
         await runtime.start_auth()
         runtime.supervisor.spawn("auth-cleanup", runtime.auth.run_cleanup())
+        runtime.start_devices()
+        if runtime.devices.tracker is not None:
+            runtime.supervisor.spawn("device-live-tracker", runtime.devices.tracker.run())
+            runtime.supervisor.spawn("device-cleanup", runtime.devices.run_cleanup())
         runtime.refresh_components()
         log_event(_log, OperationalEvent.APP_STARTED, ready=runtime.components.ready())
         try:
@@ -74,6 +98,13 @@ def create_app(
             runtime.shutting_down = True
             log_event(_log, OperationalEvent.APP_STOPPING, running_tasks=len(runtime.supervisor.running))
             unfinished = list(await runtime.supervisor.shutdown(settings.shutdown_timeout_s))
+            # Device management drains its operations and closes the gateway's connections while the writer still
+            # records them; then authentication, then storage.
+            try:
+                unfinished += await runtime.devices.stop(settings.shutdown_timeout_s)
+            except Exception:  # noqa: BLE001 - reported through the exit status, never hidden
+                log_event(_log, OperationalEvent.TASK_FAILED, logging.ERROR, exc_info=True, task="devices")
+                unfinished.append("devices")
             # Authentication drains its running operations while the store's writer still serves them; the writer
             # stops afterwards (telemetry). Work it could not complete is reported, never hidden.
             unfinished += await runtime.auth.stop(settings.shutdown_timeout_s)
@@ -105,6 +136,7 @@ def create_app(
     install_exception_handlers(app)
     app.include_router(health_router)
     app.include_router(auth_router)
+    app.include_router(devices_router)
     verify_routes(app)  # deny by default: a route outside the authorisation matrix stops the start
 
     # Middleware: the last added is the outermost. Order of a request: correlation and security headers, trusted

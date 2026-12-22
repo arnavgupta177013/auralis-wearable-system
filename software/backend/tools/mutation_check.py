@@ -2,7 +2,8 @@
 
 Each mutant disables one safety rule (compatibility policy, session gate, domain contract, redaction, network
 exposure, encryption at rest, key binding, origin isolation, idempotency, cursor integrity, credential lifetime,
-rotation and revocation, authorisation, browser and WebSocket protections, ...). For every mutant
+rotation and revocation, authorisation, browser and WebSocket protections, device access, revocation and live
+freshness, ...). For every mutant
 the tool copies ``src/`` into a temporary directory, applies the single textual change there, and runs the tests that
 must catch it with ``PYTHONPATH`` pointing at the copy (verified per run).
 
@@ -77,6 +78,22 @@ TWS, TRL, TRD, TPER = (
 )
 THTTP = "tests/test_auth_http.py"
 TREC = "tests/test_auth_recovery.py"
+DSV, DDI, DCU, DLI, DFE = (
+    "devices/service.py",
+    "devices/discovery.py",
+    "devices/cursor.py",
+    "devices/live.py",
+    "devices/features.py",
+)
+PDE, ADE, DMO = "persistence/devices.py", "api/devices.py", "contracts/device_models.py"
+TDA, TDU = "tests/test_device_api.py", "tests/test_device_units.py"
+TFR, TCO, TRE = "tests/test_device_freshness.py", "tests/test_device_consistency.py", "tests/test_device_restore.py"
+TLC, TID, TCA = (
+    "tests/test_gateway_lifecycle.py",
+    "tests/test_device_idempotency.py",
+    "tests/test_device_cancellation.py",
+)
+TRF = "tests/test_device_reauthorisation_field.py"
 MUTANTS: tuple[Mutant, ...] = (
     Mutant("M01", C, "    if missing:\n", "    if False:\n", (T,), "missing mandatory capability accepted"),
     Mutant("M02", C, 'if policy.minor_version_policy == "known_only":', "if False:", (T,), "newer minor accepted"),
@@ -1033,10 +1050,10 @@ MUTANTS: tuple[Mutant, ...] = (
     Mutant(
         "M123",
         GW,
-        "            dropped, self._dropped = self._dropped, {}\n        for token, data in items:\n",
+        "            dropped, self._dropped = self._dropped, {}\n        for token, data, arrived in items:\n",
         "            dropped, self._dropped = self._dropped, {}\n"
         "            self._scheduled = False\n"
-        "        for token, data in items:\n",
+        "        for token, data, arrived in items:\n",
         ("tests/test_gateway_callbacks.py",),
         "a synchronous drain lets every later foreign notification schedule another callback",
     ),
@@ -1635,6 +1652,612 @@ MUTANTS: tuple[Mutant, ...] = (
         '        "DELETE FROM auth_refresh_tokens WHERE 0 AND generation < "',
         (TS,),
         "a restored copy keeps every digest of the families the restore ends",
+    ),
+    Mutant(
+        "M198",
+        DSV,
+        "        if not principal.access.allows_device(device_id):\n            raise self._refuse_access(",
+        "        if False:\n            raise self._refuse_access(",
+        (TDA,),
+        "a device outside the credential's grant is served (object-level access)",
+    ),
+    Mutant(
+        "M199",
+        DSV,
+        "        accessible = principal.access.devices\n",
+        "        accessible = None\n",
+        (TDA,),
+        "the device list ignores the credential's device grant",
+    ),
+    Mutant(
+        "M200",
+        DSV,
+        "            if row is not None and not principal.access.allows_device(row.device_id):\n"
+        "                continue",
+        "            if False:\n                continue",
+        (TDA,),
+        "discovery discloses a registered device the credential may not see",
+    ),
+    Mutant(
+        "M201",
+        DSV,
+        "            if principal.access.devices is not None:\n",
+        "            if False:\n",
+        (TDA,),
+        "a credential restricted to some devices registers a new one (outside its grant)",
+    ),
+    Mutant(
+        "M202",
+        DSV,
+        "                if rec.request_digest != digest:\n",
+        "                if False:\n",
+        (TDA,),
+        "an Idempotency-Key reused with another request replays the first result",
+    ),
+    Mutant(
+        "M203",
+        DSV,
+        "            rec = await self._read(repo.idempotency, principal.client_id, operation_id, kd, now)",
+        "            rec = await self._read(repo.idempotency, principal.client_id, 'other', kd, now)",
+        (TDA,),
+        "an Idempotency-Key is never found again (duplicates are executed twice)",
+    ),
+    Mutant(
+        "M204",
+        DSV,
+        "        async with self._idem_locks.hold((principal.client_id, operation_id, kd)):",
+        "        async with contextlib.nullcontext():",
+        (TDA,),
+        "concurrent requests with one key are not serialised (duplicate effects)",
+    ),
+    Mutant(
+        "M205",
+        DSV,
+        "            expires = now + IDEMPOTENCY_WINDOW\n",
+        "            expires = now + IDEMPOTENCY_WINDOW * 365\n",
+        (TDA,),
+        "idempotency records outlive their 24-hour window",
+    ),
+    Mutant(
+        "M206",
+        PDE,
+        "                    idempotency_records.c.expires_at > iso(now),",
+        "                    idempotency_records.c.expires_at > '',",
+        (TDU, TDA),
+        "an expired idempotency record still replays",
+    ),
+    Mutant(
+        "M207",
+        DSV,
+        '                    withdrawn = await self._withdraw(current, "device_revoked")\n',
+        "                    withdrawn = True\n",
+        (TDA,),
+        "revocation leaves the device connected",
+    ),
+    Mutant(
+        "M208",
+        PDE,
+        "            if r.revoked_at is None:\n",
+        "            if True:\n",
+        (TDU,),
+        "a repeated revocation rewrites the first revocation time",
+    ),
+    Mutant(
+        "M209",
+        GW,
+        "        if reg.revoked:\n",
+        "        if False:\n",
+        (TDA,),
+        "the gateway connects a revoked device when asked directly",
+    ),
+    Mutant(
+        "M210",
+        S,
+        "                revoked=row.revoked_at is not None,",
+        "                revoked=False,",
+        (TDU, TDA),
+        "the store reports a revoked device as active to the gateway",
+    ),
+    Mutant(
+        "M211",
+        DSV,
+        "                if last is not None and self._mono() - last < MANUAL_CONNECT_COOLDOWN_S:",
+        "                if False:",
+        (TDA,),
+        "manual connection requests bypass the cooldown",
+    ),
+    Mutant(
+        "M212",
+        DSV,
+        "                if worker is not None and worker.finished_reason is None:\n"
+        "                    state: ConnectionState",
+        "                if False:\n                    state: ConnectionState",
+        (TDA,),
+        "a connection request interferes with a link the gateway already manages",
+    ),
+    Mutant(
+        "M213",
+        DSV,
+        "    if report is not None and report.hardware_line in {line.value for line in NO_BATTERY_SENSE_LINES}:",
+        "    if False:",
+        (TDU,),
+        "a battery value is reported for a board without a battery divider",
+    ),
+    Mutant(
+        "M214",
+        DSV,
+        "    if not power.sensed or power.battery_state not in _BATTERY_MEASURED:",
+        "    if not power.sensed:",
+        (TDU,),
+        "a battery value is reported for a not-fitted or unknown battery",
+    ),
+    Mutant(
+        "M215",
+        DSV,
+        '    if hardware_line in NO_BATTERY_SENSE_LINES and "battery_voltage" in supported:',
+        "    if False:",
+        (TDU,),
+        "the capability view presents battery sensing on the as-built board",
+    ),
+    Mutant(
+        "M216",
+        DLI,
+        "        or value_boot != live_boot\n",
+        "",
+        (TDU, TDA),
+        "a value of another boot is reported current",
+    ),
+    Mutant(
+        "M217",
+        DLI,
+        "        or now_mono - received_mono > limit_s\n",
+        "",
+        (TDU, TDA),
+        "an old value is reported current",
+    ),
+    Mutant(
+        "M218",
+        DLI,
+        "        or live_boot is None\n",
+        "",
+        (TDU, TDA),
+        "a value is reported current while no admitting link exists",
+    ),
+    Mutant(
+        "M219",
+        DCU,
+        "    if not hmac.compare_digest(mac, hmac.new(key, body, hashlib.sha256).digest()[:_MAC_BYTES]):",
+        "    if False:",
+        (TDU, TDA),
+        "a forged or altered cursor is accepted",
+    ),
+    Mutant(
+        "M220",
+        DCU,
+        "    if version != CURSOR_VERSION or not hmac.compare_digest(cur_scope, scope):",
+        "    if version != CURSOR_VERSION:",
+        (TDU, TDA),
+        "a cursor of another client or grant is accepted",
+    ),
+    Mutant(
+        "M221",
+        DCU,
+        "    if cur_epoch != epoch or (now - _EPOCH).total_seconds() >= expires:",
+        "    if cur_epoch != epoch:",
+        (TDU, TDA),
+        "an expired cursor is accepted",
+    ),
+    Mutant(
+        "M222",
+        DCU,
+        '    return hashlib.sha256(f"devices-v1|{client_id}|{access}".encode()).digest()[:16]',
+        '    return hashlib.sha256(f"devices-v1|{access}".encode()).digest()[:16]',
+        (TDU, TDA),
+        "cursors are not bound to the client",
+    ),
+    Mutant(
+        "M223",
+        DDI,
+        "            if peer.name != ADVERTISED_NAME:\n",
+        "            if False:\n",
+        (TDA, TDU),
+        "foreign advertisers are listed as AURALIS candidates",
+    ),
+    Mutant(
+        "M224",
+        DDI,
+        "            if len(self._candidates) >= CANDIDATE_LIMIT:\n",
+        "            if False:\n",
+        (TDU,),
+        "discovery lists an unbounded number of candidates",
+    ),
+    Mutant(
+        "M225",
+        DDI,
+        "        if not self.scanning and self._candidates and self._mono() >= self._valid_until:",
+        "        if False:",
+        (TDU,),
+        "discovery candidates never expire",
+    ),
+    Mutant(
+        "M226",
+        DDI,
+        "        self._drop_all(expired=False)\n        self.scanning = True",
+        "        self.scanning = True",
+        (TDA,),
+        "a new scan keeps the previous scan's candidates valid",
+    ),
+    Mutant(
+        "M227",
+        DDI,
+        "        self._settle()\n        return bool(done)",
+        "        return bool(done)",
+        (TDU,),
+        "a scan cancelled before it ran stays reported as scanning",
+    ),
+    Mutant(
+        "M228",
+        DMO,
+        "    if any(unicodedata.category(c) in _REFUSED_CATEGORIES for c in text):",
+        "    if False:",
+        (TDU, TDA),
+        "display names may carry control or invisible characters",
+    ),
+    Mutant(
+        "M229",
+        DFE,
+        "    elif not facts.store_open:",
+        "    elif False:",
+        (TDU, TDA),
+        "a feature is reported available although its store is not",
+    ),
+    Mutant(
+        "M230",
+        PDE,
+        ".scalar_one() >= MAX_REGISTERED_DEVICES:",
+        ".scalar_one() >= MAX_REGISTERED_DEVICES + 1000:",
+        (TDU, TDA),
+        "the device registry is unbounded",
+    ),
+    Mutant(
+        "M231",
+        DSV,
+        "        session = await self._read(repo.open_session, row.pk, origins) if origins else None",
+        "        session = await self._read(repo.open_session, row.pk, frozenset(DataOrigin))",
+        (TDA,),
+        "live and health views show values of an origin the credential may not read",
+    ),
+    Mutant(
+        "M232",
+        ADE,
+        '    response.headers["Location"] = f"{PREFIX}/devices/{outcome.device.device_id}"\n',
+        "",
+        (TDA,),
+        "a registration answers without the Location of the new device",
+    ),
+    Mutant(
+        "M233",
+        ADE,
+        '    DeviceNotFoundError: (404, ErrorCode.DEVICE_NOT_FOUND, "No such device."),',
+        '    DeviceNotFoundError: (403, ErrorCode.FORBIDDEN, "No such device."),',
+        (TDA,),
+        "an inaccessible device is distinguishable from an unknown one",
+    ),
+    Mutant(
+        "M234",
+        DSV,
+        "        state = self.connection_state(row)\n        identity = self._live_identity(row)",
+        "        identity = self._live_identity(row)\n        state = ConnectionState.STREAMING",
+        (TDA,),
+        "a device is reported streaming regardless of the gateway",
+    ),
+    Mutant(
+        "M235",
+        DSV,
+        "                        if e.revoked:\n",
+        "                        if False:\n",
+        (TDA,),
+        "registering a revoked device again is reported as an ordinary duplicate",
+    ),
+    Mutant(
+        "M236",
+        DSV,
+        "        if obs is None or obs.session_id != session.session_id or obs.origin is not session.origin:",
+        "        if obs is None:",
+        (TDA,),
+        "the live view shows a value of another recording session or origin",
+    ),
+    Mutant(
+        "M237",
+        PDE,
+        "        q = q.order_by(devices.c.registered_at.desc(), devices.c.id.desc()).limit(limit)",
+        "        q = q.order_by(devices.c.last_seen_at.desc(), devices.c.registered_at.desc(), devices.c.id.desc())"
+        ".limit(limit)",
+        (TDA,),
+        "the device list is ordered by a key that changes while a client pages",
+    ),
+    Mutant(
+        "M238",
+        GW,
+        "        received = self._receipt(arrived)\n",
+        "        received = self._receipt(self.gw.monotonic())\n",
+        (TFR,),
+        "the receipt instant is taken after the gateway queue, not in the transport callback",
+    ),
+    Mutant(
+        "M239",
+        GW,
+        ("        return arrived if self._held_since is None else min(arrived, self._held_since)\n"),
+        "        return arrived\n",
+        (TFR,),
+        "records held during the compatibility check carry the instant of their release",
+    ),
+    Mutant(
+        "M240",
+        DLI,
+        ("        received_mono is None\n        or limit_s is None\n"),
+        "        limit_s is None\n",
+        (TFR,),
+        "a value without a receipt instant is reported current",
+    ),
+    Mutant(
+        "M241",
+        GW,
+        "            received_mono=received_mono,\n",
+        "            received_mono=self.gw.monotonic(),\n",
+        (TFR,),
+        "the receipt instant is taken when the gate emits, not when the transport delivered",
+    ),
+    Mutant(
+        "M242",
+        DSV,
+        ("            if not force and (missing or (report and live_report is None and not read_report)):\n"),
+        "            if False:\n",
+        (TCO,),
+        "a value the tracker forgot during the reads is shown without its stored fallback",
+    ),
+    Mutant(
+        "M243",
+        DSV,
+        (
+            "            open_gap = await self._read(repo.open_gap, session) if gap and sessi"
+            "on is not None else None\n"
+            "            if report and (force or self._live_report(row) is None):\n"
+            "                stored_report, read_report = await self._read(repo.latest_report"
+            ", row.pk), True\n"
+            "            # ---- the observation point: no await below this line ----\n"
+            "            tracked_inf = self._tracked(inf_table, row, session) if session is n"
+            "ot None else None\n"
+            "            tracked_status = self._tracked(status_table, row, session) if sessio"
+            "n is not None else None\n"
+            "            live_report = self._live_report(row) if report else None\n"
+            "            missing = session is not None and (\n"
+            "                (tracked_inf is None and not read_inf) or (tracked_status is Non"
+            "e and not read_status)\n"
+            "            )\n"
+            "            if not force and (missing or (report and live_report is None and not"
+            " read_report)):\n"
+            '                self.counters.add("live_reads_repeated")\n'
+            "                continue\n"
+            "            inf_limit, status_limit = self._limits(row)\n"
+            "            return _Observation(\n"
+            "                session=session,\n"
+            "                inference=(tracked_inf or _Value.stored(stored_inf)) if session "
+            "is not None else _Value.none(),\n"
+            "                status=(tracked_status or _Value.stored(stored_status)) if sessi"
+            "on is not None else _Value.none(),\n"
+            "                open_gap=open_gap,\n"
+            "                report=live_report or stored_report,\n"
+            "                state=self.connection_state(row),\n"
+            "                live_boot=self._live_boot(row),\n"
+        ),
+        (
+            "            early = (self.connection_state(row), self._live_boot(row))\n"
+            "            open_gap = await self._read(repo.open_gap, session) if gap and sessi"
+            "on is not None else None\n"
+            "            if report and (force or self._live_report(row) is None):\n"
+            "                stored_report, read_report = await self._read(repo.latest_report"
+            ", row.pk), True\n"
+            "            # ---- the observation point: no await below this line ----\n"
+            "            tracked_inf = self._tracked(inf_table, row, session) if session is n"
+            "ot None else None\n"
+            "            tracked_status = self._tracked(status_table, row, session) if sessio"
+            "n is not None else None\n"
+            "            live_report = self._live_report(row) if report else None\n"
+            "            missing = session is not None and (\n"
+            "                (tracked_inf is None and not read_inf) or (tracked_status is Non"
+            "e and not read_status)\n"
+            "            )\n"
+            "            if not force and (missing or (report and live_report is None and not"
+            " read_report)):\n"
+            '                self.counters.add("live_reads_repeated")\n'
+            "                continue\n"
+            "            inf_limit, status_limit = self._limits(row)\n"
+            "            return _Observation(\n"
+            "                session=session,\n"
+            "                inference=(tracked_inf or _Value.stored(stored_inf)) if session "
+            "is not None else _Value.none(),\n"
+            "                status=(tracked_status or _Value.stored(stored_status)) if sessi"
+            "on is not None else _Value.none(),\n"
+            "                open_gap=open_gap,\n"
+            "                report=live_report or stored_report,\n"
+            "                state=early[0],\n"
+            "                live_boot=early[1],\n"
+        ),
+        (TCO,),
+        "the connection state and boot are read before the store reads, not at the observation point",
+    ),
+    Mutant(
+        "M244",
+        S,
+        "            .values(reauthorisation_required_at=marker)\n",
+        "            .values(reauthorisation_required_at=None)\n",
+        (TRE,),
+        "a restore leaves restored registrations trusted",
+    ),
+    Mutant(
+        "M245",
+        S,
+        "        dropped = conn.execute(delete(idempotency_records)).rowcount\n",
+        "        dropped = 0\n",
+        (TRE,),
+        "a restore keeps the backup's idempotency records",
+    ),
+    Mutant(
+        "M246",
+        S,
+        (
+            '        conn.execute("INSERT INTO storage_metadata (name, value) VALUES (?, ?)",'
+            " (DEVICE_TRUST_RESET, iso(clock())))\n"
+        ),
+        "",
+        (TRE,),
+        "a restored copy is not marked for the device trust reset",
+    ),
+    Mutant(
+        "M247",
+        S,
+        ("            .where(devices.c.revoked_at.is_(None), devices.c.reauthorisation_required_at.is_(None))\n"),
+        "            .where(devices.c.reauthorisation_required_at.is_(None))\n",
+        (TRE,),
+        "the trust reset also marks revoked registrations",
+    ),
+    Mutant(
+        "M248",
+        GW,
+        "        if reg.reauthorisation_required:\n",
+        "        if False:\n",
+        (TRE,),
+        "the gateway connects a registration that needs reauthorisation",
+    ),
+    Mutant(
+        "M249",
+        PDE,
+        "                and existing.reauthorisation_required_at is not None\n",
+        "",
+        (TRE,),
+        "registering a trusted device again reauthorises it instead of answering already registered",
+    ),
+    Mutant(
+        "M250",
+        GW,
+        ("        worker = self.workers.get(peer_ref)\n        if worker is None:\n            return True\n"),
+        ("        worker = self.workers.pop(peer_ref, None)\n        if worker is None:\n            return True\n"),
+        (TLC,),
+        "a worker being withdrawn is forgotten before it has ended",
+    ),
+    Mutant(
+        "M251",
+        GW,
+        "        if not self._running():\n",
+        "        if False:\n",
+        (TLC,),
+        "a device whose registration was read while the gateway stopped is started",
+    ),
+    Mutant(
+        "M252",
+        GW,
+        "        return sorted(unfinished)\n",
+        "        return []\n",
+        (TLC,),
+        "a stop that had to cancel workers is reported clean",
+    ),
+    Mutant(
+        "M253",
+        GW,
+        "        return [running[t] for t in pending]\n",
+        "        return []\n",
+        (TLC,),
+        "a withdrawal that had to cancel its worker is reported as finished",
+    ),
+    Mutant(
+        "M254",
+        DSV,
+        ("        if await self.gateway.remove_device(row.peer_ref, cause=cause, timeout_s=timeout):\n"),
+        ("        if await self.gateway.remove_device(row.peer_ref, cause=cause, timeout_s=timeout) or True:\n"),
+        (TLC,),
+        "an unfinished withdrawal during revocation is not reported",
+    ),
+    Mutant(
+        "M255",
+        DSV,
+        "            if rec is not None:\n",
+        "            if False:\n",
+        (TID,),
+        "a repeat within the window executes the request again instead of replaying it",
+    ),
+    Mutant(
+        "M256",
+        PDE,
+        "                    idempotency_records.c.expires_at > iso(now),\n",
+        "                    idempotency_records.c.expires_at >= iso(now),\n",
+        (TID,),
+        "a record still replays at the instant its window ends",
+    ),
+    Mutant(
+        "M257",
+        DSV,
+        "                cancelled = True\n",
+        "                raise\n",
+        (TCA,),
+        "a cancelled request abandons its submitted write and releases its locks",
+    ),
+    Mutant(
+        "M258",
+        DSV,
+        "    return row.reauthorisation_required and not row.revoked\n",
+        "    return row.reauthorisation_required\n",
+        (TRF,),
+        "a revoked registration carrying a restore mark is reported as requiring reauthorisation",
+    ),
+    Mutant(
+        "M259",
+        DSV,
+        "    return row.reauthorisation_required and not row.revoked\n",
+        "    return False\n",
+        (TRF,),
+        "a registration a restore brought back is never reported as requiring reauthorisation",
+    ),
+    Mutant(
+        "M260",
+        DSV,
+        "            reauthorisation_required=needs_reauthorisation(row),\n",
+        "            reauthorisation_required=False,\n",
+        (TRF,),
+        "the device representation never reports the restore mark",
+    ),
+    Mutant(
+        "M261",
+        DSV,
+        "                    reauthorisation_required=row is not None and needs_reauthorisation(row),\n",
+        "                    reauthorisation_required=False,\n",
+        (TRF,),
+        "a discovery candidate never reports the restore mark of its registration",
+    ),
+    Mutant(
+        "M262",
+        DSV,
+        "                    reauthorisation_required=row is not None and needs_reauthorisation(row),\n",
+        "                    reauthorisation_required=row is not None and row.reauthorisation_required,\n",
+        (TRF,),
+        "a candidate of a revoked registration is offered the reauthorisation path",
+    ),
+    Mutant(
+        "M263",
+        DSV,
+        "            reauthorisation_required=needs_reauthorisation(row),\n",
+        "            reauthorisation_required=row.reauthorisation_required,\n",
+        (TRF,),
+        "the device representation reports the raw mark, ignoring revocation",
+    ),
+    Mutant(
+        "M264",
+        DSV,
+        "            if row is not None and not principal.access.allows_device(row.device_id):\n",
+        "            if row is not None and not principal.access.allows_device(row.device_id)"
+        " and not needs_reauthorisation(row):\n",
+        (TRF,),
+        "discovery discloses an inaccessible registration that requires reauthorisation",
     ),
 )
 

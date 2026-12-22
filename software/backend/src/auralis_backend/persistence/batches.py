@@ -49,6 +49,9 @@ class IngestEnvelope:
     boot: BootSnapshot | None = None
     identity: DeviceInfo | None = None
     local_utc_offset_minutes: int | None = None
+    #: The gateway's monotonic instant at which the records of this envelope were received (process-local: carried
+    #: to the committed-record bus for the live views' freshness, never stored). None: no trustworthy instant.
+    received_mono: float | None = None
 
     @property
     def size(self) -> int:
@@ -70,6 +73,8 @@ class CommittedRecord:
     session_id: str
     is_conflict: bool
     record: AdmittedRecord
+    #: The envelope's monotonic receipt instant (``IngestEnvelope.received_mono``); never stored.
+    received_mono: float | None = None
 
 
 @dataclass

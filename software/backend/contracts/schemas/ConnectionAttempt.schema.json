@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "accepted": {
+      "title": "Accepted",
+      "type": "boolean"
+    },
+    "device_id": {
+      "pattern": "^dev_[0-9a-z]{20,40}$",
+      "title": "Device Id",
+      "type": "string"
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Why the attempt was not started (revoked, incompatible, busy).",
+      "title": "Reason"
+    },
+    "state": {
+      "title": "State",
+      "type": "string"
+    }
+  },
+  "required": [
+    "device_id",
+    "accepted",
+    "state",
+    "reason"
+  ],
+  "title": "ConnectionAttempt",
+  "type": "object"
+}
