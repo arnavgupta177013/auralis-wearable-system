@@ -412,6 +412,9 @@ Sorting one page sorts only that page. To show another order (for example the mo
   that received it. Stop when `has_more` is false (`next_cursor` null).
 * `400 cursor_invalid` (altered, from another client, or the credential's device access changed) and
   `410 cursor_expired` (older than 24 hours, or the store was restored): start again without a cursor.
+* These two are the only query parameters of the device operations. Any other parameter, or one given twice, answers
+  422 on every device operation (since 24 Dec 2026; before, it was ignored): leave out `cursor` on the first page
+  instead of sending it empty. Details and a helper are in the authentication guide, section 3.
 * Never parse a cursor: it is opaque (it carries only a position, an expiry and an integrity check).
 
 ## 9. Device detail and display-name update
@@ -591,7 +594,7 @@ Errors use the standard envelope (`error.code`, `message`, `correlation_id`, `re
 | 404 | `not_found` | compatibility not assessed yet |
 | 409 | `conflict`, `device_revoked` | show the refusal; no automatic retry |
 | 410 | `cursor_expired` | restart the listing |
-| 422 | `request_validation_failed`, `idempotency_key_reused` | fix the request |
+| 422 | `request_validation_failed`, `idempotency_key_reused` | fix the request (an unknown or repeated query parameter is one of the causes) |
 | 429 | `rate_limited` | wait `Retry-After` seconds |
 | 503 | `service_unavailable` | `retryable: true` → wait `Retry-After`; `false` → storage disabled: show "device management unavailable" |
 

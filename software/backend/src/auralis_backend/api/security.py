@@ -17,15 +17,24 @@
     Route dependency: the operation's scope from the matrix (``policy.OPERATION_POLICIES``) and its rate limit.
     ``verify_routes`` refuses to start an application in which any route under ``/api/`` lacks it, or any route
     outside ``/api/`` is not a known public endpoint.
+
+``KnownParameters``
+    Route dependency of every operation: a query parameter the operation does not declare, and one given twice, are
+    refused (422) before anything happens, instead of being ignored. It is the last dependency of a route, so a
+    request that may not use the operation at all is still answered 401, 403, 415 or 429 (section 2 of
+    application-api-contract.md). ``verify_routes`` refuses a route without it.
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from typing import Any, Final
+from typing import Annotated, Any, Final
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request, params
+from fastapi._compat import field_annotation_is_sequence
+from fastapi.dependencies.utils import get_flat_params
+from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute, iter_route_contexts
 from starlette.routing import BaseRoute, Mount, WebSocketRoute
 
@@ -242,6 +251,43 @@ def authorized(operation_id: str) -> Callable[[Request], Principal]:
     return dependency
 
 
+async def known_parameters(request: Request) -> None:
+    """Refuse a query parameter the operation does not declare, and one given twice unless it is declared as a list.
+    What is declared is read from the route itself. The name is the client's input, so the error does not repeat
+    it."""
+    several = {
+        p.alias: field_annotation_is_sequence(p.field_info.annotation)
+        for p in request.scope["route"].dependant.query_params
+    }
+    names = [name for name, _ in request.query_params.multi_items()]
+    errors = []
+    if not several.keys() >= set(names):
+        errors.append({"type": "extra_forbidden", "loc": ("query",), "msg": "Unknown query parameter"})
+    single = [name for name in names if not several.get(name)]
+    if len(single) != len(set(single)):
+        errors.append({"type": "repeated_parameter", "loc": ("query",), "msg": "Query parameter given twice"})
+    if errors:
+        raise RequestValidationError(errors)
+
+
+#: Declared after the dependency that admits the request (``authorized``, or the browser protections).
+KnownParameters = Annotated[None, Depends(known_parameters)]
+
+
+def _query_problems(route: APIRoute) -> list[str]:
+    """Every operation checks its query, as its last dependency, and declares its parameters where the check sees
+    them: one by one, on the handler."""
+    dependant = route.dependant
+    problems = []
+    if not dependant.dependencies or dependant.dependencies[-1].call is not known_parameters:
+        problems.append(f"{route.operation_id} does not check its query parameters last")
+    # What FastAPI reads from the query, those of dependencies included; a model is replaced by its fields.
+    read = [p for p in get_flat_params(dependant) if isinstance(p.field_info, params.Query)]
+    if {id(p) for p in read} != {id(p) for p in dependant.query_params}:
+        problems.append(f"{route.operation_id} declares query parameters outside its handler")
+    return problems
+
+
 def _route_operation(route: APIRoute) -> str | None:
     for dep in route.dependant.dependencies:
         op = getattr(dep.call, _POLICY_ATTR, None)
@@ -256,8 +302,8 @@ class RouteSecurityError(RuntimeError):
 
 def verify_routes(app: FastAPI) -> None:
     """Every route under /api/ must be an implemented operation of the matrix, with matching method and path, and
-    every bearer operation must carry its ``authorized`` dependency. Routes outside /api/ must be known public
-    endpoints. Raises ``RouteSecurityError``."""
+    every bearer operation must carry its ``authorized`` dependency; every operation must check its query parameters.
+    Routes outside /api/ must be known public endpoints. Raises ``RouteSecurityError``."""
     problems: list[str] = []
     # Included routers are resolved lazily by FastAPI; the route contexts are the routes as they are served
     # (prefix applied), whatever the nesting.
@@ -289,7 +335,7 @@ def _route_problems(route: BaseRoute, path: str) -> list[str]:
         problems.append(f"{policy.operation_id} lacks its authorisation dependency")
     if policy.authentication is not Authentication.BEARER and guarded is not None:
         problems.append(f"{policy.operation_id} is public but carries a bearer dependency")
-    return problems
+    return problems + _query_problems(route)
 
 
 def openapi_extra(operation_id: str) -> dict[str, Any]:

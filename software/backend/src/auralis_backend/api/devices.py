@@ -48,7 +48,7 @@ from ..domain.identity import RegisteredDevice
 from ..domain.sessions import CompatibilityReport
 from .auth import ERRORS
 from .errors import ApiError
-from .security import PREFIX, authorized, openapi_extra
+from .security import PREFIX, KnownParameters, authorized, openapi_extra
 
 router = APIRouter(prefix=PREFIX)
 
@@ -159,7 +159,9 @@ def _responses(*extra: _Docs) -> dict[int | str, dict[str, Any]]:
     openapi_extra=openapi_extra("list_feature_availability"),
 )
 async def list_feature_availability(
-    request: Request, principal: Annotated[Principal, Depends(authorized("list_feature_availability"))]
+    request: Request,
+    principal: Annotated[Principal, Depends(authorized("list_feature_availability"))],
+    _known: KnownParameters,
 ) -> list[FeatureAvailability]:
     """Computed from the running configuration (storage, transport) and the as-built hardware facts. A feature is
     ``available`` only when this process can serve it now."""
@@ -177,7 +179,7 @@ async def list_feature_availability(
     openapi_extra=openapi_extra("get_discovery"),
 )
 async def get_discovery(
-    request: Request, principal: Annotated[Principal, Depends(authorized("get_discovery"))]
+    request: Request, principal: Annotated[Principal, Depends(authorized("get_discovery"))], _known: KnownParameters
 ) -> DiscoveryState:
     """Candidates are valid for the scan that found them and expire 120 s after it ends. Candidates already
     registered to a device the credential may not see are not listed."""
@@ -198,7 +200,10 @@ async def get_discovery(
     openapi_extra=openapi_extra("start_scan"),
 )
 async def start_scan(
-    request: Request, body: ScanRequest, principal: Annotated[Principal, Depends(authorized("start_scan"))]
+    request: Request,
+    body: ScanRequest,
+    principal: Annotated[Principal, Depends(authorized("start_scan"))],
+    _known: KnownParameters,
 ) -> DiscoveryState:
     """At most one scan runs at a time (409 while one runs). The scan ends after ``duration_s``; poll
     ``GET /discovery`` for candidates. A new scan invalidates the previous scan's candidates."""
@@ -231,6 +236,7 @@ async def register_device(
     response: Response,
     body: DeviceRegistration,
     principal: Annotated[Principal, Depends(authorized("register_device"))],
+    _known: KnownParameters,
     idempotency_key: IdempotencyKey = None,
 ) -> RegisteredDevice:
     """Answers 201 with ``Location``. The connection outcome is the device's ``connection_state``, never part of the
@@ -262,6 +268,7 @@ async def register_device(
 async def list_devices(
     request: Request,
     principal: Annotated[Principal, Depends(authorized("list_devices"))],
+    _known: KnownParameters,
     cursor: Cursor = None,
     limit: Limit = 50,
 ) -> Page[RegisteredDevice]:
@@ -286,7 +293,10 @@ async def list_devices(
     openapi_extra=openapi_extra("get_device"),
 )
 async def get_device(
-    request: Request, device_id: DevicePath, principal: Annotated[Principal, Depends(authorized("get_device"))]
+    request: Request,
+    device_id: DevicePath,
+    principal: Annotated[Principal, Depends(authorized("get_device"))],
+    _known: KnownParameters,
 ) -> RegisteredDevice:
     try:
         return await _service(request).get(principal, device_id)
@@ -308,6 +318,7 @@ async def update_device(
     device_id: DevicePath,
     body: DeviceUpdate,
     principal: Annotated[Principal, Depends(authorized("update_device"))],
+    _known: KnownParameters,
 ) -> RegisteredDevice:
     """``display_name: null`` clears the name. Names are normalised (NFC, trimmed); control and format characters are
     refused. A revoked device can still be renamed."""
@@ -332,6 +343,7 @@ async def revoke_device(
     request: Request,
     device_id: DevicePath,
     principal: Annotated[Principal, Depends(authorized("revoke_device"))],
+    _known: KnownParameters,
     idempotency_key: IdempotencyKey = None,
 ) -> RegisteredDevice:
     """Requires admin. Idempotent: revoking a revoked device answers 200 with the first revocation time. The device is
@@ -358,6 +370,7 @@ async def request_connection(
     request: Request,
     device_id: DevicePath,
     principal: Annotated[Principal, Depends(authorized("request_connection"))],
+    _known: KnownParameters,
 ) -> ConnectionAttempt:
     """Not idempotent. ``accepted: false`` with ``reason`` ``busy`` (connecting or connected), ``reconnect_scheduled``
     (the gateway's backoff is running) or ``cooldown`` (a request within the last 5 s) leaves the gateway as it is."""
@@ -377,7 +390,10 @@ async def request_connection(
     openapi_extra=openapi_extra("get_device_health"),
 )
 async def get_device_health(
-    request: Request, device_id: DevicePath, principal: Annotated[Principal, Depends(authorized("get_device_health"))]
+    request: Request,
+    device_id: DevicePath,
+    principal: Annotated[Principal, Depends(authorized("get_device_health"))],
+    _known: KnownParameters,
 ) -> DeviceHealth:
     """``battery_mv_uncalibrated`` is null unless the device's hardware line senses its battery (the as-built
     hardware does not). Missing values are null, never zero."""
@@ -400,6 +416,7 @@ async def get_device_capabilities(
     request: Request,
     device_id: DevicePath,
     principal: Annotated[Principal, Depends(authorized("get_device_capabilities"))],
+    _known: KnownParameters,
 ) -> CapabilityView:
     """Empty lists and ``assessed_at: null`` until the device has been assessed in this process run."""
     try:
@@ -421,6 +438,7 @@ async def get_device_compatibility(
     request: Request,
     device_id: DevicePath,
     principal: Annotated[Principal, Depends(authorized("get_device_compatibility"))],
+    _known: KnownParameters,
 ) -> CompatibilityReport:
     try:
         return await _service(request).compatibility(principal, device_id)
@@ -438,7 +456,10 @@ async def get_device_compatibility(
     openapi_extra=openapi_extra("get_live_snapshot"),
 )
 async def get_live_snapshot(
-    request: Request, device_id: DevicePath, principal: Annotated[Principal, Depends(authorized("get_live_snapshot"))]
+    request: Request,
+    device_id: DevicePath,
+    principal: Annotated[Principal, Depends(authorized("get_live_snapshot"))],
+    _known: KnownParameters,
 ) -> LiveSnapshot:
     """Values of the device's current session only. ``current`` requires a value received in this process run, on
     the boot the gateway is admitting now, within the freshness limit; a value only in the store is ``stale``; no

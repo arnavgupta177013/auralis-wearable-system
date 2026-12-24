@@ -32,9 +32,7 @@ in an idempotency record.
 from __future__ import annotations
 
 import asyncio
-import concurrent.futures
 import contextlib
-import contextvars
 import hashlib
 import json
 import logging
@@ -70,11 +68,10 @@ from ..persistence.sessions import (
 )
 from ..persistence.store import CapacityExceededError, TelemetryStore, new_id
 from ..services.idempotency import IDEMPOTENCY_WINDOW, ScopedLocks, key_digest, owned_write, request_digest
+from ..services.reads import OwnedReads, ReadFailedError
 
 _log = logging.getLogger("auralis_backend.sessions")
 T = TypeVar("T")
-#: What a read worker produced: its value, or the exception it ended with.
-_Outcome = tuple[Any, BaseException | None]
 
 #: Device time between two inference windows (the frozen pipeline's step; ``Coverage.expected_windows``).
 WINDOW_STEP_MS: Final = 5000
@@ -232,8 +229,7 @@ class SessionService:
         self._annotation_turn = asyncio.Lock()
         self._closed = False
         self._in_flight = 0
-        #: The submitted reads whose worker has not finished, and whether the caller is gone.
-        self._reads: dict[concurrent.futures.Future[_Outcome], bool] = {}
+        self._reads = OwnedReads(self._read_abandoned, self._settle)
         self._idle = asyncio.Event()
         self._idle.set()
 
@@ -255,7 +251,7 @@ class SessionService:
         except TimeoutError:
             if self._in_flight:
                 unfinished.append("session_operations")
-            if any(self._reads.values()):
+            if self._reads.abandoned:
                 unfinished.append("session_reads")
         level = logging.WARNING if unfinished else logging.INFO
         log_event(_log, OperationalEvent.SESSION_SERVICE_STOPPED, level, unfinished=unfinished)
@@ -298,58 +294,19 @@ class SessionService:
 
     # -------------------------------------------------------------------------------------------- helpers
     async def _read(self, fn: Callable[[], T]) -> T:
-        """Run ``fn`` on a worker thread, accounted for until the worker has finished. If the caller is cancelled the
-        cancellation propagates at once; a read that is already running is left to end, and ``stop`` waits for it.
-        Only inside ``_operation``, which has marked the service as busy."""
-        loop = asyncio.get_running_loop()
-        work: concurrent.futures.Future[_Outcome] = concurrent.futures.Future()
-
-        def run() -> None:
-            if not work.set_running_or_notify_cancel():
-                return  # cancelled while it waited for a worker
-            try:
-                work.set_result((fn(), None))
-            except BaseException as e:  # noqa: BLE001 - handed to the caller or, if there is none left, to _ended
-                work.set_result((None, e))
-
-        def ended(_: Any) -> None:
-            with contextlib.suppress(RuntimeError):  # the loop closed without waiting: nobody is left to tell
-                loop.call_soon_threadsafe(self._ended, work)
-
-        self._reads[work] = False
-        work.add_done_callback(ended)
+        """Run ``fn`` on a worker thread, owned until the worker has finished (``services/reads.py``): ``stop`` waits
+        for it even if the caller is cancelled. Only inside ``_operation``, which has marked the service as busy."""
         try:
-            loop.run_in_executor(None, contextvars.copy_context().run, run)
-        except RuntimeError as e:  # the executor is shut down: no worker will ever run it
-            work.cancel()
+            return await self._reads.run(fn)
+        except ReadFailedError as e:
+            if isinstance(e.failure, SessionHistoryError):
+                raise e.failure from None
             self._failed("read", logging.WARNING)
-            raise HistoryUnavailableError("storage_read_failed") from e
-        try:
-            value, failure = await asyncio.wrap_future(work)
-        except asyncio.CancelledError:
-            if work in self._reads:
-                self._reads[work] = True
-            else:  # it ended in the same turn of the loop
-                self._observe(work)
-            raise
-        if failure is None:
-            return value  # type: ignore[no-any-return]
-        if isinstance(failure, SessionHistoryError):
-            raise failure
-        self._failed("read", logging.WARNING)
-        raise HistoryUnavailableError("storage_read_failed") from failure
+            raise HistoryUnavailableError("storage_read_failed") from e.failure
 
-    def _ended(self, work: concurrent.futures.Future[_Outcome]) -> None:
-        if self._reads.pop(work):
-            self._observe(work)
-        self._settle()
-
-    def _observe(self, work: concurrent.futures.Future[_Outcome]) -> None:
-        """Account for the outcome of a read whose caller was cancelled: nobody else will look at it."""
-        if work.cancelled():
-            return
+    def _read_abandoned(self, failure: BaseException | None) -> None:
+        """A read whose caller was cancelled has run to its end."""
         self.counters.add("reads_completed_after_cancellation")
-        failure = work.result()[1]
         if failure is not None and not isinstance(failure, SessionHistoryError):
             self._failed("cancelled", logging.WARNING)
 

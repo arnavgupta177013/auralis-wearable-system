@@ -258,13 +258,13 @@ def test_a_cancellation_that_arrives_after_the_worker_has_ended_still_observes_i
             raise OSError("disk I/O error")
 
         monkeypatch.setattr(system.svc.repo, "find", broken)
-        ended = system.svc._ended
+        ended = system.svc._reads._ended
 
         def ended_then_cancelled(work: Any) -> None:
             ended(work)
             task.cancel()
 
-        monkeypatch.setattr(system.svc, "_ended", ended_then_cancelled)
+        monkeypatch.setattr(system.svc._reads, "_ended", ended_then_cancelled)
         task = system.read()
         with pytest.raises(asyncio.CancelledError):
             await task

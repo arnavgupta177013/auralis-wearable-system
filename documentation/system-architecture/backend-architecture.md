@@ -68,16 +68,17 @@ flowchart LR
 | `observability.py` | JSON/text log formatters, redaction, correlation id, exception frames without messages | logging |
 | `api/middleware.py` | correlation id, trusted host, request-size limit, security headers, access log, uniform error envelope | ASGI |
 | `api/health.py`, `api/errors.py` | `/health/live`, `/health/ready`; error mapping | FastAPI |
-| `api/security.py` | authentication of every `/api` path before routing, in-flight bound, the per-operation authorisation dependency, start-up route verification (deny by default) | auth |
+| `api/security.py` | authentication of every `/api` path before routing, in-flight bound, the per-operation authorisation dependency, refusal of unknown and repeated query parameters, start-up route verification (deny by default; every operation must check its query last) | auth |
 | `api/devices.py` | the thirteen device management and live telemetry operations; maps service refusals to stable error codes | devices, auth |
 | `devices/service.py` | device registry operations, idempotency, revocation, connection requests, health, capability and compatibility views, readiness | persistence, gateway |
 | `devices/discovery.py`, `devices/live.py`, `devices/features.py`, `devices/cursor.py` | bounded discovery candidates; the live tracker and freshness rule; the feature availability matrix; signed device-list cursors | gateway, ingestion (committed-record bus) |
 | `persistence/devices.py` | device registry and idempotency records on the store's writer thread | persistence |
-| `api/sessions.py` | the eight session history and annotation operations; refuses unknown query parameters; maps service refusals to stable error codes | sessions, auth |
+| `api/sessions.py` | the eight session history and annotation operations; maps service refusals to stable error codes | sessions, auth |
 | `sessions/service.py` | session views and coverage, record, status, event, gap and annotation pages, annotation creation with idempotency, readiness | persistence, ingestion (writer) |
 | `persistence/sessions.py` | the history queries (one snapshot per request, keyset pages) and the annotation transaction with its limits | persistence |
 | `persistence/snapshots.py` | accounting of open read snapshots: refuses new ones when the store closes, interrupts running statements | - |
 | `services/idempotency.py` | key and request digests, the replay window, per-scope locks and owned writes, shared by the device and session services | ingestion (writer) |
+| `services/reads.py` | ownership of the database reads submitted to worker threads: a read is held until its worker has ended, whatever happens to its caller; used by the device and session services | - |
 | `api/auth.py` | the eight authentication operations, browser protections (Origin, custom header, media type, Sec-Fetch-Site), the refresh cookie | auth |
 | `auth/credentials.py`, `auth/policy.py`, `auth/ratelimit.py` | credential format, hashing and lifetimes; the operation-permission matrix, topics, resource access; token-bucket limits | - |
 | `auth/repository.py`, `auth/service.py` | credential tables (encrypted store, or memory when storage is off), rollback anchor; issuance, rotation, revocation, tickets, enrolment codes, cleanup, readiness | persistence (store transaction, writer thread) |
@@ -132,7 +133,8 @@ and error envelope:
    operations (enrolment-code request and enrolment, which are public bootstrap operations, and refresh and logout,
    which take the refresh cookie; all four with the browser checks) needs a valid bearer access credential before routing (401, 503 while unavailable, 429 after repeated
    failures); at most 32 requests in flight under `/api`; WebSockets under `/api` other than the real-time path are
-   closed with 4003. The route's own dependency then checks the operation's scope and rate limit (section 2.1);
+   closed with 4003. The route's own dependencies then check the operation's scope and rate limit (section 2.1) and refuse
+   unknown and repeated query parameters ([application-api-contract.md](application-api-contract.md) section 2.2);
 7. **access log**: method, route template, status and duration. A request that matches no route is logged as
    `(unmatched)`, because a raw path is client-controlled and may carry identifiers (this was changed during this
    work; mutant M35). Bodies, query strings and headers are never logged.
@@ -181,7 +183,8 @@ ADR-B08 and ADR-B11 with their amendments of 21 Dec 2026 are the decisions;
 | concurrency | registry writes on the store's single writer thread; reads in worker threads; each view is assembled from one consistent snapshot of gateway state, identity and live report |
 | access | every operation applies `ResourceAccess`; an inaccessible device is answered as missing; origins filter live values |
 | readiness | component `device_management`: `disabled` without storage, `not_ready` while stopping or with the store unavailable, otherwise `ready` (`no_transport` or `ready`); `/health/ready` reports `application_api` `partial` |
-| lifecycle | started after authentication; stopped after the supervisor's tasks and before authentication: new operations answer 503, running ones drain, scans stop, the gateway admits no device once its stop began, connections close within the shutdown deadline; unfinished operations, scans and workers that had to be cancelled are reported (`device_operations`, `device_discovery`, `gateway`) |
+| reads | one worker-thread function per read (`services/reads.py`). A cancelled request ends at once; its read stays accounted for until its worker has ended, its failure is counted and logged (`device.persistence_failed`, operation `cancelled`), and a read that has not started never runs. Reads of different requests stay independent |
+| lifecycle | started after authentication; stopped after the supervisor's tasks and before authentication: new operations answer 503, running ones drain, scans stop, the gateway admits no device once its stop began, connections close within the shutdown deadline; requests that only read, and reads whose request is gone, are waited for last, in what is left of the same deadline, so a read that hangs takes no time from the gateway; unfinished operations, scans and workers that had to be cancelled are reported (`device_operations`, `device_discovery`, `gateway`, and `device_reads` for a read whose request is gone) |
 
 ### 2.3 Session history and annotations (implemented 23 Dec 2026)
 
@@ -228,8 +231,9 @@ ADR-B08 and ADR-B11 with their amendments of 23 Dec 2026 are the decisions;
   The same holds for reads. Once the services have drained and the writer has stopped, the store refuses new read
   snapshots, interrupts the statements of those still open and waits at most 1 s (or `shutdown_timeout_s` if shorter)
   for them to end. If one is left, the store stays open (`storage.close_deferred`, `reason=readers_active`) and
-  `persistence` is reported as unfinished; closing the store under a reader is refused in the store itself. This also
-  covers reads of the device operations, whose service does not account for cancelled reads.
+  `persistence` is reported as unfinished; closing the store under a reader is refused in the store itself. This
+  is the second line of defence: the device and the session service each account for their own reads and name the ones
+  they could not wait for (`device_reads`, `session_reads`).
   A part that does not stop cleanly is listed in `app.stopped` and yields exit status 1. The wearable's state never affects backend
   health.
 - **Garbage collection** (`collector.py`). A full collection of CPython's cyclic collector stops all threads while it

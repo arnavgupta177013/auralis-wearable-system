@@ -36,25 +36,7 @@ from ..sessions.service import (
 from .auth import ERRORS
 from .devices import DEVICE_ID_PATTERN, Cursor, IdempotencyKey, Limit
 from .errors import ApiError
-from .security import PREFIX, authorized, openapi_extra
-
-
-def _known_parameters(request: Request) -> None:
-    """Refuse a query parameter the operation does not have, and one given twice. The name is the client's input, so
-    the error does not repeat it."""
-    known = {p.alias for p in request.scope["route"].dependant.query_params}
-    names = [name for name, _ in request.query_params.multi_items()]
-    errors = []
-    if not known.issuperset(names):
-        errors.append({"type": "extra_forbidden", "loc": ("query",), "msg": "Unknown query parameter"})
-    if len(names) != len(set(names)):
-        errors.append({"type": "repeated_parameter", "loc": ("query",), "msg": "Query parameter given twice"})
-    if errors:
-        raise RequestValidationError(errors)
-
-
-#: Declared after ``principal`` in every operation, so it runs after authentication, the scope and the rate limit.
-KnownParameters = Annotated[None, Depends(_known_parameters)]
+from .security import PREFIX, KnownParameters, authorized, openapi_extra
 
 router = APIRouter(prefix=PREFIX, tags=["sessions"])
 

@@ -51,7 +51,7 @@ from ..contracts.auth_models import (
 )
 from ..observability import OperationalEvent, get_logger, log_event
 from .errors import ApiError
-from .security import PREFIX, authorized, openapi_extra
+from .security import PREFIX, KnownParameters, authorized, openapi_extra
 
 _log = get_logger(__name__)
 
@@ -251,7 +251,7 @@ def _client_view(service: AuthService, rec: ClientRecord) -> AuthClient:
     openapi_extra=openapi_extra("request_enrolment_code"),
 )
 async def request_enrolment_code(
-    request: Request, origin: BrowserJson, body: EnrolmentCodeRequest
+    request: Request, origin: BrowserJson, _known: KnownParameters, body: EnrolmentCodeRequest
 ) -> EnrolmentCodeReceipt:
     """Public bootstrap: requires an allowed Origin, X-Auralis-Request: 1 and a JSON body. The code is written to the
     gateway console only; the response carries a reference to match it."""
@@ -275,7 +275,7 @@ async def request_enrolment_code(
     openapi_extra=openapi_extra("enrol_client"),
 )
 async def enrol_client(
-    request: Request, response: Response, origin: BrowserJson, body: EnrolmentRequest
+    request: Request, response: Response, origin: BrowserJson, _known: KnownParameters, body: EnrolmentRequest
 ) -> AuthSession:
     """Public bootstrap: the code must come from the same origin that requested it. Sets the refresh cookie."""
     _throttle(request, RateClass.ENROLMENT)
@@ -301,6 +301,7 @@ async def refresh_session(
     request: Request,
     response: Response,
     origin: BrowserRequest,
+    _known: KnownParameters,
     auralis_refresh: Annotated[str | None, Cookie(include_in_schema=False)] = None,
 ) -> AuthSession:
     """Requires the refresh cookie, the client's own Origin and X-Auralis-Request: 1. A rotated-out refresh
@@ -331,6 +332,7 @@ async def refresh_session(
 async def end_session(
     request: Request,
     origin: BrowserRequest,
+    _known: KnownParameters,
     auralis_refresh: Annotated[str | None, Cookie(include_in_schema=False)] = None,
 ) -> Response:
     """Requires the client's own Origin and X-Auralis-Request: 1 (like refresh). Idempotent: answers 204 whether or not
@@ -357,7 +359,7 @@ async def end_session(
     openapi_extra=openapi_extra("list_auth_clients"),
 )
 async def list_auth_clients(
-    request: Request, principal: Annotated[Principal, Depends(authorized("list_auth_clients"))]
+    request: Request, principal: Annotated[Principal, Depends(authorized("list_auth_clients"))], _known: KnownParameters
 ) -> list[AuthClient]:
     """Requires admin. No credential or digest is returned."""
     service = _service(request)
@@ -381,6 +383,7 @@ async def revoke_auth_client(
     request: Request,
     client_id: Annotated[str, Path(pattern=CLIENT_ID_PATTERN)],
     principal: Annotated[Principal, Depends(authorized("revoke_auth_client"))],
+    _known: KnownParameters,
 ) -> AuthClient:
     """Requires admin. Idempotent. Every credential and ticket of the client stops working on its next use."""
     service = _service(request)
@@ -403,6 +406,7 @@ async def revoke_auth_client(
 )
 async def get_local_identity(
     principal: Annotated[Principal, Depends(authorized("get_local_identity"))],
+    _known: KnownParameters,
 ) -> LocalIdentity:
     return LocalIdentity.model_validate(
         {
@@ -425,7 +429,9 @@ async def get_local_identity(
     openapi_extra=openapi_extra("create_realtime_ticket"),
 )
 async def create_realtime_ticket(
-    request: Request, principal: Annotated[Principal, Depends(authorized("create_realtime_ticket"))]
+    request: Request,
+    principal: Annotated[Principal, Depends(authorized("create_realtime_ticket"))],
+    _known: KnownParameters,
 ) -> RealtimeTicket:
     """Valid for 30 s, once, from the client's own origin. The real-time stream itself is not served yet."""
     try:

@@ -17,21 +17,25 @@ A principal restricted to some devices cannot register one (the new device would
 
 Idempotency (``register_device``, ``revoke_device``): see ``Idempotency`` below and application-api-contract.md.
 
-Lifecycle. ``stop`` refuses new operations, waits for running ones up to the deadline, ends a scan, withdraws the
-gateway's workers (their connections are recorded closed with ``gateway_shutdown``) and reports what did not finish.
-It runs before authentication and telemetry stop, so the writer is still available to the work it drains.
+Lifecycle. ``stop`` refuses new operations, waits for the running ones that change something up to the deadline, ends
+a scan, withdraws the gateway's workers (their connections are recorded closed with ``gateway_shutdown``), waits in what
+is left of the same deadline for the requests that only read and for every read whose caller is gone
+(``services/reads.py``), and reports what did not finish. The reads come last because nothing depends on them: one that
+hangs takes no time from the gateway. It runs before authentication and telemetry stop, so the writer is still available
+to the work it drains.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import logging
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Final, Literal, TypeVar
+from typing import Any, Concatenate, Final, Literal, ParamSpec, TypeVar
 
 from ..auth.policy import Principal
 from ..ble.compatibility import (
@@ -74,6 +78,7 @@ from ..persistence.devices import (
 )
 from ..persistence.store import TelemetryStore
 from ..services.idempotency import IDEMPOTENCY_WINDOW, ScopedLocks, key_digest, owned_write, request_digest
+from ..services.reads import OwnedReads, ReadFailedError
 from . import cursor as device_cursor
 from .discovery import GUIDANCE, DiscoveryService, DiscoveryUnavailableError, ScanInProgressError
 from .features import DeploymentFacts, feature_matrix
@@ -81,6 +86,7 @@ from .live import LiveTracker, Observed, freshness, inference_limit_s, status_li
 
 _log = logging.getLogger("auralis_backend.devices")
 T = TypeVar("T")
+P = ParamSpec("P")
 
 #: How often expired idempotency records are deleted and expired candidates forgotten.
 CLEANUP_INTERVAL_S: Final = 3600.0
@@ -111,6 +117,7 @@ DEVICE_COUNTERS: Final = (
     "live_reads_repeated",
     "persistence_failures",
     "writes_completed_after_cancellation",
+    "reads_completed_after_cancellation",
     "operations_refused_stopping",
 )
 
@@ -172,6 +179,19 @@ def needs_reauthorisation(row: DeviceRow) -> bool:
     return row.reauthorisation_required and not row.revoked
 
 
+def _view(
+    method: Callable[Concatenate[DeviceService, P], Awaitable[T]],
+) -> Callable[Concatenate[DeviceService, P], Coroutine[Any, Any, T]]:
+    """An operation that only reads (``DeviceService._viewing``)."""
+
+    @functools.wraps(method)
+    async def viewing(self: DeviceService, /, *args: P.args, **kwargs: P.kwargs) -> T:
+        with self._viewing():
+            return await method(self, *args, **kwargs)
+
+    return viewing
+
+
 class DeviceService:
     def __init__(
         self,
@@ -204,6 +224,11 @@ class DeviceService:
         self._in_flight = 0
         self._idle = asyncio.Event()
         self._idle.set()
+        #: Requests that only read. They change nothing, so ``stop`` ends the gateway without waiting for them.
+        self._viewers = 0
+        self._reads = OwnedReads(self._read_abandoned, self._settle)
+        self._unread = asyncio.Event()  # no viewer, and no read held
+        self._unread.set()
 
     # ------------------------------------------------------------------------------------------ lifecycle
     def start(self, store: TelemetryStore | None, ingestion: IngestionService | None, policy: Any) -> None:
@@ -228,19 +253,24 @@ class DeviceService:
             self.gateway.start()
 
     async def stop(self, timeout_s: float) -> list[str]:
-        """Refuse new operations, drain running ones, end discovery and the gateway. Returns what did not finish."""
+        """Refuse new operations, drain running ones, end discovery and the gateway, then drain the reads. Returns what
+        did not finish: ``device_operations`` (a request still runs), ``device_discovery``, ``gateway`` and
+        ``device_reads`` (a worker whose caller is gone does)."""
         self._closed = True
         unfinished: list[str] = []
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout_s
-        try:
-            await asyncio.wait_for(self._idle.wait(), max(0.0, deadline - loop.time()))
-        except TimeoutError:
+        if not await _set_by(self._idle, deadline):
             unfinished.append("device_operations")
         if not await self.discovery.stop(max(0.0, deadline - loop.time())):
             unfinished.append("device_discovery")
         if self.gateway is not None and await self.gateway.stop(timeout_s=max(0.01, deadline - loop.time())):
             unfinished.append("gateway")
+        if not await _set_by(self._unread, deadline):
+            if self._viewers and "device_operations" not in unfinished:
+                unfinished.append("device_operations")
+            if self._reads.abandoned:
+                unfinished.append("device_reads")
         log_event(
             _log,
             OperationalEvent.DEVICE_SERVICE_STOPPED,
@@ -249,11 +279,15 @@ class DeviceService:
         )
         return unfinished
 
-    @contextlib.asynccontextmanager
-    async def _operation(self) -> AsyncIterator[None]:
+    def _admit(self) -> None:
         if self._closed:
             self.counters.add("operations_refused_stopping")
             raise RegistryUnavailableError("stopping")
+
+    @contextlib.asynccontextmanager
+    async def _operation(self) -> AsyncIterator[None]:
+        """A request that may change something."""
+        self._admit()
         self._in_flight += 1
         self._idle.clear()
         try:
@@ -262,6 +296,22 @@ class DeviceService:
             self._in_flight -= 1
             if self._in_flight == 0:
                 self._idle.set()
+
+    @contextlib.contextmanager
+    def _viewing(self) -> Iterator[None]:
+        """A request that only reads."""
+        self._admit()
+        self._viewers += 1
+        self._unread.clear()
+        try:
+            yield
+        finally:
+            self._viewers -= 1
+            self._settle()
+
+    def _settle(self) -> None:
+        if self._viewers == 0 and not self._reads:
+            self._unread.set()
 
     def readiness(self) -> tuple[str, str, str]:
         """(component status, detail, state) for ``/health/ready``. Never required: a backend without device
@@ -279,7 +329,8 @@ class DeviceService:
 
     @property
     def in_flight(self) -> int:
-        return self._in_flight
+        """Requests in progress, whether they change something or only read."""
+        return self._in_flight + self._viewers
 
     async def run_cleanup(self, interval_s: float = CLEANUP_INTERVAL_S) -> None:
         """Supervised task: delete expired idempotency records and forget expired candidates, at start and then
@@ -312,12 +363,24 @@ class DeviceService:
         return self.repo, self.ingestion
 
     async def _read(self, fn: Callable[..., T], *args: Any) -> T:
+        """Run ``fn`` on a worker thread, owned until the worker has finished (``services/reads.py``): ``stop`` waits
+        for it even if the caller is cancelled. Only inside ``_operation`` or ``_view``."""
+        self._unread.clear()
         try:
-            return await asyncio.to_thread(fn, *args)
-        except Exception as e:
-            self.counters.add("persistence_failures")
-            log_event(_log, OperationalEvent.DEVICE_PERSISTENCE_FAILED, logging.WARNING, operation="read")
-            raise RegistryUnavailableError("storage_read_failed") from e
+            return await self._reads.run(functools.partial(fn, *args))
+        except ReadFailedError as e:
+            self._read_failed("read")
+            raise RegistryUnavailableError("storage_read_failed") from e.failure
+
+    def _read_failed(self, operation: str) -> None:
+        self.counters.add("persistence_failures")
+        log_event(_log, OperationalEvent.DEVICE_PERSISTENCE_FAILED, logging.WARNING, operation=operation)
+
+    def _read_abandoned(self, failure: BaseException | None) -> None:
+        """A read whose caller was cancelled has run to its end."""
+        self.counters.add("reads_completed_after_cancellation")
+        if failure is not None:
+            self._read_failed("cancelled")
 
     async def _owned(self, ingestion: IngestionService, fn: Callable[..., T], *args: Any) -> T:
         """A write owned to its end (``services/idempotency.py``); one that outlived its caller is counted."""
@@ -449,7 +512,11 @@ class DeviceService:
         return [FeatureAvailability(feature=f.feature, status=f.status, detail=f.detail) for f in feature_matrix(facts)]
 
     # ----------------------------------------------------------------------------------------- discovery
+    @_view
     async def discovery_state(self, principal: Principal) -> DiscoveryState:
+        return await self._discovery_state(principal)
+
+    async def _discovery_state(self, principal: Principal) -> DiscoveryState:
         snap = self.discovery.snapshot()
         registered: dict[str, DeviceRow] = {}
         if self.repo is not None and self.transport is not None and snap.candidates:
@@ -493,7 +560,7 @@ class DeviceService:
                 raise DeviceConflictError("scan_in_progress") from None
             except DiscoveryUnavailableError as e:
                 raise DeviceConflictError(e.reason) from None
-            return await self.discovery_state(principal)
+            return await self._discovery_state(principal)
 
     # -------------------------------------------------------------------------------------- idempotency
     async def _idempotent(
@@ -584,6 +651,7 @@ class DeviceService:
             return await self._idempotent(principal, "register_device", key, digest, execute=execute, status_code=201)
 
     # ---------------------------------------------------------------------------------------- management
+    @_view
     async def list_devices(
         self, principal: Principal, cursor: str | None, limit: int
     ) -> tuple[list[RegisteredDevice], str | None]:
@@ -612,6 +680,7 @@ class DeviceService:
         )
         return items, next_cursor
 
+    @_view
     async def get(self, principal: Principal, device_id: str) -> RegisteredDevice:
         return await self.view(await self._visible(principal, device_id, "get_device"))
 
@@ -737,6 +806,7 @@ class DeviceService:
         return ConnectionAttempt(device_id=row.device_id, accepted=False, state=state.value, reason=reason)
 
     # ------------------------------------------------------------------------------- assessment views
+    @_view
     async def capabilities(self, principal: Principal, device_id: str) -> CapabilityView:
         row = await self._visible(principal, device_id, "get_device_capabilities")
         identity = self._live_identity(row)
@@ -750,6 +820,7 @@ class DeviceService:
                 assessed_at = await self._read(repo.latest_compatible_assessed_at, row.pk)
         return capability_view(row.device_id, identity, assessed_at)
 
+    @_view
     async def compatibility(self, principal: Principal, device_id: str) -> CompatibilityReport:
         row = await self._visible(principal, device_id, "get_device_compatibility")
         report = await self._report(row)
@@ -820,6 +891,7 @@ class DeviceService:
             )
         raise AssertionError("unreachable: the second pass reads everything it needs")  # pragma: no cover
 
+    @_view
     async def live(self, principal: Principal, device_id: str) -> LiveSnapshot:
         row = await self._visible(principal, device_id, "get_live_snapshot")
         o = await self._observe(principal, row, gap=True, report=False)
@@ -848,6 +920,7 @@ class DeviceService:
             elif f is Freshness.UNAVAILABLE:
                 self.counters.add("live_values_unavailable")
 
+    @_view
     async def health(self, principal: Principal, device_id: str) -> DeviceHealth:
         row = await self._visible(principal, device_id, "get_device_health")
         o = await self._observe(principal, row, gap=False, report=True)
@@ -864,6 +937,14 @@ class DeviceService:
             battery_mv_uncalibrated=battery_mv(device_status, o.report),
             compatibility=o.report,
         )
+
+
+async def _set_by(event: asyncio.Event, deadline: float) -> bool:
+    """Whether ``event`` is set by ``deadline`` (loop time); one that is set already counts whatever the time."""
+    if not event.is_set():
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(event.wait(), max(0.0, deadline - asyncio.get_running_loop().time()))
+    return event.is_set()
 
 
 @dataclass(frozen=True)

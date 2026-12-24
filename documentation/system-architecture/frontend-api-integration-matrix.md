@@ -15,6 +15,11 @@ authorisation and sync conflict rules. **The frontend owns** presentation, inter
 the offline cache, following the contracts. The frontend never decodes BLE, computes inference, derives analytics
 from raw records or decides compatibility.
 
+**Query parameters.** Every served operation refuses a query parameter it does not list and one given twice (422
+`request_validation_failed`; since 24 Dec 2026 also the authentication and device operations). Valid requests are
+unchanged; the lists are in application-api-contract.md section 2.2, a helper and examples in the authentication guide,
+section 3.
+
 **Product wording rules.** These apply to every screen and are not optional styling. AURALIS indicates
 *stress-like physiological patterns resembling a laboratory stressor response*. It does not detect panic attacks,
 anxiety disorders or any clinical condition. The score is an uncalibrated logit: show the decision state, never a
