@@ -45,11 +45,15 @@ NO_TRANSPORT: Final = (
 )
 SIMULATED_TRANSPORT: Final = "Runs over a synthetic transport: every record is labelled simulated, never device data."
 
+#: Session history, served whenever the encrypted store is open.
+_HISTORY: Final = (
+    ("sessions.history", "Served: recording sessions and the inference, status and event records stored for them."),
+    ("sessions.gaps", "Served: what the gateway did not observe, as recorded; never filled or interpolated."),
+    ("sessions.annotations", "Served: user notes on a session; they cannot be changed or deleted singly."),
+)
+
 #: Operations not yet served, by feature (application-api-contract.md section 4).
 _PLANNED: Final = (
-    ("sessions.history", "Recording sessions and their records (planned: list_sessions and the session operations)."),
-    ("sessions.gaps", "Data gaps of a recording session (planned: list_session_gaps)."),
-    ("sessions.annotations", "User annotations of a session (planned)."),
     ("analytics.session_summary", "Coverage-aware session summaries (planned: get_session_analytics)."),
     ("analytics.trends", "Coverage-aware trends (planned: get_trends)."),
     ("sync.changes", "Incremental change feed (planned: get_sync_changes; the internal feed exists)."),
@@ -128,6 +132,9 @@ def feature_matrix(facts: DeploymentFacts) -> list[Feature]:
             if registry[0] != "available"
             else "Served (polling). Values are model outputs of a research prototype, not a diagnosis.",
         ),
+    ]
+    out += [
+        Feature(name, registry[0], registry[1] if registry[0] != "available" else detail) for name, detail in _HISTORY
     ]
     out += [Feature(name, "requires_backend", detail) for name, detail in _PLANNED]
     out += [Feature(name, status, detail) for name, status, detail in _HARDWARE]

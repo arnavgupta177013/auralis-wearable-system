@@ -96,7 +96,7 @@ class DeviceEvent(ContractModel):
 
 
 class UserAnnotation(ContractModel):
-    """Planned application-level annotation entered by the user (application-api-contract.md). Not a label used
+    """Application-level annotation entered by the user (application-api-contract.md). Not a label used
     by the device or the model; never a diagnosis."""
 
     annotation_id: str = Field(pattern=r"^ann_[0-9a-z]{20,40}$")

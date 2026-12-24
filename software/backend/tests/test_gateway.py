@@ -99,7 +99,9 @@ def test_the_documented_connection_sequence_streams_into_storage(tmp_path):
             assert status["devices"][0]["state"] == "streaming"
             assert "syn-1" not in json.dumps(status)  # the transport address is never reported
             assert r.c("connections_compatible") == 1
-        assert [c["close_cause"] for c in rd.connections(worker.ref.device_id)] == ["gateway_shutdown"]
+        store = make_store(tmp_path / "s")  # a closed store refuses reads: look at what the shutdown left
+        assert [c["close_cause"] for c in store.reader().connections(worker.ref.device_id)] == ["gateway_shutdown"]
+        store.close()
 
     run(go())
 

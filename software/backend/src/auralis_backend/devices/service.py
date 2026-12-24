@@ -26,13 +26,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import hashlib
-import json
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any, Final, Literal, TypeVar
 
 from ..auth.policy import Principal
@@ -75,6 +73,7 @@ from ..persistence.devices import (
     StoredRecord,
 )
 from ..persistence.store import TelemetryStore
+from ..services.idempotency import IDEMPOTENCY_WINDOW, ScopedLocks, key_digest, owned_write, request_digest
 from . import cursor as device_cursor
 from .discovery import GUIDANCE, DiscoveryService, DiscoveryUnavailableError, ScanInProgressError
 from .features import DeploymentFacts, feature_matrix
@@ -83,15 +82,11 @@ from .live import LiveTracker, Observed, freshness, inference_limit_s, status_li
 _log = logging.getLogger("auralis_backend.devices")
 T = TypeVar("T")
 
-#: Replay window of an ``Idempotency-Key`` (application-api-contract.md section 2).
-IDEMPOTENCY_WINDOW: Final = timedelta(hours=24)
 #: How often expired idempotency records are deleted and expired candidates forgotten.
 CLEANUP_INTERVAL_S: Final = 3600.0
 #: Minimum time between two manual connection attempts for one device (repeated requests cannot hammer a device
 #: or bypass the gateway's own reconnect back-off).
 MANUAL_CONNECT_COOLDOWN_S: Final = 5.0
-#: Domain separation of the key digest (the key itself is never stored or logged).
-_KEY_DOMAIN: Final = b"auralis-idempotency-key-v1\x00"
 
 DEVICE_COUNTERS: Final = (
     "registrations",
@@ -177,41 +172,6 @@ def needs_reauthorisation(row: DeviceRow) -> bool:
     return row.reauthorisation_required and not row.revoked
 
 
-def key_digest(key: str) -> str:
-    return hashlib.sha256(_KEY_DOMAIN + key.encode("ascii")).hexdigest()
-
-
-def request_digest(operation_id: str, path: dict[str, str], body: dict[str, Any] | None) -> str:
-    """Deterministic equivalence of two requests: the operation, its path parameters and its body after
-    validation and normalisation (canonical JSON)."""
-    doc = {"operation": operation_id, "path": path, "body": body}
-    return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
-
-
-class _ScopedLocks:
-    """One asyncio lock per key, removed when no one holds or waits for it (bounded by the requests in flight)."""
-
-    def __init__(self) -> None:
-        self._locks: dict[Any, tuple[asyncio.Lock, int]] = {}
-
-    @contextlib.asynccontextmanager
-    async def hold(self, key: Any) -> AsyncIterator[None]:
-        lock, users = self._locks.get(key, (asyncio.Lock(), 0))
-        self._locks[key] = (lock, users + 1)
-        try:
-            async with lock:
-                yield
-        finally:
-            lock, users = self._locks[key]
-            if users <= 1:
-                del self._locks[key]
-            else:
-                self._locks[key] = (lock, users - 1)
-
-    def __len__(self) -> int:
-        return len(self._locks)
-
-
 class DeviceService:
     def __init__(
         self,
@@ -237,8 +197,8 @@ class DeviceService:
         self.gateway: GatewayService | None = None
         self.tracker: LiveTracker | None = None
         self._registry_lock = asyncio.Lock()
-        self._device_locks = _ScopedLocks()
-        self._idem_locks = _ScopedLocks()
+        self._device_locks = ScopedLocks()
+        self._idem_locks = ScopedLocks()
         self._last_manual: dict[str, float] = {}
         self._closed = False
         self._in_flight = 0
@@ -360,24 +320,15 @@ class DeviceService:
             raise RegistryUnavailableError("storage_read_failed") from e
 
     async def _owned(self, ingestion: IngestionService, fn: Callable[..., T], *args: Any) -> T:
-        """Run a store write on the writer thread and own it to its end: once submitted it is never abandoned. If
-        the caller is cancelled meanwhile, the write is still awaited (it may commit), and only then does the
-        cancellation propagate, so the caller's locks and the in-flight accounting cover the whole write and a
-        committed effect is never followed by a concurrent request that cannot see it."""
-        write = asyncio.ensure_future(ingestion.call_writer(fn, *args))
-        cancelled = False
-        while not write.done():
-            try:
-                await asyncio.wait({write})  # a cancelled wait leaves the write running
-            except asyncio.CancelledError:
-                cancelled = True
-        if cancelled:
+        """A write owned to its end (``services/idempotency.py``); one that outlived its caller is counted."""
+
+        def on_cancelled(failure: BaseException | None) -> None:
             self.counters.add("writes_completed_after_cancellation")
-            if not write.cancelled() and write.exception() is not None:  # retrieved here: nobody else will
+            if failure is not None:
                 self.counters.add("persistence_failures")
                 log_event(_log, OperationalEvent.DEVICE_PERSISTENCE_FAILED, logging.WARNING, operation="cancelled")
-            raise asyncio.CancelledError
-        return write.result()
+
+        return await owned_write(ingestion, on_cancelled, fn, *args)
 
     async def _write(self, operation: str, fn: Callable[..., T], *args: Any) -> T:
         _, ingestion = self._registry()

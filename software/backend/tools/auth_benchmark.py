@@ -51,6 +51,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import gc
 import json
 import os
 import platform
@@ -299,8 +300,12 @@ def application(root: Path | None, service: AuthService, console: Console) -> It
     if root is not None:
         kw |= {"storage_enabled": True, "storage_dir": root}
         protector = DpapiProtector(entropy=ENTROPY)
-    app = create_app(Settings(**kw), key_protector=protector, enrolment_console=console, auth=service)
+    app = create_app(
+        Settings(**kw), key_protector=protector, enrolment_console=console, auth=service, dedicated_process=True
+    )
     with TestClient(app, base_url=BASE_URL) as c:
+        if not gc.get_freeze_count():
+            raise RuntimeError("the start-up objects are not permanent: this is not the configuration of serve")
         expected = "volatile" if root is None else "persistent"
         if service.state != expected:
             raise RuntimeError(f"authentication started as {service.state}, expected {expected}")
@@ -1349,14 +1354,14 @@ def verdicts(run: dict[str, Any]) -> dict[str, Any]:
             and after["auth_clients"] == 2  # noqa: PLR2004
             and _as_specified(after),
         )
-        gc = ok_runs["stored_state"]["generation_cap"]
+        cap = ok_runs["stored_state"]["generation_cap"]
         put(
             "T10_cap",
-            gc,
-            gc["rotations_accepted"] == t["T10_generation_cap"] - 1
-            and gc["refusal_reason"] == "rotation_limit"
-            and gc["stored_at_cap"]["max_rows_per_family"] == t["T10_generation_cap"]
-            and gc["stored"]["auth_refresh_tokens"] == 1,  # ended at the cap: its last digest only
+            cap,
+            cap["rotations_accepted"] == t["T10_generation_cap"] - 1
+            and cap["refusal_reason"] == "rotation_limit"
+            and cap["stored_at_cap"]["max_rows_per_family"] == t["T10_generation_cap"]
+            and cap["stored"]["auth_refresh_tokens"] == 1,  # ended at the cap: its last digest only
         )
     _judge_telemetry(ok_runs, v, put)
     if "runtime_server" in ok_runs:

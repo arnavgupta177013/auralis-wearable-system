@@ -52,6 +52,7 @@ from sqlalchemy.exc import DBAPIError
 
 from ..ble.compatibility import TransportKind
 from ..ble.gate import BootSnapshot
+from ..ble.mapping import device_age_ms
 from ..domain.common import DataOrigin
 from ..domain.identity import DeviceInfo
 from ..domain.records import (
@@ -90,7 +91,9 @@ from .schema import (
     storage_events,
     storage_metadata,
     sync_checkpoints,
+    user_annotations,
 )
+from .snapshots import SnapshotGate, SnapshotsRefusedError
 
 _log = logging.getLogger("auralis_backend.persistence")
 
@@ -114,6 +117,10 @@ ALLOWED_ORIGINS: Final = {
     TransportKind.PHYSICAL_BLE: frozenset({DataOrigin.DEVICE_LIVE, DataOrigin.DEVICE_SYNTHETIC}),
     TransportKind.SIMULATED: frozenset({DataOrigin.SIMULATED}),
 }
+
+#: Gaps whose inference counts are "reported missing" in a session's coverage: counted by the device or shown by its
+#: sequence numbers. Gateway-side losses are listed as gaps of their own and are not part of that total.
+MISSING_WINDOW_KINDS: Final = frozenset({GapKind.DEVICE_REPORTED_MISSED, GapKind.INFERENCE_SEQUENCE_GAP})
 
 #: Persistent counters (exact across retries and restarts: updated in the transaction of the change they count).
 COUNTERS: Final = (
@@ -153,6 +160,10 @@ class RecoveryRequiredError(StorageError):
     """The store must not be used until a person has acted (restore a backup, restore the key ring, ...)."""
 
 
+#: The share of ``max_database_bytes`` that only telemetry may still use (``check_optional_capacity``).
+OPTIONAL_WRITE_RESERVE: Final = 32
+
+
 class CapacityExceededError(StorageError):
     """The configured database size or free-space limit would be crossed."""
 
@@ -165,6 +176,11 @@ class StorageConfig:
     #: Writes stop while the volume has less free space than this.
     min_free_bytes: int = 512 * 1024**2
     backup_count: int = 3
+    #: Annotations one recording session holds at most (an exact number of rows).
+    max_annotations_per_session: int = 1000
+    #: Storage allocated to annotations and the idempotency records of their creation, as charged by
+    #: ``annotation_usage`` (persistence/schema.py): a conservative budget, not a file size.
+    max_annotation_bytes: int = 64 * 1024**2
     #: Verify the authentication code of every page at start-up (``PRAGMA cipher_integrity_check``).
     verify_pages_at_open: bool = True
 
@@ -234,6 +250,7 @@ class TelemetryStore:
         self._key: SecretKey | None = None
         self._writer: Engine | None = None
         self._reader: Engine | None = None
+        self._snapshots = SnapshotGate()
 
     # ---------------------------------------------------------------------------------------- paths
     @property
@@ -396,7 +413,7 @@ class TelemetryStore:
                 )
                 self._count(conn, "recoveries", 1)
             self._set_meta(conn, "clean_shutdown", "false")
-        self._reader = reader_engine(self.db_path, self._key)
+        self._reader, self._snapshots = reader_engine(self.db_path, self._key), SnapshotGate()
 
     def _apply_device_trust_reset(self, conn: Connection, meta: dict[str, str], now: str) -> None:
         """After a restore (``DEVICE_TRUST_RESET`` recorded in the restored copy, applied here once the copy has its
@@ -569,7 +586,10 @@ class TelemetryStore:
         return quick, fk, pages
 
     def close(self) -> None:
-        """Mark a clean shutdown, checkpoint the WAL into the database and release the store."""
+        """Mark a clean shutdown, checkpoint the WAL into the database and release the store. Refused
+        (``readers_active``, nothing changed but that no read can begin) while a read snapshot is open."""
+        if self.stop_reading():
+            raise StorageError("readers_active", "a read is still using the store")
         if self._writer is not None and self.state in (StorageState.HEALTHY, StorageState.DEGRADED):
             try:
                 with self._tx() as conn:
@@ -687,7 +707,7 @@ class TelemetryStore:
             conn.execute(insert(ingest_counters).values(name=name, value=n))
 
     def schema_revision(self) -> str | None:
-        with self._require_reader().connect() as conn:
+        with self.reader().snapshot() as conn:
             return migrate.current_revision(conn)
 
     def database_bytes(self) -> int:
@@ -711,6 +731,15 @@ class TelemetryStore:
             raise CapacityExceededError("database_size_limit", "the database reached its configured size limit")
         if shutil.disk_usage(self.config.directory).free < self.config.min_free_bytes:
             raise CapacityExceededError("disk_space_low", "free disk space is below the configured minimum")
+
+    def check_optional_capacity(self) -> None:
+        """``check_capacity`` for a write that must not compete with telemetry: refused while a last share of the
+        database size (1/32) or of the free disk space (the same amount) is still left for ingestion."""
+        reserve = self.config.max_database_bytes // OPTIONAL_WRITE_RESERVE
+        if self.database_bytes() >= self.config.max_database_bytes - reserve:
+            raise CapacityExceededError("database_size_limit", "the rest of the database size is kept for telemetry")
+        if shutil.disk_usage(self.config.directory).free < self.config.min_free_bytes + reserve:
+            raise CapacityExceededError("disk_space_low", "the rest of the free disk space is kept for telemetry")
 
     # ------------------------------------------------------------------------------------- devices
     def ensure_device(self, transport_kind: TransportKind, peer_ref: str) -> DeviceRegistration:
@@ -783,7 +812,16 @@ class TelemetryStore:
 
     # --------------------------------------------------------------------------------------- reading
     def reader(self) -> StoreReader:
-        return StoreReader(self._require_reader())
+        return StoreReader(self._require_reader(), self._snapshots)
+
+    def stop_reading(self) -> int:
+        """Refuse new read snapshots (``storage_not_open``); returns how many are still open."""
+        return self._snapshots.refuse()
+
+    def interrupt_reads(self) -> int:
+        """Stop the statements that open snapshots are running; returns how many snapshots are open."""
+        self._snapshots.interrupt()
+        return self._snapshots.active
 
     # ------------------------------------------------------------------------------- backup / restore
     def backup(self, reason: str = "on_request") -> BackupInfo:
@@ -926,12 +964,12 @@ class TelemetryStore:
 
     # ---------------------------------------------------------------------------- retention / deletion
     def delete_sessions(self, session_ids: list[str], *, reason: str) -> dict[str, int]:
-        """Delete recording sessions with their records and gaps in one transaction, append a tombstone per session
-        to the change feed and raise the feed floor so older cursors expire. Then ``VACUUM`` so freed pages do not
-        keep the data (backups keep it until they rotate out; the caller says so to the user)."""
+        """Delete recording sessions with their records, gaps and annotations in one transaction, append a tombstone
+        per session to the change feed and raise the feed floor so older cursors expire. Then ``VACUUM`` so freed
+        pages do not keep the data (backups keep it until they rotate out; the caller says so to the user)."""
         if reason not in DELETION_REASONS:
             raise ValueError(f"deletion reason must be one of {sorted(DELETION_REASONS)}")
-        counts = {"sessions": 0, "records": 0, "gaps": 0}
+        counts = {"sessions": 0, "records": 0, "gaps": 0, "annotations": 0}
         with self._tx() as conn:
             now = iso(self._clock())
             for sid in session_ids:
@@ -942,6 +980,9 @@ class TelemetryStore:
                     records.delete().where(records.c.recording_session_pk == s.id)
                 ).rowcount
                 counts["gaps"] += conn.execute(gaps.delete().where(gaps.c.recording_session_pk == s.id)).rowcount
+                counts["annotations"] += conn.execute(
+                    user_annotations.delete().where(user_annotations.c.recording_session_pk == s.id)
+                ).rowcount
                 floor = conn.execute(
                     select(func.max(change_log.c.change_seq)).where(change_log.c.session_id == sid)
                 ).scalar_one_or_none()
@@ -968,6 +1009,7 @@ class TelemetryStore:
                     sessions_deleted=counts["sessions"],
                     records_deleted=counts["records"],
                     gaps_deleted=counts["gaps"],
+                    annotations_deleted=counts["annotations"],
                 )
             )
         self._outside_transaction("VACUUM")
@@ -1223,6 +1265,8 @@ class _EnvelopeWriter:
             "last_device_ms": last_ms,
             "device_ms_wraps": wraps,
         }
+        if isinstance(rec, InferenceWindowRecord) and conflict_of is None:
+            values |= self._window_totals(sess, rec, unwrapped)
         if late:
             values["late_records"] = sess.late_records + 1
         elif self._connection_open(conn_pk):
@@ -1250,6 +1294,20 @@ class _EnvelopeWriter:
                 received_mono=self.env.received_mono,
             )
         )
+
+    @staticmethod
+    def _window_totals(sess: Row[Any], rec: InferenceWindowRecord, built_unwrapped: int) -> dict[str, Any]:
+        """The session's coverage totals after one further window (0004_session_history applies the same rules to the
+        rows it finds). The window's end on the unwrapped device clock is the build time less the window's age; a
+        window that claims to end after its message was built is counted but does not extend the span."""
+        column = f"windows_{rec.window.inference.state.value}"
+        values = {column: getattr(sess, column) + 1}
+        age = device_age_ms(rec.provenance.device_built_ms, rec.window.window_end_device_ms)
+        if age < HALF_U32:
+            end = built_unwrapped - age
+            values["first_window_ms"] = end if sess.first_window_ms is None else min(sess.first_window_ms, end)
+            values["last_window_ms"] = end if sess.last_window_ms is None else max(sess.last_window_ms, end)
+        return values
 
     def _connection_open(self, conn_pk: int) -> bool:
         closed = self.conn.execute(select(connections.c.closed_at).where(connections.c.id == conn_pk)).scalar_one()
@@ -1364,8 +1422,22 @@ class _EnvelopeWriter:
                 payload_json=gap.model_dump_json(),
             )
         )
+        if sess is not None:
+            self._gap_totals(sess.id, gap)
         self._change("gap", gap_id, origin, None if sess is None else sess.session_id)
         self.out.gaps_inserted += 1
+
+    def _gap_totals(self, session_pk: int, gap: DataGap) -> None:
+        """Add a gap to its session's coverage totals: the known inference counts the device or the sequence numbers
+        report, and the durations the device reports. An unknown count or duration adds nothing (it is never 0)."""
+        c = recording_sessions.c
+        values: dict[str, Any] = {}
+        if gap.kind in MISSING_WINDOW_KINDS and gap.record_type is RecordType.INFERENCE and gap.records_missing:
+            values["windows_missing"] = c.windows_missing + gap.records_missing
+        if gap.kind is GapKind.DISCONNECTED_INTERVAL and gap.device_duration_ms is not None:
+            values["unobserved_ms"] = func.coalesce(c.unobserved_ms, 0) + gap.device_duration_ms
+        if values:
+            self.conn.execute(update(recording_sessions).where(c.id == session_pk).values(**values))
 
     # ----------------------------------------------------------------------------------------- boots
     def _boot(self, b: BootSnapshot) -> None:
@@ -1436,14 +1508,19 @@ class StoreReader:
     """Read-only queries. Every query names the origins it may return: there is no query that mixes origins by
     default (origin isolation at retrieval)."""
 
-    def __init__(self, engine: Engine) -> None:
+    def __init__(self, engine: Engine, snapshots: SnapshotGate) -> None:
         self._engine = engine
+        self._snapshots = snapshots
 
     @contextmanager
     def snapshot(self) -> Iterator[Connection]:
-        """One read transaction: a consistent snapshot while the writer continues (WAL)."""
-        with self._engine.begin() as conn:
-            yield conn
+        """One read transaction: a consistent snapshot while the writer continues (WAL). The store cannot close
+        before it has ended."""
+        try:
+            with self._snapshots.snapshot(self._engine) as conn:
+                yield conn
+        except SnapshotsRefusedError:
+            raise StorageError("storage_not_open", "the store is closing") from None
 
     @staticmethod
     def _origins(origins: frozenset[DataOrigin]) -> list[str]:

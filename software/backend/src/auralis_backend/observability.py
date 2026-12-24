@@ -77,6 +77,8 @@ class OperationalEvent(StrEnum):
     APP_STOPPING = "app.stopping"
     APP_STOPPED = "app.stopped"
     APP_EXIT = "app.exit"
+    COLLECTOR_STARTUP_OBJECTS = "collector.startup_objects"
+    COLLECTOR_RELEASE_WITHHELD = "collector.release_withheld"
     HTTP_REQUEST = "http.request"
     HTTP_REJECTED = "http.rejected"
     UNHANDLED_EXCEPTION = "app.unhandled_exception"
@@ -146,6 +148,11 @@ class OperationalEvent(StrEnum):
     IDEMPOTENCY_REPLAYED = "idempotency.replayed"
     IDEMPOTENCY_KEY_REUSED = "idempotency.key_reused"
     IDEMPOTENCY_CLEANUP = "idempotency.cleanup"
+    SESSION_ACCESS_DENIED = "session.access_denied"
+    SESSION_PERSISTENCE_FAILED = "session.persistence_failed"
+    SESSION_SERVICE_STOPPED = "session.service_stopped"
+    ANNOTATION_CREATED = "annotation.created"
+    ANNOTATION_REFUSED = "annotation.refused"
 
 
 def _redact_value(key: str, value: Any) -> Any:

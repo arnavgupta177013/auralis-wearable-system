@@ -125,7 +125,11 @@ async def served(
         storage_enabled=True, storage_dir=store, cors_allowed_origins=(ORIGIN,), log_format="json", log_level="DEBUG"
     )
     app = create_app(
-        settings, key_protector=DpapiProtector(entropy=ENTROPY), enrolment_console=console, transport=transport
+        settings,
+        key_protector=DpapiProtector(entropy=ENTROPY),
+        enrolment_console=console,
+        transport=transport,
+        dedicated_process=True,  # as serve
     )
     configure_logging(settings.log_level, settings.log_format, stream=log)  # the backend's handler and redaction
     config = uvicorn.Config(

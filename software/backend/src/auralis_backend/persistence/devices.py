@@ -32,7 +32,8 @@ from .schema import connections, devices, gaps, idempotency_records, recording_s
 from .store import TelemetryStore, iso, new_id
 
 #: Device rows (revoked ones included: they keep their history) the registry accepts. Registration beyond it is
-#: refused, which also bounds the idempotency records (at most one registration and one revocation per row).
+#: refused, which also bounds the idempotency records of the device operations (those of annotations are charged
+#: to the storage allocated to annotations).
 MAX_REGISTERED_DEVICES: Final = 64
 
 TIME_FORMAT: Final = "%Y-%m-%dT%H:%M:%S.%fZ"
@@ -311,7 +312,7 @@ class DeviceRepository:
     # ------------------------------------------------------------------------------------------ writes
     # Each runs on the writer thread (``IngestionService.call_writer``), in one transaction.
     @staticmethod
-    def _idempotency(conn: Connection, idem: IdempotencyWrite | None, resource_id: str, now: datetime) -> None:
+    def record_idempotency(conn: Connection, idem: IdempotencyWrite | None, resource_id: str, now: datetime) -> None:
         if idem is None:
             return
         # An expired record of the same scope is replaced: the scope is unique, and its window has ended.
@@ -363,7 +364,7 @@ class DeviceRepository:
                 if display_name is not None:
                     values["display_name"] = display_name
                 conn.execute(update(devices).where(devices.c.id == existing.id).values(**values))
-                self._idempotency(conn, idem, existing.device_id, now)
+                self.record_idempotency(conn, idem, existing.device_id, now)
                 self._audit(conn, now, "device_reauthorised", existing.device_id)
                 row = conn.execute(select(devices).where(devices.c.id == existing.id)).one()
                 return _row(row), True
@@ -381,7 +382,7 @@ class DeviceRepository:
                     display_name=display_name,
                 )
             )
-            self._idempotency(conn, idem, device_id, now)
+            self.record_idempotency(conn, idem, device_id, now)
             self._audit(conn, now, "device_registered", device_id)
             row = conn.execute(select(devices).where(devices.c.device_id == device_id)).one()
         return _row(row), False
@@ -405,7 +406,7 @@ class DeviceRepository:
             if r.revoked_at is None:
                 conn.execute(update(devices).where(devices.c.id == r.id).values(revoked_at=iso(now)))
                 self._audit(conn, now, "device_revoked", device_id)
-            self._idempotency(conn, idem, device_id, now)
+            self.record_idempotency(conn, idem, device_id, now)
             row = conn.execute(select(devices).where(devices.c.id == r.id)).one()
         return _row(row)
 

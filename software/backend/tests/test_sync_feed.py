@@ -226,7 +226,12 @@ def test_deleting_changes_ahead_of_a_cursor_expires_it(store):
     sid = store.reader().sessions(device_id=s.ref.device_id, origins=frozenset({DataOrigin.SIMULATED}))[0]["session_id"]
     with pytest.raises(ValueError, match="reason"):
         store.delete_sessions([sid], reason="unlisted")
-    assert store.delete_sessions([sid], reason="deletion_request") == {"sessions": 1, "records": 4, "gaps": 0}
+    assert store.delete_sessions([sid], reason="deletion_request") == {
+        "sessions": 1,
+        "records": 4,
+        "gaps": 0,
+        "annotations": 0,
+    }
     expect(CURSOR_EXPIRED, feed.read, behind, SIM)
     # a consumer that had already read past the deleted changes continues, and sees the tombstone
     page = feed.read(caught_up, SIM)

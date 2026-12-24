@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from ..ingestion.service import IngestionConfig, IngestionService
@@ -28,6 +29,9 @@ from ..settings import Settings
 from ..sync.feed import ChangeFeedReader
 
 _log = get_logger(__name__)
+
+#: How long the shutdown waits for reads whose statements it has interrupted (each service waited before).
+READ_INTERRUPT_GRACE_S = 1.0
 
 TRANSPORT_DISABLED_DETAIL = (
     "physical BLE discovery, pairing, connection and collection are not authorised in this release; the gateway "
@@ -123,11 +127,31 @@ class TelemetryServices:
                 log_event(_log, OperationalEvent.STORAGE_CLOSE_DEFERRED, level=logging.ERROR, reason="writer_active")
                 unfinished.append("persistence")
                 return unfinished
-            await asyncio.to_thread(self.store.close)
+            if not await self._reads_ended(self.store):
+                # The same holds for a read: its worker thread still uses a connection of the store.
+                log_event(_log, OperationalEvent.STORAGE_CLOSE_DEFERRED, level=logging.ERROR, reason="readers_active")
+                unfinished.append("persistence")
+                return unfinished
+            # Its own thread: the default executor may be full of the very workers a shutdown stopped waiting for.
+            with ThreadPoolExecutor(1, thread_name_prefix="auralis-store-close") as closer:
+                await asyncio.get_running_loop().run_in_executor(closer, self.store.close)
             log_event(_log, OperationalEvent.STORAGE_CLOSED, state_code=self.store.state_code)
             if self.store.state_code == "close_incomplete":
                 unfinished.append("persistence")
         return unfinished
+
+    async def _reads_ended(self, store: TelemetryStore) -> bool:
+        """Refuse new reads and interrupt the running ones: every service has drained its own by now, so what is left
+        outlived a deadline. Bounded; False when a snapshot is still open (its worker is not in a statement)."""
+        if not store.stop_reading():
+            return True
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + min(READ_INTERRUPT_GRACE_S, self.settings.shutdown_timeout_s)
+        while store.interrupt_reads():  # repeated: a worker may have been between two statements
+            if loop.time() >= deadline:
+                return False
+            await asyncio.sleep(0.01)
+        return True
 
     def report(self, reg: ComponentRegistry) -> None:
         """Write the current component states into ``reg``."""

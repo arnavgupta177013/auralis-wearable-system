@@ -2,14 +2,15 @@
 
 | item | value |
 |---|---|
-| served now | `GET /health/live`, `GET /health/ready`, since 20 Dec 2026 the eight authentication operations of section 1.1 and since 21 Dec 2026 the thirteen device management and live telemetry operations of section 1.2: `software/backend/contracts/openapi/implemented-v1.json` (21 operations on 19 `/api/v1` paths, plus the 2 health paths) |
-| planned | 29 operations on 26 paths (42 on 37 before the device operations were served; 44 on 39 before `get_local_identity` and `create_realtime_ticket`): `software/backend/contracts/openapi/planned-v1.json` (every operation has `x-implementation-status: planned`, `x-milestone`, `x-required-scope`, `x-idempotent`) |
-| source of truth | the Pydantic models (`auralis_backend.domain`, `contracts/device_models.py`, `contracts/planned_api.py`) and the served routes (`api/`); files regenerated with `python -m auralis_backend export-contracts` and checked with `--check` |
+| served now | `GET /health/live`, `GET /health/ready`, since 20 Dec 2026 the eight authentication operations of section 1.1, since 21 Dec 2026 the thirteen device management and live telemetry operations of section 1.2 and since 23 Dec 2026 the eight session history and annotation operations of section 1.3: `software/backend/contracts/openapi/implemented-v1.json` (29 operations on 26 `/api/v1` paths, plus the 2 health paths) |
+| planned | 21 operations on 19 paths (29 on 26 before the session operations were served; 42 on 37 before the device operations were served; 44 on 39 before `get_local_identity` and `create_realtime_ticket`): `software/backend/contracts/openapi/planned-v1.json` (every operation has `x-implementation-status: planned`, `x-milestone`, `x-required-scope`, `x-idempotent`) |
+| source of truth | the Pydantic models (`auralis_backend.domain`, `contracts/device_models.py`, `contracts/session_models.py`, `contracts/planned_api.py`) and the served routes (`api/`); files regenerated with `python -m auralis_backend export-contracts` and checked with `--check` |
 | errors | `contracts/catalogue/error-codes.json` (code, HTTP status, retryable, whether this release emits it) |
 | examples | `contracts/examples/rest/` (synthetic; each validates against its schema in `tests/test_contracts.py`) |
 
 **No planned operation is served.** The served application exposes the two health paths, the authentication
-operations of section 1.1 and the device operations of section 1.2 (50 operations in all: 21 served, 29 planned). Every other `/api/v1/...` path needs a bearer access credential before anything else:
+operations of section 1.1, the device operations of section 1.2 and the session operations of section 1.3 (50
+operations in all: 29 served, 21 planned). Every other `/api/v1/...` path needs a bearer access credential before anything else:
 without one it answers 401 `unauthenticated` (also for planned and unknown paths, so an anonymous caller learns
 nothing about which paths exist); with a valid one, a planned or unknown path answers 404 `not_found`. The tests check
 both. Planned operations may change until they are first implemented. The frontend may generate types from the planned document but must treat
@@ -227,6 +228,105 @@ recently seen device first) fetches every page (at most 64 devices) and sorts th
 
 The frontend procedure is in [frontend-device-integration.md](frontend-device-integration.md).
 
+### 1.3 Session history, historical telemetry and annotation operations (served since 23 Dec 2026)
+
+Every operation is a bearer operation with the scope of the authorisation matrix. All of them need the encrypted
+store. Common refusals: 401, 403 (scope), 422 (validation), 429, 500, 503 (`service_unavailable`: storage disabled or
+full, `retryable: false`; temporarily unavailable, `Retry-After: 5`).
+
+| method | path (under `/api/v1`) | operationId | scope | query / headers | success | specific refusals |
+|---|---|---|---|---|---|---|
+| GET | /sessions | list_sessions | read | `device_id`, `started_after`, `started_before`, `origin`, `cursor`, `limit` (1-500, default 50) | 200 `Page[RecordingSession]` | 400 `cursor_invalid`, 410 `cursor_expired` |
+| GET | /sessions/{session_id} | get_session | read | - | 200 `RecordingSession` | 404 `session_not_found` |
+| GET | /sessions/{session_id}/inferences | list_session_inferences | read | `state` (`valid`, `withheld`, `not_ready`), `cursor`, `limit` (1-500, default 200) | 200 `Page[InferenceWindowRecord]` | 404, 400, 410 |
+| GET | /sessions/{session_id}/device-status | list_session_status | read | `cursor`, `limit` (default 200) | 200 `Page[DeviceStatusRecord]` | 404, 400, 410 |
+| GET | /sessions/{session_id}/events | list_session_events | read | `kind`, `cursor`, `limit` (default 200) | 200 `Page[DeviceEventRecord]` | 404, 400, 410 |
+| GET | /sessions/{session_id}/gaps | list_session_gaps | read | `cursor`, `limit` (default 200) | 200 `Page[DataGap]` | 404, 400, 410 |
+| GET | /sessions/{session_id}/annotations | list_session_annotations | read | `cursor`, `limit` (default 200) | 200 `Page[UserAnnotation]` | 404, 400, 410 |
+| POST | /sessions/{session_id}/annotations | create_session_annotation | write | optional `Idempotency-Key`; body `AnnotationCreate` | 201 `UserAnnotation` + `Location` (the session's annotation list) | 404, 409 `annotation_session_limit_reached`, 409 `annotation_storage_limit_reached`, 422 `idempotency_key_reused` |
+
+**Session.** One boot of one device, as the gateway observed it. Reconnections within a boot stay in the session; two
+devices never share one. `session_id` is stable across gateway restarts and restores. A session has no recorded end:
+`last_received_at` is the last record received, and `open` says only that records of this boot may still arrive (the
+gateway has not seen a later boot and the device is not revoked), not that the device is connected. A session stored
+without the device's firmware or model identity reports the text `unknown`.
+
+**Coverage.** `windows` counts the stored windows by state; conflicting re-deliveries are not counted.
+`expected_windows` is the device-time span from the first to the last received window in 5 s steps, both ends
+included, and is null without a window. `missing_windows_reported` sums the known counts of the inference gaps
+`device_reported_missed` and `inference_sequence_gap`. `unobserved_ms` sums the durations the device reported and
+stays null until it reported one: null does not mean that nothing was missed.
+
+**Listing.** Order: `first_received_at` descending, ties by the internal row number descending. `first_received_at` is
+the gateway's wall clock, so after a clock correction a later boot can sort before an earlier one. `started_after` is
+inclusive and `started_before` exclusive, so consecutive intervals neither repeat nor lose a session; both are RFC 3339
+UTC with `Z`, and an equal or inverted range is 422. Without `origin` only `device_live` sessions are listed; synthetic
+and simulated sessions are listed only when named. An unknown device, a device the credential may not access and an
+origin it may not read all yield the same empty page.
+
+**Records.** Values are returned as they were committed: nothing is recomputed, reclassified, filled in or merged, and a
+withheld value is null, never zero. Inference windows and events follow the device sequence, status records the
+unwrapped device build time, gaps and annotations the commit order. Two records with the same `record_key` are a
+conflicting re-delivery the gateway kept beside the original. Raw sensor signals are not transmitted by the device and
+do not exist here. `kind` is a pattern, not a closed list: a kind no event has yields an empty page.
+
+**Annotations.** `category` is `note`, `activity` or `context`; `text` has 1 to 500 Unicode code points, at least one of
+them not white space, and no control character except tab, line feed and carriage return. It is stored exactly as sent
+(no trimming, no normalisation) and must be displayed as text, never as HTML. `occurred_at` (null allowed) is the
+user's statement and is not checked against the session; `created_at` and `annotation_id` are assigned by the gateway,
+and a request that supplies them is refused (422). An annotation never changes a device record. There is no operation
+that changes or deletes one; it is deleted with its session.
+
+**Idempotency** of `create_session_annotation` follows section 1.2: scoped by client, operation and key digest, 24 hours,
+recorded in the transaction of the annotation, access checked again on every replay. A repeat answers 201 with the
+stored annotation. The same key with another session or other content is 422 `idempotency_key_reused`. A session deleted
+by retention answers 404, also to a replay. Without a key every request adds an annotation.
+
+**Authorisation.** An inaccessible session is answered exactly like an unknown one, before the cursor, the filters or a
+record is looked at; `list_sessions` filters in SQL before ordering and limiting. The history of a revoked device, or of
+one that awaits reauthorisation after a restore, stays readable and can be annotated: revocation ends collection, not
+the user's access to what was collected. A revoked or expired credential is refused with 401 on every request; a request
+already admitted completes.
+
+**Cursors** are those of section 1.2 (HMAC-protected, 24 hours, store epoch), bound also to the operation, the session and
+the filters; `limit` may change between pages. Each page is one database snapshot; a traversal is not. A row present
+throughout a traversal is returned exactly once. A row committed behind the current position meanwhile (a late record,
+a session whose start sorts before it) is not returned by that traversal, and one deleted meanwhile is not returned
+after its deletion.
+
+**Query parameters.** Unknown and repeated parameters are refused with 422, so a misspelt filter never returns more than
+was asked for. The operations served before do not refuse them yet: all thirteen device operations of section 1.2 and
+all eight authentication operations of section 1.1 ignore an unknown parameter (checked 23 Dec 2026), which differs from
+section 2. Only `list_devices` has query parameters, so only there can a misspelt one change an answer: a misspelt
+`cursor` returns the first page again, a misspelt `limit` the default page size. Follow-up: apply the check of
+`api/sessions.py` to these operations in a change of its own, announced to clients, because it turns requests that
+succeed today into 422.
+
+**Limits on annotations.** All are checked in the writer before the commit, so concurrent requests cannot pass them, and
+they survive a restart and a restore. A replay of a stored annotation is answered even when a limit is reached.
+
+| limit | value | refusal |
+|---|---|---|
+| annotations in one session | 1 000, exact row count | 409 `annotation_session_limit_reached` |
+| storage allocated to all annotations | 64 MiB of *charged* bytes | 409 `annotation_storage_limit_reached` |
+| database size and free disk space, less a reserve kept for telemetry | the store's limits less 1/32 of `max_database_bytes` (64 MiB by default) | 503 `service_unavailable`, `retryable: false` |
+| write rate of a client | section 2 | 429 `rate_limited` with `Retry-After` |
+
+Both 409 answers have `retryable: false`: repeating the request does not help. The session limit is final for that
+session, because annotations are not deleted singly. The storage limit eases when retention deletes annotated sessions
+or, for the share of the idempotency records, when those expire. Device records are not affected by either.
+
+The charge is a logical account, not a measured file size: 400 bytes and 2.1 times the UTF-8 length of the text for an
+annotation, 1 024 bytes for its idempotency record while that exists. It was set above every allocation measured in the
+encrypted store, so 64 MiB charged takes less than 64 MiB of database pages in those measurements. It does not cover the
+write-ahead log and temporary files, and pages freed by deletion stay in the file, for reuse, until `VACUUM`. The
+measurements are in the [test record](test-evidence/session-history-annotations-api-test-record.md).
+
+**Not in a change feed.** Creating an annotation writes no change-log entry, so the planned `/sync/changes` would not
+announce it. A client learns of annotations made elsewhere only by reading the session's annotation list again.
+
+The frontend procedure is in [frontend-session-integration.md](frontend-session-integration.md).
+
 ## 2. Conventions (planned operations)
 
 | topic | rule |
@@ -236,7 +336,7 @@ The frontend procedure is in [frontend-device-integration.md](frontend-device-in
 | media type | `application/json; charset=utf-8`; export content `application/x-ndjson` or `text/csv` |
 | time | RFC 3339 UTC with `Z` (pattern published in every schema). Device times are device-monotonic milliseconds, and device event times are `TimeEstimate` intervals ([backend-data-contracts.md](backend-data-contracts.md) section 5) |
 | pagination | cursor-based: `cursor` (opaque, 16-128 chars), `limit` 1-500 (default 50 for devices and sessions, 200 for records); response `Page[T]` with `items`, `next_cursor` (null at the end). Order is fixed per collection (records by device sequence, sessions by start, newest first) |
-| filtering | only the listed query parameters (`device_id`, `origin`, `state`, `started_after`, `started_before`, `from`, `to`, `kind`, `unacknowledged`, `bucket`); unknown parameters are refused |
+| filtering | only the listed query parameters (`device_id`, `origin`, `state`, `started_after`, `started_before`, `from`, `to`, `kind`, `unacknowledged`, `bucket`); unknown parameters are refused (implemented for the session operations of section 1.3; the device operations of section 1.2 ignore them, a known deviation) |
 | origin | `origin` omitted means `device_live` only (stated in the parameter description); simulated and synthetic data appear only when requested by name |
 | request size | 64 KiB per body (setting `max_request_body_bytes`), 413 `payload_too_large` |
 | idempotency | `GET`, `PUT` and `DELETE` are idempotent by method. A state-changing `POST` accepts `Idempotency-Key` (16-64 chars): a replay within 24 h answers the first request's status with the resource's current representation, after the same access checks (no response body is stored); the same key with a different request is 422 `idempotency_key_reused`. `request_connection`, `create_realtime_ticket` and `start_simulator_run` are not idempotent by design (`x-idempotent: false`) |
@@ -281,11 +381,13 @@ tells the client whether retrying the same request can succeed.
 | `device_not_found` | 404 | no | yes |
 | `device_incompatible` | 409 | no | planned |
 | `device_revoked` | 409 | no | yes |
-| `session_not_found` | 404 | no | planned |
+| `session_not_found` | 404 | no | yes |
 | `consent_required` | 403 | no | planned |
 | `export_not_ready` | 409 | yes | planned |
 | `export_expired` | 410 | no | planned |
 | `deletion_in_progress` | 409 | no | planned |
+| `annotation_session_limit_reached` | 409 | no | yes |
+| `annotation_storage_limit_reached` | 409 | no | yes |
 | `subscription_limit_reached` | 429 | no | planned |
 | `service_unavailable` | 503 | yes | yes |
 
@@ -316,7 +418,8 @@ classified as state commands that the gateway never uses.
 ## 4. Operations
 
 The planned operations follow. `get_local_identity` and `create_realtime_ticket` were in this table until they were
-served (section 1.1), and so were the thirteen device and live-snapshot operations (section 1.2). Every operation also declares the common errors 400, 401, 403, 413, 422, 429, 500 and 503. *Specific errors* lists the
+served (section 1.1), and so were the thirteen device and live-snapshot operations (section 1.2) and the eight session operations
+(section 1.3). Every operation also declares the common errors 400, 401, 403, 413, 422, 429, 500 and 503. *Specific errors* lists the
 additional ones.
 
 | tag | method | path (under `/api/v1`) | operationId | request | query / headers | success | specific errors | scope | milestone | idempotent |
@@ -337,14 +440,6 @@ additional ones.
 | privacy | GET | /exports/{export_id}/content | download_export | - | - | 200 file | 404,409,410 | export | security | yes |
 | privacy | GET | /privacy | get_privacy_summary | - | - | 200 PrivacySummary | - | read | security | yes |
 | privacy | PUT | /privacy/retention | replace_retention | RetentionSettings | - | 200 RetentionSettings | - | admin | security | yes |
-| sessions | GET | /sessions | list_sessions | - | device_id, started_after, started_before, origin, cursor, limit | 200 Page_RecordingSession_ | - | read | application | yes |
-| sessions | GET | /sessions/{session_id} | get_session | - | - | 200 RecordingSession | 404 | read | application | yes |
-| sessions | GET | /sessions/{session_id}/annotations | list_session_annotations | - | cursor, limit | 200 Page_UserAnnotation_ | 404 | read | application | yes |
-| sessions | POST | /sessions/{session_id}/annotations | create_session_annotation | AnnotationCreate | Idempotency-Key | 201 UserAnnotation | 404 | write | application | yes |
-| sessions | GET | /sessions/{session_id}/device-status | list_session_status | - | cursor, limit | 200 Page_DeviceStatusRecord_ | 404 | read | application | yes |
-| sessions | GET | /sessions/{session_id}/events | list_session_events | - | kind, cursor, limit | 200 Page_DeviceEventRecord_ | 404 | read | application | yes |
-| sessions | GET | /sessions/{session_id}/gaps | list_session_gaps | - | cursor, limit | 200 Page_DataGap_ | 404 | read | application | yes |
-| sessions | GET | /sessions/{session_id}/inferences | list_session_inferences | - | state, cursor, limit | 200 Page_InferenceWindowRecord_ | 404 | read | application | yes |
 | simulator | POST | /simulator/runs | start_simulator_run | SimulatorRunCreate | - | 201 SimulatorRun | - | write | simulator | no |
 | simulator | POST | /simulator/runs/{run_id}/stop | stop_simulator_run | - | - | 200 SimulatorRun | 404 | write | simulator | yes |
 | simulator | GET | /simulator/scenarios | list_simulator_scenarios | - | - | 200 list[SimulatorScenario] | - | read | simulator | yes |
@@ -369,14 +464,6 @@ What each operation does:
 - `download_export`: Download a ready export (application/x-ndjson or text/csv); 409 export_not_ready, 410 export_expired.
 - `get_privacy_summary`: What the gateway holds, retention, encryption-at-rest status and consents.
 - `replace_retention`: Change retention periods (applied by the retention job).
-- `list_sessions`: Recording sessions (one per observed device boot), newest first.
-- `get_session`: One recording session with its coverage.
-- `list_session_annotations`: User annotations of a session.
-- `create_session_annotation`: Add a user annotation (context, never a label for the model).
-- `list_session_status`: Device status records (reliability, calibration, sensors, alert manager, power).
-- `list_session_events`: Device events (reliability, alert, faults, calibration, power interlock, button marker).
-- `list_session_gaps`: Intervals and counts the gateway did not observe; never filled or interpolated.
-- `list_session_inferences`: Inference windows in device sequence order (features, score, decision, signal quality, validity).
 - `start_simulator_run`: Start a simulated device running a scenario; its records are labelled simulated.
 - `stop_simulator_run`: Stop a simulator run.
 - `list_simulator_scenarios`: Deterministic simulator scenarios (simulator profile only).

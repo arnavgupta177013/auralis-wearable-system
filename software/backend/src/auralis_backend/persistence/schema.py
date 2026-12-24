@@ -14,7 +14,8 @@ so the feed never names an uncommitted record. ``change_seq`` is ``INTEGER PRIMA
 increasing and never reused, and with the single writer, assigned in commit order.
 
 Indexes serve the documented queries only: history pages by session and sequence, session lists by device and time,
-the feed by sequence (overall, per device and per origin), gaps by session and kind, and record identity lookups.
+the feed by sequence (overall, per device and per origin), gaps by session and kind, annotations and connections by
+session, and record identity lookups.
 """
 
 from __future__ import annotations
@@ -138,6 +139,19 @@ recording_sessions = Table(
     Column("device_ms_wraps", Integer, nullable=False, default=0),
     #: Records that arrived after the session was closed (kept; counted).
     Column("late_records", Integer, nullable=False, default=0),
+    #: Coverage totals of the session, updated in the transaction that stores the window or gap they count (so a list
+    #: of sessions never counts records). Windows by inference state, conflicting re-deliveries not counted again.
+    #: Added by 0004_session_history, like the four columns after them.
+    Column("windows_valid", Integer, nullable=False, server_default=text("0")),
+    Column("windows_withheld", Integer, nullable=False, server_default=text("0")),
+    Column("windows_not_ready", Integer, nullable=False, server_default=text("0")),
+    #: Sum of the known inference counts of device-reported and sequence gaps.
+    Column("windows_missing", Integer, nullable=False, server_default=text("0")),
+    #: Sum of the device-reported durations without a session; null while the device has reported none.
+    Column("unobserved_ms", Integer, nullable=True),
+    #: Earliest and latest window end on the unwrapped device clock; null before the first window.
+    Column("first_window_ms", Integer, nullable=True),
+    Column("last_window_ms", Integer, nullable=True),
     UniqueConstraint("device_pk", "boot_id", "boot_generation"),
     CheckConstraint(f"origin IN {_ORIGINS}", name="origin"),
     CheckConstraint("state IN ('active', 'idle', 'closed')", name="state"),
@@ -161,6 +175,7 @@ connections = Table(
     Column("compatibility_json", Text, nullable=True),
     CheckConstraint("verdict IS NULL OR verdict IN ('compatible', 'incompatible')", name="verdict"),
     Index(None, "device_pk", "opened_at"),
+    Index(None, "recording_session_pk"),
 )
 
 records = Table(
@@ -198,6 +213,21 @@ records = Table(
     ),
     # Identity lookups by (device_pk, record_key) use the unique index above (its leading columns).
     Index(None, "recording_session_pk", "record_type", "device_seq"),
+    # History pages that the index above cannot serve in order: windows of one state, and status records (which have
+    # no device sequence) by device time. Partial, so other record types do not maintain them.
+    Index(
+        "ix_records_inference_state",
+        "recording_session_pk",
+        "inference_state",
+        "device_seq",
+        sqlite_where=text("record_type = 'inference'"),
+    ),
+    Index(
+        "ix_records_status_time",
+        "recording_session_pk",
+        "device_time_unwrapped_ms",
+        sqlite_where=text("record_type = 'device_status'"),
+    ),
 )
 
 gaps = Table(
@@ -215,7 +245,46 @@ gaps = Table(
     Column("payload_json", Text, nullable=False),
     CheckConstraint("records_missing IS NULL OR records_missing >= 0", name="records_missing"),
     Index(None, "recording_session_pk", "kind"),
+    Index(None, "recording_session_pk"),  # a session's gaps in commit order (history pages), without a sort
     Index(None, "device_pk", "detected_at"),
+)
+
+#: Annotations the user adds to a recording session (application API; encrypted at rest like every table). They are
+#: application data: never part of the device's records or the change feed, and deleted with their session.
+user_annotations = Table(
+    "user_annotations",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("annotation_id", String(48), nullable=False, unique=True),
+    Column("recording_session_pk", Integer, ForeignKey("recording_sessions.id", ondelete="CASCADE"), nullable=False),
+    #: Gateway clock at the commit.
+    Column("created_at", String(40), nullable=False),
+    #: When the annotated moment happened, as the user states it; null if not stated.
+    Column("occurred_at", String(40), nullable=True),
+    Column("category", String(16), nullable=False),
+    Column("text", Text, nullable=False),
+    CheckConstraint("category IN ('note', 'activity', 'context')", name="category"),
+    CheckConstraint("length(text) BETWEEN 1 AND 500", name="text"),
+    Index(None, "recording_session_pk"),
+)
+
+#: The storage charged to user annotations and to the idempotency records of their creation: one row, kept by triggers
+#: (revision 0004) in the transaction of whatever adds or removes such a row, compared with
+#: ``StorageConfig.max_annotation_bytes`` by the transaction that adds one.
+#:
+#: The charge is a budget, not a measurement. SQLite allocates pages of 4096 bytes, 4016 of them usable under SQLCipher,
+#: and a row that does not fit the rest of a page leaves that rest empty: up to about 2.05 times the cell for rows of
+#: the size of an annotation. An annotation is therefore charged 400 bytes (2.1 times its fixed columns and its two
+#: index entries, and its share of the interior pages) and 2.1 bytes per byte of its UTF-8 text; an idempotency record
+#: 1024 bytes (about 485 measured). Not covered: the write-ahead log, and pages that deletions without a ``VACUUM``
+#: leave partly filled (the store-wide limit counts both).
+annotation_usage = Table(
+    "annotation_usage",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("charged_bytes", Integer, nullable=False),
+    CheckConstraint("id = 1", name="single_row"),
+    CheckConstraint("charged_bytes >= 0", name="charged_bytes"),
 )
 
 change_log = Table(
@@ -277,6 +346,7 @@ deletion_audit = Table(
     Column("sessions_deleted", Integer, nullable=False),
     Column("records_deleted", Integer, nullable=False),
     Column("gaps_deleted", Integer, nullable=False),
+    Column("annotations_deleted", Integer, nullable=False, server_default=text("0")),
     CheckConstraint("reason IN ('retention', 'deletion_request')", name="reason"),
 )
 
@@ -348,4 +418,4 @@ idempotency_records = Table(
 )
 
 #: The schema revision this code writes (Alembic head).
-SCHEMA_REVISION: Final = "0003_device_management"
+SCHEMA_REVISION: Final = "0004_session_history"

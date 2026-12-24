@@ -15,7 +15,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
 from _auth import BROWSER, auth_client, auth_settings, bearer, enrol, refresh, refresh_cookie
-from _store import FakeProtector, Session, batch, device, make_store
+from _store import FakeProtector, Session, batch, device, make_store, undo_session_history
 from auralis_backend import __main__ as cli
 from auralis_backend import cli_auth, cli_storage
 from auralis_backend.auth import repository as R
@@ -112,12 +112,14 @@ SCHEMA_SQL = text("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE
 
 
 def downgrade_to_previous_schema(directory) -> list[tuple]:
-    """Turn a current database into exactly what the release before authentication wrote (0001): undo the device
-    management revision (three added columns, one table) and then the authentication revision (tables only). Returns
-    the resulting schema, read before anything reopens (and so re-migrates) the database."""
+    """Turn a current database into exactly what the release before authentication wrote (0001): undo the session
+    history revision, the device management revision (three added columns, one table) and then the authentication
+    revision (tables only). Returns the resulting schema, read before anything reopens (and so re-migrates) the
+    database."""
     store = TelemetryStore(storage_config(auth_settings(directory)), PROTECTOR)
     store.open()
     with store.transaction() as conn:
+        undo_session_history(conn)
         conn.execute(text("DROP INDEX ix_idempotency_records_expires_at"))
         conn.execute(text("DROP TABLE idempotency_records"))
         conn.execute(text("ALTER TABLE devices DROP COLUMN reauthorisation_required_at"))
@@ -161,7 +163,8 @@ def test_a_database_of_the_previous_schema_is_migrated_with_its_telemetry_intact
 def test_the_previous_schema_is_exactly_the_first_revision(tmp_path):
     """The downgrade helper reproduces the previous release's schema exactly (compared with a database migrated to
     0001 only), so the migration test starts from a faithful copy; 0002 only adds its own objects, and 0003 adds
-    its own table and index and two nullable columns of ``devices``."""
+    its own table and index and three nullable columns of ``devices``, and 0004 its own tables, triggers, indexes and
+    columns of ``recording_sessions`` and ``deletion_audit``."""
 
     populate(tmp_path)
     downgraded = downgrade_to_previous_schema(tmp_path)
@@ -184,9 +187,21 @@ def test_the_previous_schema_is_exactly_the_first_revision(tmp_path):
         "ix_auth_refresh_tokens_one_current",
         "idempotency_records",
         "ix_idempotency_records_expires_at",
+        "user_annotations",
+        "ix_user_annotations_recording_session_pk",
+        "annotation_usage",
+        "tr_user_annotations_insert",
+        "tr_user_annotations_delete",
+        "tr_idempotency_records_insert",
+        "tr_idempotency_records_delete",
+        "ix_connections_recording_session_pk",
+        "ix_gaps_recording_session_pk",
+        "ix_records_inference_state",
+        "ix_records_status_time",
     }
-    assert set(head) - set(fresh) == {r for r in head if r[1] in added | {"devices"}}
-    assert {r for r in fresh if r[1] != "devices"} <= set(head)
+    extended = {"devices", "recording_sessions", "deletion_audit"}
+    assert set(head) - set(fresh) == {r for r in head if r[1] in added | extended}
+    assert {r for r in fresh if r[1] not in extended} <= set(head)
     (devices_head,) = [r[2] for r in head if r[1] == "devices"]
     (devices_fresh,) = [r[2] for r in fresh if r[1] == "devices"]
     # SQLite records ADD COLUMN by appending the column definitions to the stored CREATE statement

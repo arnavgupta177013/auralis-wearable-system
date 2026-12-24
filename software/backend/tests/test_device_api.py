@@ -116,6 +116,7 @@ def test_feature_availability_reflects_the_running_configuration(tmp_path, trans
         features = {f["feature"]: f["status"] for f in c.get("/api/v1/features", headers=bearer(s)).json()}
     assert features["devices.registration"] == "requires_backend"
     assert features["live.snapshot"] == "requires_backend"
+    assert features["sessions.history"] == "requires_backend"
     assert features["devices.discovery"] == "requires_physical_verification"
     with device_client(tmp_path, transport) as c:
         s = enrol(c)
@@ -127,7 +128,9 @@ def test_feature_availability_reflects_the_running_configuration(tmp_path, trans
     assert features["device.finger_eda"] == "roadmap"
     assert features["device.monitoring"] == "requires_physical_verification"
     assert features["device.hrv"] == "requires_firmware"
-    assert features["sessions.history"] == "requires_backend"
+    for name in ("sessions.history", "sessions.gaps", "sessions.annotations"):
+        assert features[name] == "available", name
+    assert features["analytics.session_summary"] == "requires_backend"
     assert all(f.replace(".", "").replace("_", "").isalpha() for f in features)
 
 
