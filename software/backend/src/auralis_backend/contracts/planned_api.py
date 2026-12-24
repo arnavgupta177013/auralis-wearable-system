@@ -32,20 +32,13 @@ from ..domain.application import (
     ExportJob,
     Preferences,
     PrivacySummary,
-    RecordingSession,
     RetentionSettings,
     SessionAnalytics,
     SyncState,
     TrendBucket,
 )
 from ..domain.common import ContractModel, DeviceId, UtcTimestamp
-from ..domain.events import UserAnnotation
-from ..domain.records import (
-    AdmittedRecord,
-    DeviceEventRecord,
-    DeviceStatusRecord,
-    InferenceWindowRecord,
-)
+from ..domain.records import AdmittedRecord
 from ..domain.sessions import DataGap
 from .api_models import API_VERSION, ErrorResponse, Page
 
@@ -77,12 +70,6 @@ class ChangeFeed(ContractModel):
     next_cursor: str = Field(pattern=r"^[A-Za-z0-9_-]{16,128}$")
     has_more: bool
     cursor_expires_at: UtcTimestamp | None
-
-
-class AnnotationCreate(ContractModel):
-    occurred_at: UtcTimestamp | None
-    category: Literal["note", "activity", "context"]
-    text: str = Field(max_length=500)
 
 
 class ConsentChange(ContractModel):
@@ -215,70 +202,12 @@ def build_planned_app() -> FastAPI:  # noqa: PLR0915 - one declaration per plann
         )
 
     # --- served elsewhere: identity, real-time tickets and authentication (api/auth.py); features, discovery,
-    # onboarding, devices and the live snapshot (api/devices.py). See implemented-v1.json.
+    # onboarding, devices and the live snapshot (api/devices.py); recording sessions, their records and annotations
+    # (api/sessions.py). See implemented-v1.json.
 
-    # --- recording sessions and history
-    async def list_sessions(
-        *,
-        device_id: Annotated[str | None, Query(pattern=r"^dev_[0-9a-z]{20,40}$")] = None,
-        started_after: Annotated[UtcTimestamp | None, Query()] = None,
-        started_before: Annotated[UtcTimestamp | None, Query()] = None,
-        origin: Annotated[
-            Literal["device_live", "device_synthetic", "simulated"] | None,
-            Query(description="Omitted: device_live only. Synthetic and simulated sessions are listed only if named."),
-        ] = None,
-        cursor: Cursor = None,
-        limit: Limit = 50,
-    ) -> Page[RecordingSession]:
-        """Recording sessions (one per observed device boot), newest first."""
-        _not_implemented()
-
-    async def get_session(session_id: SessionPath) -> RecordingSession:
-        """One recording session with its coverage."""
-        _not_implemented()
-
-    async def list_session_inferences(
-        session_id: SessionPath,
-        state: Annotated[Literal["valid", "withheld", "not_ready"] | None, Query()] = None,
-        cursor: Cursor = None,
-        limit: Limit = 200,
-    ) -> Page[InferenceWindowRecord]:
-        """Inference windows in device sequence order (features, score, decision, signal quality, validity)."""
-        _not_implemented()
-
-    async def list_session_status(
-        session_id: SessionPath, cursor: Cursor = None, limit: Limit = 200
-    ) -> Page[DeviceStatusRecord]:
-        """Device status records (reliability, calibration, sensors, alert manager, power)."""
-        _not_implemented()
-
-    async def list_session_events(
-        session_id: SessionPath,
-        kind: Annotated[str | None, Query(pattern=r"^[a-z_]+$")] = None,
-        cursor: Cursor = None,
-        limit: Limit = 200,
-    ) -> Page[DeviceEventRecord]:
-        """Device events (reliability, alert, faults, calibration, power interlock, button marker)."""
-        _not_implemented()
-
-    async def list_session_gaps(session_id: SessionPath, cursor: Cursor = None, limit: Limit = 200) -> Page[DataGap]:
-        """Intervals and counts the gateway did not observe; never filled or interpolated."""
-        _not_implemented()
-
+    # --- analytics
     async def get_session_analytics(session_id: SessionPath) -> SessionAnalytics:
         """Coverage-aware session summary with denominators, alert episodes and limitations."""
-        _not_implemented()
-
-    async def list_session_annotations(
-        session_id: SessionPath, cursor: Cursor = None, limit: Limit = 200
-    ) -> Page[UserAnnotation]:
-        """User annotations of a session."""
-        _not_implemented()
-
-    async def create_session_annotation(
-        session_id: SessionPath, body: AnnotationCreate, idempotency_key: IdempotencyKey = None
-    ) -> UserAnnotation:
-        """Add a user annotation (context, never a label for the model)."""
         _not_implemented()
 
     async def get_trends(
@@ -290,24 +219,8 @@ def build_planned_app() -> FastAPI:  # noqa: PLR0915 - one declaration per plann
         """Coverage-aware trend buckets (at most 366)."""
         _not_implemented()
 
-    ses_errors = (404,)
-    op("GET", "/sessions", list_sessions, tag="sessions", response=Page[RecordingSession], milestone=APPLICATION)
-    op("GET", "/sessions/{session_id}", get_session, tag="sessions", response=RecordingSession, milestone=APPLICATION,
-       errors=ses_errors)  # fmt: skip
-    op("GET", "/sessions/{session_id}/inferences", list_session_inferences, tag="sessions",
-       response=Page[InferenceWindowRecord], milestone=APPLICATION, errors=ses_errors)  # fmt: skip
-    op("GET", "/sessions/{session_id}/device-status", list_session_status, tag="sessions",
-       response=Page[DeviceStatusRecord], milestone=APPLICATION, errors=ses_errors)  # fmt: skip
-    op("GET", "/sessions/{session_id}/events", list_session_events, tag="sessions", response=Page[DeviceEventRecord],
-       milestone=APPLICATION, errors=ses_errors)  # fmt: skip
-    op("GET", "/sessions/{session_id}/gaps", list_session_gaps, tag="sessions", response=Page[DataGap],
-       milestone=APPLICATION, errors=ses_errors)  # fmt: skip
     op("GET", "/sessions/{session_id}/analytics", get_session_analytics, tag="analytics", response=SessionAnalytics,
-       milestone=APPLICATION, errors=(*ses_errors, 403))  # fmt: skip
-    op("GET", "/sessions/{session_id}/annotations", list_session_annotations, tag="sessions",
-       response=Page[UserAnnotation], milestone=APPLICATION, errors=ses_errors)  # fmt: skip
-    op("POST", "/sessions/{session_id}/annotations", create_session_annotation, tag="sessions",
-       response=UserAnnotation, milestone=APPLICATION, scope="write", code=201, errors=ses_errors)  # fmt: skip
+       milestone=APPLICATION, errors=(404, 403))  # fmt: skip
     op("GET", "/analytics/trends", get_trends, tag="analytics", response=list[TrendBucket], milestone=APPLICATION,
        errors=(403,))  # fmt: skip
 

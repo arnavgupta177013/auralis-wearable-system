@@ -55,6 +55,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import gc
 import json
 import shutil
 import socket
@@ -190,6 +191,7 @@ def environment() -> dict[str, Any]:
         "processor": platform.processor(),
         "logical_cpus": os.cpu_count(),
         "python": sys.version.split()[0],
+        "startup_objects": "permanent, as in serve (required at the start of every application measured)",
     }
 
 
@@ -288,6 +290,12 @@ def need(r: httpx.Response, status: int) -> httpx.Response:
     return r
 
 
+def require_permanent_startup_objects() -> None:
+    """The measurements are about the configuration of ``serve``; anything else must not be reported as such."""
+    if not gc.get_freeze_count():
+        raise RuntimeError("the start-up objects are not permanent: this is not the configuration of serve")
+
+
 @contextlib.asynccontextmanager
 async def application(
     root: Path, transport: AdvertisingTransport, *, limits: dict[Any, Limit] | None = None
@@ -304,11 +312,13 @@ async def application(
         enrolment_console=console,
         auth=auth,
         transport=transport,
+        dedicated_process=True,  # as serve
     )
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE_URL, timeout=30) as client,
     ):
+        require_permanent_startup_objects()
         yield Bench(app, client, console, auth, transport)
 
 
@@ -1168,7 +1178,13 @@ async def runtime_server(root: Path) -> dict[str, Any]:
     wearables(t, DEVICES)
     console = Console()
     settings = Settings(storage_enabled=True, storage_dir=root, cors_allowed_origins=(ORIGIN,), log_level="WARNING")
-    app = create_app(settings, key_protector=DpapiProtector(entropy=ENTROPY), enrolment_console=console, transport=t)
+    app = create_app(
+        settings,
+        key_protector=DpapiProtector(entropy=ENTROPY),
+        enrolment_console=console,
+        transport=t,
+        dedicated_process=True,  # as serve
+    )
     config = uvicorn.Config(
         app,
         log_level="warning",
@@ -1187,6 +1203,7 @@ async def runtime_server(root: Path) -> dict[str, Any]:
     out: dict[str, Any] = {"transport": "Uvicorn on the loopback socket; client-side timing; production rate limits"}
     try:
         await wait_for(lambda: server.started, timeout=30)
+        require_permanent_startup_objects()
         async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", timeout=10) as client:
             b = Bench(app, client, console, app.state.runtime.auth, t)
             await b.enrol(["read", "write", "admin"])

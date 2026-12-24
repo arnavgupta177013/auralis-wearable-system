@@ -57,6 +57,33 @@
         "title": "Actuator",
         "type": "object"
       },
+      "ActuatorFaultRaised": {
+        "additionalProperties": false,
+        "properties": {
+          "fault": {
+            "enum": [
+              "none",
+              "timer_create",
+              "timer_start",
+              "timer_stop",
+              "output_init"
+            ],
+            "title": "Fault",
+            "type": "string"
+          },
+          "kind": {
+            "const": "actuator_fault",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "fault"
+        ],
+        "title": "ActuatorFaultRaised",
+        "type": "object"
+      },
       "AlertManager": {
         "additionalProperties": false,
         "properties": {
@@ -185,6 +212,84 @@
           "max_on_trips"
         ],
         "title": "AlertManager",
+        "type": "object"
+      },
+      "AlertStateChanged": {
+        "additionalProperties": false,
+        "properties": {
+          "from_state": {
+            "enum": [
+              "idle",
+              "active",
+              "inhibited",
+              "dismissed",
+              "cooldown"
+            ],
+            "title": "From State",
+            "type": "string"
+          },
+          "kind": {
+            "const": "alert_state",
+            "title": "Kind",
+            "type": "string"
+          },
+          "to_state": {
+            "enum": [
+              "idle",
+              "active",
+              "inhibited",
+              "dismissed",
+              "cooldown"
+            ],
+            "title": "To State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "from_state",
+          "to_state"
+        ],
+        "title": "AlertStateChanged",
+        "type": "object"
+      },
+      "AnnotationCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "enum": [
+              "note",
+              "activity",
+              "context"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "occurred_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurred At"
+          },
+          "text": {
+            "maxLength": 500,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "occurred_at",
+          "category",
+          "text"
+        ],
+        "title": "AnnotationCreate",
         "type": "object"
       },
       "AuthClient": {
@@ -360,6 +465,40 @@
         "title": "BootTransition",
         "type": "string"
       },
+      "ButtonMarker": {
+        "additionalProperties": false,
+        "properties": {
+          "button_seq": {
+            "maximum": 4294967295.0,
+            "minimum": 0.0,
+            "title": "Button Seq",
+            "type": "integer"
+          },
+          "kind": {
+            "const": "button",
+            "title": "Kind",
+            "type": "string"
+          },
+          "press": {
+            "description": "True for a press, false for a release.",
+            "title": "Press",
+            "type": "boolean"
+          },
+          "semantics": {
+            "const": "generic_marker_no_command",
+            "default": "generic_marker_no_command",
+            "title": "Semantics",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "press",
+          "button_seq"
+        ],
+        "title": "ButtonMarker",
+        "type": "object"
+      },
       "Calibration": {
         "additionalProperties": false,
         "properties": {
@@ -459,6 +598,67 @@
           "recal_requests"
         ],
         "title": "Calibration",
+        "type": "object"
+      },
+      "CalibrationFinished": {
+        "additionalProperties": false,
+        "properties": {
+          "flags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Flags",
+            "type": "array"
+          },
+          "kind": {
+            "const": "calibration",
+            "title": "Kind",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "none",
+              "accepted",
+              "rejected",
+              "interrupted"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "outcome",
+          "flags"
+        ],
+        "title": "CalibrationFinished",
+        "type": "object"
+      },
+      "CalibrationInvalidated": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "calibration_invalidated",
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "none",
+              "manual_request",
+              "prolonged_eda_loss",
+              "pipeline_restart",
+              "latch_cleared"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "reason"
+        ],
+        "title": "CalibrationInvalidated",
         "type": "object"
       },
       "CalibrationState": {
@@ -798,6 +998,70 @@
         "title": "ConnectionState",
         "type": "string"
       },
+      "Coverage": {
+        "additionalProperties": false,
+        "description": "How much of an interval the gateway can account for. Nothing is interpolated.",
+        "properties": {
+          "expected_windows": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Windows the device would have produced over the observed device time (step 5 s); null when the device time span is unknown.",
+            "title": "Expected Windows"
+          },
+          "missing_windows_reported": {
+            "description": "Sum of device-reported and sequence-gap counts.",
+            "minimum": 0.0,
+            "title": "Missing Windows Reported",
+            "type": "integer"
+          },
+          "unobserved_ms": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Device-reported time without a session; null if unknown.",
+            "title": "Unobserved Ms"
+          },
+          "valid_fraction_of_observed": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "valid / observed; null when nothing was observed. Not a share of wall-clock time.",
+            "title": "Valid Fraction Of Observed"
+          },
+          "windows": {
+            "$ref": "#/components/schemas/WindowCounts"
+          }
+        },
+        "required": [
+          "windows",
+          "expected_windows",
+          "missing_windows_reported",
+          "unobserved_ms",
+          "valid_fraction_of_observed"
+        ],
+        "title": "Coverage",
+        "type": "object"
+      },
       "DataGap": {
         "additionalProperties": false,
         "description": "An interval or count of data that the gateway did not observe. Gaps are never filled or interpolated.",
@@ -979,6 +1243,102 @@
           "smoothed_alert"
         ],
         "title": "Decision",
+        "type": "object"
+      },
+      "DeviceEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "event_device_ms": {
+            "description": "Device monotonic time of the transition, ms since boot.",
+            "maximum": 4294967295.0,
+            "minimum": 0.0,
+            "title": "Event Device Ms",
+            "type": "integer"
+          },
+          "event_seq": {
+            "description": "Event counter since boot (identity within a boot).",
+            "maximum": 4294967295.0,
+            "minimum": 0.0,
+            "title": "Event Seq",
+            "type": "integer"
+          },
+          "payload": {
+            "discriminator": {
+              "mapping": {
+                "actuator_fault": "#/components/schemas/ActuatorFaultRaised",
+                "alert_state": "#/components/schemas/AlertStateChanged",
+                "button": "#/components/schemas/ButtonMarker",
+                "calibration": "#/components/schemas/CalibrationFinished",
+                "calibration_invalidated": "#/components/schemas/CalibrationInvalidated",
+                "faults": "#/components/schemas/FaultsChanged",
+                "power_interlock": "#/components/schemas/PowerInterlockChanged",
+                "reliability_state": "#/components/schemas/ReliabilityStateChanged"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReliabilityStateChanged"
+              },
+              {
+                "$ref": "#/components/schemas/AlertStateChanged"
+              },
+              {
+                "$ref": "#/components/schemas/FaultsChanged"
+              },
+              {
+                "$ref": "#/components/schemas/CalibrationFinished"
+              },
+              {
+                "$ref": "#/components/schemas/CalibrationInvalidated"
+              },
+              {
+                "$ref": "#/components/schemas/PowerInterlockChanged"
+              },
+              {
+                "$ref": "#/components/schemas/ButtonMarker"
+              },
+              {
+                "$ref": "#/components/schemas/ActuatorFaultRaised"
+              }
+            ],
+            "title": "Payload"
+          }
+        },
+        "required": [
+          "event_seq",
+          "event_device_ms",
+          "payload"
+        ],
+        "title": "DeviceEvent",
+        "type": "object"
+      },
+      "DeviceEventRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "event": {
+            "$ref": "#/components/schemas/DeviceEvent"
+          },
+          "occurred": {
+            "$ref": "#/components/schemas/TimeEstimate",
+            "description": "UTC bounds of the transition; earliest is null when the device's queueing delay is unbounded."
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/RecordProvenance"
+          },
+          "record": {
+            "const": "device_event",
+            "default": "device_event",
+            "title": "Record",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provenance",
+          "event",
+          "occurred"
+        ],
+        "title": "DeviceEventRecord",
         "type": "object"
       },
       "DeviceHealth": {
@@ -1402,6 +1762,34 @@
         "title": "DeviceStatus",
         "type": "object"
       },
+      "DeviceStatusRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "built": {
+            "$ref": "#/components/schemas/TimeEstimate",
+            "description": "UTC bounds of the instant the device built the status."
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/RecordProvenance"
+          },
+          "record": {
+            "const": "device_status",
+            "default": "device_status",
+            "title": "Record",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DeviceStatus"
+          }
+        },
+        "required": [
+          "provenance",
+          "status",
+          "built"
+        ],
+        "title": "DeviceStatusRecord",
+        "type": "object"
+      },
       "DeviceUpdate": {
         "additionalProperties": false,
         "properties": {
@@ -1821,7 +2209,9 @@
           "export_expired",
           "deletion_in_progress",
           "subscription_limit_reached",
-          "service_unavailable"
+          "service_unavailable",
+          "annotation_session_limit_reached",
+          "annotation_storage_limit_reached"
         ],
         "title": "ErrorCode",
         "type": "string"
@@ -1903,6 +2293,46 @@
           "stuck"
         ],
         "title": "EventButton",
+        "type": "object"
+      },
+      "FaultsChanged": {
+        "additionalProperties": false,
+        "properties": {
+          "cleared": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Cleared",
+            "type": "array"
+          },
+          "faults": {
+            "description": "Active faults after the change.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Faults",
+            "type": "array"
+          },
+          "kind": {
+            "const": "faults",
+            "title": "Kind",
+            "type": "string"
+          },
+          "raised": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Raised",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "raised",
+          "cleared",
+          "faults"
+        ],
+        "title": "FaultsChanged",
         "type": "object"
       },
       "FeatureAvailability": {
@@ -2272,6 +2702,34 @@
         "title": "InferenceWindow",
         "type": "object"
       },
+      "InferenceWindowRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "provenance": {
+            "$ref": "#/components/schemas/RecordProvenance"
+          },
+          "record": {
+            "const": "inference_window",
+            "default": "inference_window",
+            "title": "Record",
+            "type": "string"
+          },
+          "window": {
+            "$ref": "#/components/schemas/InferenceWindow"
+          },
+          "window_end": {
+            "$ref": "#/components/schemas/TimeEstimate",
+            "description": "UTC bounds of the window end (receipt-bounded)."
+          }
+        },
+        "required": [
+          "provenance",
+          "window",
+          "window_end"
+        ],
+        "title": "InferenceWindowRecord",
+        "type": "object"
+      },
       "LiveSnapshot": {
         "additionalProperties": false,
         "description": "Planned GET /devices/{device_id}/live and the WebSocket snapshot: latest state with its freshness.",
@@ -2477,6 +2935,111 @@
         "title": "PageInfo",
         "type": "object"
       },
+      "Page_DataGap_": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DataGap"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "required": [
+          "items",
+          "page"
+        ],
+        "title": "Page[DataGap]",
+        "type": "object"
+      },
+      "Page_DeviceEventRecord_": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DeviceEventRecord"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "required": [
+          "items",
+          "page"
+        ],
+        "title": "Page[DeviceEventRecord]",
+        "type": "object"
+      },
+      "Page_DeviceStatusRecord_": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DeviceStatusRecord"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "required": [
+          "items",
+          "page"
+        ],
+        "title": "Page[DeviceStatusRecord]",
+        "type": "object"
+      },
+      "Page_InferenceWindowRecord_": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InferenceWindowRecord"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "required": [
+          "items",
+          "page"
+        ],
+        "title": "Page[InferenceWindowRecord]",
+        "type": "object"
+      },
+      "Page_RecordingSession_": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RecordingSession"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "required": [
+          "items",
+          "page"
+        ],
+        "title": "Page[RecordingSession]",
+        "type": "object"
+      },
       "Page_RegisteredDevice_": {
         "additionalProperties": false,
         "properties": {
@@ -2496,6 +3059,27 @@
           "page"
         ],
         "title": "Page[RegisteredDevice]",
+        "type": "object"
+      },
+      "Page_UserAnnotation_": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UserAnnotation"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "required": [
+          "items",
+          "page"
+        ],
+        "title": "Page[UserAnnotation]",
         "type": "object"
       },
       "Phase": {
@@ -2590,11 +3174,39 @@
         "title": "Power",
         "type": "object"
       },
+      "PowerInterlockChanged": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "kind": {
+            "const": "power_interlock",
+            "title": "Kind",
+            "type": "string"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "active",
+          "reasons"
+        ],
+        "title": "PowerInterlockChanged",
+        "type": "object"
+      },
       "ReadinessResponse": {
         "additionalProperties": false,
         "properties": {
           "application_api": {
-            "description": "``partial``: authentication, identity, real-time ticket, device management and live snapshot operations are served; session, history, analytics, alert, export and deletion operations are not. ``not_available`` is no longer emitted (kept so that earlier clients still validate).",
+            "description": "``partial``: authentication, identity, real-time ticket, device management, live snapshot, session history and annotation operations are served; analytics, alert, export and deletion operations are not. ``not_available`` is no longer emitted (kept so that earlier clients still validate).",
             "enum": [
               "not_available",
               "partial"
@@ -2650,6 +3262,107 @@
         "title": "RealtimeTicket",
         "type": "object"
       },
+      "RecordProvenance": {
+        "additionalProperties": false,
+        "description": "Where and how one admitted record was received. Gateway-derived except the device fields named so.",
+        "properties": {
+          "ble_session_id": {
+            "anyOf": [
+              {
+                "maximum": 65535.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Device session counter since boot.",
+            "title": "Ble Session Id"
+          },
+          "boot_generation": {
+            "description": "0, or how many times this gateway has seen the boot_id reused by a later boot (or device time go back under it). Part of the record identity; assigned by the gateway.",
+            "minimum": 0.0,
+            "title": "Boot Generation",
+            "type": "integer"
+          },
+          "boot_id": {
+            "description": "Device boot identifier (DEVICE_INFO) the record belongs to.",
+            "pattern": "^[0-9a-f]{8}$",
+            "title": "Boot Id",
+            "type": "string"
+          },
+          "connection_id": {
+            "pattern": "^con_[0-9a-z]{8,40}$",
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "device_built_ms": {
+            "description": "Device time at which the message was built (message header).",
+            "maximum": 4294967295.0,
+            "minimum": 0.0,
+            "title": "Device Built Ms",
+            "type": "integer"
+          },
+          "diagnostic_build": {
+            "title": "Diagnostic Build",
+            "type": "boolean"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/DataOrigin"
+          },
+          "protocol_minor": {
+            "maximum": 255.0,
+            "minimum": 0.0,
+            "title": "Protocol Minor",
+            "type": "integer"
+          },
+          "received_at": {
+            "description": "Gateway receipt instant (UTC).",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Received At",
+            "type": "string"
+          },
+          "record_key": {
+            "description": "Identity of the record within the device. Equal keys with equal content are one record delivered more than once; equal keys with different content are a conflict, kept and flagged, never merged.",
+            "title": "Record Key",
+            "type": "string"
+          },
+          "record_type": {
+            "$ref": "#/components/schemas/RecordType"
+          },
+          "snapshot": {
+            "description": "Re-sent current state at session start, not a new observation.",
+            "title": "Snapshot",
+            "type": "boolean"
+          },
+          "transport_seq": {
+            "description": "Per-session message sequence (transport).",
+            "maximum": 65535.0,
+            "minimum": 0.0,
+            "title": "Transport Seq",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "origin",
+          "record_type",
+          "record_key",
+          "boot_id",
+          "boot_generation",
+          "connection_id",
+          "ble_session_id",
+          "transport_seq",
+          "protocol_minor",
+          "device_built_ms",
+          "received_at",
+          "snapshot",
+          "diagnostic_build"
+        ],
+        "title": "RecordProvenance",
+        "type": "object"
+      },
       "RecordType": {
         "enum": [
           "session_start",
@@ -2662,6 +3375,119 @@
         ],
         "title": "RecordType",
         "type": "string"
+      },
+      "RecordingSession": {
+        "additionalProperties": false,
+        "description": "One boot of one device as observed by the gateway.",
+        "properties": {
+          "boot_generation": {
+            "description": "With boot_id, the boot this session covers (RecordProvenance).",
+            "minimum": 0.0,
+            "title": "Boot Generation",
+            "type": "integer"
+          },
+          "boot_id": {
+            "pattern": "^[0-9a-f]{8}$",
+            "title": "Boot Id",
+            "type": "string"
+          },
+          "connections": {
+            "minimum": 1.0,
+            "title": "Connections",
+            "type": "integer"
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/Coverage"
+          },
+          "device_id": {
+            "pattern": "^dev_[0-9a-z]{20,40}$",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "firmware_version": {
+            "title": "Firmware Version",
+            "type": "string"
+          },
+          "first_received_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "First Received At",
+            "type": "string"
+          },
+          "hardware_line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hardware Line"
+          },
+          "last_received_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Last Received At",
+            "type": "string"
+          },
+          "local_utc_offset_minutes": {
+            "anyOf": [
+              {
+                "maximum": 840.0,
+                "minimum": -840.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "UTC offset of the gateway host's local time at the first record, from its operating system; null when not available. Kept for interpretation (time of day); never used to convert device times, and a change during the session (daylight saving) is not reflected.",
+            "title": "Local Utc Offset Minutes"
+          },
+          "model_identity": {
+            "description": "model_config/feature_spec/model_digest, e.g. 'D/stepc-1/f52d357a'.",
+            "title": "Model Identity",
+            "type": "string"
+          },
+          "open": {
+            "description": "True while records of this boot can still arrive.",
+            "title": "Open",
+            "type": "boolean"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/DataOrigin"
+          },
+          "protocol_version": {
+            "pattern": "^1\\.\\d+$",
+            "title": "Protocol Version",
+            "type": "string"
+          },
+          "session_id": {
+            "pattern": "^ses_[0-9a-z]{20,40}$",
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "device_id",
+          "boot_id",
+          "boot_generation",
+          "origin",
+          "firmware_version",
+          "protocol_version",
+          "hardware_line",
+          "model_identity",
+          "first_received_at",
+          "last_received_at",
+          "local_utc_offset_minutes",
+          "connections",
+          "open",
+          "coverage"
+        ],
+        "title": "RecordingSession",
+        "type": "object"
       },
       "RegisteredDevice": {
         "additionalProperties": false,
@@ -2839,6 +3665,55 @@
         ],
         "title": "ReliabilityState",
         "type": "string"
+      },
+      "ReliabilityStateChanged": {
+        "additionalProperties": false,
+        "properties": {
+          "from_state": {
+            "enum": [
+              "startup",
+              "calibration_required",
+              "calibrating",
+              "calibration_rejected",
+              "warmup",
+              "monitoring_ready",
+              "degraded_signal",
+              "sensor_fault",
+              "recovery",
+              "latched_fault"
+            ],
+            "title": "From State",
+            "type": "string"
+          },
+          "kind": {
+            "const": "reliability_state",
+            "title": "Kind",
+            "type": "string"
+          },
+          "to_state": {
+            "enum": [
+              "startup",
+              "calibration_required",
+              "calibrating",
+              "calibration_rejected",
+              "warmup",
+              "monitoring_ready",
+              "degraded_signal",
+              "sensor_fault",
+              "recovery",
+              "latched_fault"
+            ],
+            "title": "To State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "from_state",
+          "to_state"
+        ],
+        "title": "ReliabilityStateChanged",
+        "type": "object"
       },
       "Reset": {
         "additionalProperties": false,
@@ -3140,6 +4015,72 @@
         "title": "TimeEstimate",
         "type": "object"
       },
+      "UserAnnotation": {
+        "additionalProperties": false,
+        "description": "Application-level annotation entered by the user (application-api-contract.md). Not a label used\nby the device or the model; never a diagnosis.",
+        "properties": {
+          "annotation_id": {
+            "pattern": "^ann_[0-9a-z]{20,40}$",
+            "title": "Annotation Id",
+            "type": "string"
+          },
+          "category": {
+            "enum": [
+              "note",
+              "activity",
+              "context"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Created At",
+            "type": "string"
+          },
+          "occurred_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the annotated moment happened, as the user states it; null if not stated.",
+            "title": "Occurred At"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "pattern": "^ses_[0-9a-z]{20,40}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "text": {
+            "maxLength": 500,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "annotation_id",
+          "created_at",
+          "occurred_at",
+          "category",
+          "text"
+        ],
+        "title": "UserAnnotation",
+        "type": "object"
+      },
       "Watchdog": {
         "additionalProperties": false,
         "properties": {
@@ -3236,6 +4177,40 @@
         ],
         "title": "WindowAlertState",
         "type": "string"
+      },
+      "WindowCounts": {
+        "additionalProperties": false,
+        "description": "Windows the gateway received in an interval, by inference state. ``observed`` = valid + withheld + not_ready.",
+        "properties": {
+          "not_ready": {
+            "minimum": 0.0,
+            "title": "Not Ready",
+            "type": "integer"
+          },
+          "observed": {
+            "minimum": 0.0,
+            "title": "Observed",
+            "type": "integer"
+          },
+          "valid": {
+            "minimum": 0.0,
+            "title": "Valid",
+            "type": "integer"
+          },
+          "withheld": {
+            "minimum": 0.0,
+            "title": "Withheld",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "observed",
+          "valid",
+          "withheld",
+          "not_ready"
+        ],
+        "title": "WindowCounts",
+        "type": "object"
       },
       "WindowHealth": {
         "additionalProperties": false,
@@ -3346,7 +4321,7 @@
     }
   },
   "info": {
-    "description": "The HTTP surface served by this release: liveness and readiness, local enrolment and session operations, the local identity and real-time tickets (ADR-B11), the supported-feature matrix, device discovery, registration, management and revocation, connection requests, and per-device health, capabilities, compatibility and live snapshot. Every operation under /api/ requires an access credential (localBearer) unless it is marked otherwise; the public bootstrap and refresh operations require an allowed Origin and X-Auralis-Request: 1 instead. Device operations also check the credential's device and data-origin access (an inaccessible device is answered as unknown). No session history, analytics, alert, export or deletion operation is served; the rest of the application API is described in planned-v1.json.",
+    "description": "The HTTP surface served by this release: liveness and readiness, local enrolment and session operations, the local identity and real-time tickets (ADR-B11), the supported-feature matrix, device discovery, registration, management and revocation, connection requests, and per-device health, capabilities, compatibility and live snapshot, recording sessions with their stored inference, status, event and gap records, and user annotations. Every operation under /api/ requires an access credential (localBearer) unless it is marked otherwise; the public bootstrap and refresh operations require an allowed Origin and X-Auralis-Request: 1 instead. Device and session operations also check the credential's device and data-origin access (an inaccessible device or session is answered as unknown). No analytics, alert, export or deletion operation is served; the rest of the application API is described in planned-v1.json.",
     "summary": "Local-first gateway for the AURALIS wearable (stress-pattern detection research prototype; not a medical device).",
     "title": "AURALIS backend gateway",
     "version": "0.1.0"
@@ -6126,6 +7101,1493 @@
         "x-authentication": "bearer",
         "x-implementation-status": "implemented",
         "x-rate-class": "ticket",
+        "x-required-scope": "read"
+      }
+    },
+    "/api/v1/sessions": {
+      "get": {
+        "description": "Ordered by ``first_received_at`` (gateway clock), newest first. Only sessions of devices and origins the\ncredential may access; a device it may not access yields an empty page, like an unknown one.",
+        "operationId": "list_sessions",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "device_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^dev_[0-9a-z]{20,40}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Device Id"
+            }
+          },
+          {
+            "description": "Sessions whose first record was received at or after this.",
+            "in": "query",
+            "name": "started_after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Sessions whose first record was received at or after this.",
+              "title": "Started After"
+            }
+          },
+          {
+            "description": "Sessions whose first record was received before this; later than started_after.",
+            "in": "query",
+            "name": "started_before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Sessions whose first record was received before this; later than started_after.",
+              "title": "Started Before"
+            }
+          },
+          {
+            "description": "Omitted: device_live only. Synthetic and simulated sessions are listed only if named.",
+            "in": "query",
+            "name": "origin",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "device_live",
+                    "device_synthetic",
+                    "simulated"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Omitted: device_live only. Synthetic and simulated sessions are listed only if named.",
+              "title": "Origin"
+            }
+          },
+          {
+            "description": "Opaque page cursor (from page.next_cursor).",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9_-]{16,128}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opaque page cursor (from page.next_cursor).",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Page size.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Page size.",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_RecordingSession_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host, cursor_invalid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "cursor_expired"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable (storage disabled, full or unavailable)"
+          }
+        },
+        "security": [
+          {
+            "localBearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Recording sessions (one per observed device boot), newest first",
+        "tags": [
+          "sessions"
+        ],
+        "x-authentication": "bearer",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "read",
+        "x-required-scope": "read"
+      }
+    },
+    "/api/v1/sessions/{session_id}": {
+      "get": {
+        "description": "``open`` says whether records of this boot can still arrive, not that the device is connected. A session has\nno recorded end: ``last_received_at`` is the last record the gateway received.",
+        "operationId": "get_session",
+        "parameters": [
+          {
+            "description": "Recording session identifier.",
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "description": "Recording session identifier.",
+              "pattern": "^ses_[0-9a-z]{20,40}$",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingSession"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "session_not_found"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable (storage disabled, full or unavailable)"
+          }
+        },
+        "security": [
+          {
+            "localBearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "One recording session with its coverage",
+        "tags": [
+          "sessions"
+        ],
+        "x-authentication": "bearer",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "read",
+        "x-required-scope": "read"
+      }
+    },
+    "/api/v1/sessions/{session_id}/annotations": {
+      "get": {
+        "description": "In the order they were added. The text is exactly what the user entered: display it as text, never as HTML.",
+        "operationId": "list_session_annotations",
+        "parameters": [
+          {
+            "description": "Recording session identifier.",
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "description": "Recording session identifier.",
+              "pattern": "^ses_[0-9a-z]{20,40}$",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Opaque page cursor (from page.next_cursor).",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9_-]{16,128}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opaque page cursor (from page.next_cursor).",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Page size.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "description": "Page size.",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_UserAnnotation_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host, cursor_invalid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "session_not_found"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "cursor_expired"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable (storage disabled, full or unavailable)"
+          }
+        },
+        "security": [
+          {
+            "localBearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "User annotations of a session",
+        "tags": [
+          "sessions"
+        ],
+        "x-authentication": "bearer",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "read",
+        "x-required-scope": "read"
+      },
+      "post": {
+        "description": "Answers 201; ``Location`` is the session's annotation list (an annotation has no resource of its own). The\ngateway assigns ``annotation_id`` and ``created_at``. Annotations cannot be changed or deleted singly.\nA session holds at most 1000 annotations, and all annotations share a fixed storage allocation: when either is\nused up the request is refused with 409, a repeat of an earlier request (same key) is still answered.",
+        "operationId": "create_session_annotation",
+        "parameters": [
+          {
+            "description": "Recording session identifier.",
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "description": "Recording session identifier.",
+              "pattern": "^ses_[0-9a-z]{20,40}$",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A repeat within 24 hours answers the first status with the device's current representation; the same key with another request is refused.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9_-]{16,64}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A repeat within 24 hours answers the first status with the device's current representation; the same key with another request is refused.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnnotationCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserAnnotation"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "session_not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "annotation_session_limit_reached, annotation_storage_limit_reached"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed, idempotency_key_reused"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable (storage disabled, full or unavailable)"
+          }
+        },
+        "security": [
+          {
+            "localBearer": [
+              "write"
+            ]
+          }
+        ],
+        "summary": "Add a user annotation (context, never a label for the model)",
+        "tags": [
+          "sessions"
+        ],
+        "x-authentication": "bearer",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "write",
+        "x-required-scope": "write"
+      }
+    },
+    "/api/v1/sessions/{session_id}/device-status": {
+      "get": {
+        "description": "Ordered by the device time at which each status was built (status records have no device sequence).",
+        "operationId": "list_session_status",
+        "parameters": [
+          {
+            "description": "Recording session identifier.",
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "description": "Recording session identifier.",
+              "pattern": "^ses_[0-9a-z]{20,40}$",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Opaque page cursor (from page.next_cursor).",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9_-]{16,128}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opaque page cursor (from page.next_cursor).",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Page size.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "description": "Page size.",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_DeviceStatusRecord_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host, cursor_invalid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "session_not_found"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "cursor_expired"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable (storage disabled, full or unavailable)"
+          }
+        },
+        "security": [
+          {
+            "localBearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Device status records (reliability, calibration, sensors, alert manager, power)",
+        "tags": [
+          "sessions"
+        ],
+        "x-authentication": "bearer",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "read",
+        "x-required-scope": "read"
+      }
+    },
+    "/api/v1/sessions/{session_id}/events": {
+      "get": {
+        "description": "In device event sequence order. ``kind`` is an event payload kind; one no event has yields an empty page.",
+        "operationId": "list_session_events",
+        "parameters": [
+          {
+            "description": "Recording session identifier.",
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "description": "Recording session identifier.",
+              "pattern": "^ses_[0-9a-z]{20,40}$",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z_]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "description": "Opaque page cursor (from page.next_cursor).",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9_-]{16,128}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opaque page cursor (from page.next_cursor).",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Page size.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "description": "Page size.",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_DeviceEventRecord_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host, cursor_invalid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "session_not_found"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "cursor_expired"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable (storage disabled, full or unavailable)"
+          }
+        },
+        "security": [
+          {
+            "localBearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Device events (reliability, alert, faults, calibration, power interlock, button marker)",
+        "tags": [
+          "sessions"
+        ],
+        "x-authentication": "bearer",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "read",
+        "x-required-scope": "read"
+      }
+    },
+    "/api/v1/sessions/{session_id}/gaps": {
+      "get": {
+        "description": "In the order the gateway detected and committed them. A null count, sequence bound or duration is unknown.",
+        "operationId": "list_session_gaps",
+        "parameters": [
+          {
+            "description": "Recording session identifier.",
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "description": "Recording session identifier.",
+              "pattern": "^ses_[0-9a-z]{20,40}$",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Opaque page cursor (from page.next_cursor).",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9_-]{16,128}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opaque page cursor (from page.next_cursor).",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Page size.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "description": "Page size.",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_DataGap_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host, cursor_invalid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "session_not_found"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "cursor_expired"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable (storage disabled, full or unavailable)"
+          }
+        },
+        "security": [
+          {
+            "localBearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Intervals and counts the gateway did not observe; never filled or interpolated",
+        "tags": [
+          "sessions"
+        ],
+        "x-authentication": "bearer",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "read",
+        "x-required-scope": "read"
+      }
+    },
+    "/api/v1/sessions/{session_id}/inferences": {
+      "get": {
+        "description": "As the device reported them: nothing is recomputed, and a value the device withheld is null, never zero. Two\nwindows with the same ``record_key`` are a conflicting re-delivery the gateway kept.",
+        "operationId": "list_session_inferences",
+        "parameters": [
+          {
+            "description": "Recording session identifier.",
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "description": "Recording session identifier.",
+              "pattern": "^ses_[0-9a-z]{20,40}$",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "valid",
+                    "withheld",
+                    "not_ready"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "description": "Opaque page cursor (from page.next_cursor).",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9_-]{16,128}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opaque page cursor (from page.next_cursor).",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Page size.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "description": "Page size.",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_InferenceWindowRecord_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host, cursor_invalid"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "session_not_found"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "cursor_expired"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable (storage disabled, full or unavailable)"
+          }
+        },
+        "security": [
+          {
+            "localBearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Inference windows in device sequence order (features, score, decision, signal quality, validity)",
+        "tags": [
+          "sessions"
+        ],
+        "x-authentication": "bearer",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "read",
         "x-required-scope": "read"
       }
     },

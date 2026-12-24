@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from auralis_ble import protocol as P
+from sqlalchemy import Connection
 
 import _wire as W
 from _harness import Clock, new_harness
@@ -152,6 +153,39 @@ class Session:
 
 def device(store: TelemetryStore, peer: str = "peer-synthetic-01") -> DeviceRef:
     return store.ensure_device(TransportKind.SIMULATED, peer).ref
+
+
+#: What 0004_session_history added, in the order that undoes it.
+UNDO_SESSION_HISTORY = (
+    "DROP TRIGGER tr_idempotency_records_insert",
+    "DROP TRIGGER tr_idempotency_records_delete",
+    "DROP TABLE user_annotations",
+    "DROP TABLE annotation_usage",
+    "DROP INDEX ix_connections_recording_session_pk",
+    "DROP INDEX ix_gaps_recording_session_pk",
+    "DROP INDEX ix_records_inference_state",
+    "DROP INDEX ix_records_status_time",
+    "ALTER TABLE deletion_audit DROP COLUMN annotations_deleted",
+    *(
+        f"ALTER TABLE recording_sessions DROP COLUMN {column}"
+        for column in (
+            "last_window_ms",
+            "first_window_ms",
+            "unobserved_ms",
+            "windows_missing",
+            "windows_not_ready",
+            "windows_withheld",
+            "windows_valid",
+        )
+    ),
+    "UPDATE alembic_version SET version_num = '0003_device_management'",
+)
+
+
+def undo_session_history(conn: Connection) -> None:
+    """Turn a current database into what the release before session history wrote (0003), rows kept."""
+    for statement in UNDO_SESSION_HISTORY:
+        conn.exec_driver_sql(statement)
 
 
 def later(dt: datetime, **kw: float) -> datetime:

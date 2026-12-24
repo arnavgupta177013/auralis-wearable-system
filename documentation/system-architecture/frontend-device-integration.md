@@ -54,7 +54,7 @@ at start-up and after a reconnect to the backend; do not hard-code feature flags
 [
   { "feature": "devices.registration", "status": "available", "detail": "Served; registered devices are kept in the encrypted gateway store." },
   { "feature": "devices.discovery", "status": "requires_physical_verification", "detail": "Physical BLE discovery, pairing and connection are not authorised in this release; no transport is configured." },
-  { "feature": "sessions.history", "status": "requires_backend", "detail": "Recording sessions and their records (planned: list_sessions and the session operations)." },
+  { "feature": "sessions.history", "status": "available", "detail": "Served: recording sessions and the inference, status and event records stored for them." },
   { "feature": "device.battery_voltage", "status": "roadmap", "detail": "Not available on the as-built P4 perfboard: it has no battery divider (battery_state not_fitted). Never shown as a percentage, zero or full." }
 ]
 ```

@@ -51,6 +51,8 @@ class ErrorCode(StrEnum):
     DELETION_IN_PROGRESS = "deletion_in_progress"
     SUBSCRIPTION_LIMIT_REACHED = "subscription_limit_reached"
     SERVICE_UNAVAILABLE = "service_unavailable"
+    ANNOTATION_SESSION_LIMIT_REACHED = "annotation_session_limit_reached"
+    ANNOTATION_STORAGE_LIMIT_REACHED = "annotation_storage_limit_reached"
 
 
 #: Error codes this release can emit (asserted by the tests).
@@ -77,6 +79,10 @@ EMITTED_ERROR_CODES = frozenset(
         ErrorCode.CURSOR_EXPIRED,
         ErrorCode.DEVICE_NOT_FOUND,
         ErrorCode.DEVICE_REVOKED,
+        # session history and annotations
+        ErrorCode.SESSION_NOT_FOUND,
+        ErrorCode.ANNOTATION_SESSION_LIMIT_REACHED,
+        ErrorCode.ANNOTATION_STORAGE_LIMIT_REACHED,
     }
 )
 
@@ -137,8 +143,9 @@ class ReadinessResponse(ContractModel):
         "component is never reported ready."
     )
     application_api: Literal["not_available", "partial"] = Field(
-        description="``partial``: authentication, identity, real-time ticket, device management and live snapshot "
-        "operations are served; session, history, analytics, alert, export and deletion operations are not. "
+        description="``partial``: authentication, identity, real-time ticket, device management, live snapshot, "
+        "session history and annotation operations are served; analytics, alert, export and deletion operations are "
+        "not. "
         "``not_available`` is no longer emitted (kept so that earlier clients still validate)."
     )
 
@@ -153,7 +160,7 @@ class PageInfo(ContractModel):
 
 
 class Page(ContractModel, Generic[T]):
-    """Cursor-paginated collection (planned list endpoints)."""
+    """Cursor-paginated collection."""
 
     items: list[T]
     page: PageInfo

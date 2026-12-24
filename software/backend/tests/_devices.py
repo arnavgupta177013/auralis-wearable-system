@@ -145,11 +145,23 @@ def committed(c: TestClient) -> int:
 
 
 def emit(c: TestClient, transport: ScriptedTransport, peer: str, windows: int = 1) -> None:
-    """Advance a wearable and wait until what it produced is committed."""
-    before = committed(c)
-    delivered = on_loop(c, lambda: transport.emit(peer, windows))
-    assert delivered
-    wait_for(lambda: committed(c) > before)
+    """Advance a wearable and wait until every window and status it produced is committed. They are recognised on the
+    committed-record bus: a mere rise of the commit counter could be the start of the session, still being written."""
+    wearable = transport.wearables[peer]
+    first = wearable.next_inference_seq
+    every = wearable.status_every
+    missing = windows + (sum((first + i) % every == every - 1 for i in range(windows)) if every else 0)
+    sub = on_loop(c, c.app.state.runtime.telemetry.ingestion.bus.subscribe, 256)  # type: ignore[attr-defined]
+    assert on_loop(c, lambda: transport.emit(peer, windows))
+
+    def arrived() -> bool:
+        nonlocal missing
+        while sub.pending():
+            missing -= on_loop(c, sub.get).record.record in ("inference_window", "device_status")
+        return missing <= 0
+
+    wait_for(arrived, timeout=10)
+    on_loop(c, sub.unsubscribe)
 
 
 def restrict(c: TestClient, monkeypatch: Any, access: ResourceAccess) -> None:

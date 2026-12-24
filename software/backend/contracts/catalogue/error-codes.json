@@ -122,7 +122,7 @@
     },
     {
       "code": "session_not_found",
-      "emitted_by_this_release": false,
+      "emitted_by_this_release": true,
       "http_status": 404,
       "retryable": false
     },
@@ -161,6 +161,18 @@
       "emitted_by_this_release": true,
       "http_status": 503,
       "retryable": true
+    },
+    {
+      "code": "annotation_session_limit_reached",
+      "emitted_by_this_release": true,
+      "http_status": 409,
+      "retryable": false
+    },
+    {
+      "code": "annotation_storage_limit_reached",
+      "emitted_by_this_release": true,
+      "http_status": 409,
+      "retryable": false
     }
   ],
   "envelope": "ErrorResponse (schemas/ErrorResponse.schema.json); X-Request-ID equals error.correlation_id"

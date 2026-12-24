@@ -4,15 +4,24 @@ Each mutant disables one safety rule (compatibility policy, session gate, domain
 exposure, encryption at rest, key binding, origin isolation, idempotency, cursor integrity, credential lifetime,
 rotation and revocation, authorisation, browser and WebSocket protections, device access, revocation and live
 freshness, ...). For every mutant
-the tool copies ``src/`` into a temporary directory, applies the single textual change there, and runs the tests that
-must catch it with ``PYTHONPATH`` pointing at the copy (verified per run).
+the tool copies ``src/`` (with the contract files beside it) into a temporary directory, applies the single textual
+change there, and runs the tests that must catch it with ``PYTHONPATH`` pointing at the copy (verified per run).
 
-Only a behavioural failure counts as a kill: the mutated file must still compile, and pytest must run the tests and
-report failures (exit status 1). A mutant that does not compile, or that stops pytest before tests run (collection
-or import error, interruption), is reported as ``invalid`` and fails the check like a survivor - a broken copy
-proves nothing about the tests. A test run that has not finished after ``MUTANT_TIMEOUT_S`` is stopped with its
-whole process tree and reported as ``timeout``, which also fails the check: a test that waits forever instead of
-failing does not catch the mutant. A mutant that survives - the tests still pass - is a gap in the tests.
+Only a behavioural failure counts as a kill: the mutated file must still compile, and pytest must run the tests, report
+a failed test in its result file, end with exit status 1 and print its summary. A mutant that does not compile, or that
+stops pytest before or after the tests (collection or import error, interruption, a failure of pytest itself), or whose
+only result is an error in a fixture, is reported as ``invalid`` and fails the check like a survivor - a broken run
+proves nothing about the tests. The output of an invalid run is kept in the inventory (``--json``).
+A test run that has not finished after ``MUTANT_TIMEOUT_S`` is stopped with its whole process tree and reported as
+``timeout``, which also fails the check: a test that waits forever instead of failing does not catch the mutant. A
+mutant that survives - the tests still pass - is a gap in the tests.
+
+Every run has a temporary directory of its own (``TEMP`` and pytest's root): pytest removes stale directories of its
+shared root when it ends, and two processes that remove the same one make it fail between the test's outcome and the
+summary, because this project turns warnings into errors. Runs can therefore be made in parallel (``--jobs``).
+
+``--control`` runs every distinct test selection against an unmutated copy instead: each must pass, or its failures say
+nothing about a mutant.
 
 The working tree is never edited: every path under the backend (with the SHA-256 of each file) and the repository's
 ``git status`` of the backend directory are recorded before and compared after; any difference fails the check.
@@ -20,19 +29,25 @@ The working tree is never edited: every path under the backend (with the SHA-256
     .venv\\Scripts\\python.exe tools\\mutation_check.py            # all mutants
     .venv\\Scripts\\python.exe tools\\mutation_check.py --list     # names only
     .venv\\Scripts\\python.exe tools\\mutation_check.py M03 M11    # selected mutants
+    .venv\\Scripts\\python.exe tools\\mutation_check.py --jobs 6 --json results.json
+    .venv\\Scripts\\python.exe tools\\mutation_check.py --control --jobs 6
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
+import re
 import shutil
 import subprocess  # nosec B404
 import sys
 import tempfile
 import time
-from dataclasses import dataclass
+import xml.etree.ElementTree as ET  # nosec B405 - reads the result file of our own test run
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -40,6 +55,7 @@ SRC = BACKEND / "src"
 PKG = "auralis_backend"
 #: Upper bound of one mutant's test run; the slowest legitimate run takes well under a minute.
 MUTANT_TIMEOUT_S = 300
+FIXTURES = Path("documentation") / "system-architecture" / "telemetry"
 
 
 @dataclass(frozen=True)
@@ -94,6 +110,21 @@ TLC, TID, TCA = (
     "tests/test_device_cancellation.py",
 )
 TRF = "tests/test_device_reauthorisation_field.py"
+SES, PSE, ASE = "sessions/service.py", "persistence/sessions.py", "api/sessions.py"
+SMO, IDM = "contracts/session_models.py", "services/idempotency.py"
+MIG = "persistence/migrations/versions/0004_session_history.py"
+SNP, STL = "persistence/snapshots.py", "services/telemetry.py"
+COL, LIFE = "collector.py", "tests/test_app_lifecycle.py::test_in_an_interpreter_of_its_own[{}]"
+TSR, TAL, TST = (
+    "tests/test_session_reads.py",
+    "tests/test_annotation_limits.py",
+    "tests/test_session_totals.py",
+)
+TSH, TSA, TSP = (
+    "tests/test_session_history.py",
+    "tests/test_session_annotations.py",
+    "tests/test_session_persistence.py",
+)
 MUTANTS: tuple[Mutant, ...] = (
     Mutant("M01", C, "    if missing:\n", "    if False:\n", (T,), "missing mandatory capability accepted"),
     Mutant("M02", C, 'if policy.minor_version_policy == "known_only":', "if False:", (T,), "newer minor accepted"),
@@ -2196,9 +2227,9 @@ MUTANTS: tuple[Mutant, ...] = (
     ),
     Mutant(
         "M257",
-        DSV,
-        "                cancelled = True\n",
-        "                raise\n",
+        IDM,  # moved here from devices/service.py, unchanged
+        "            cancelled = True\n",
+        "            raise\n",
         (TCA,),
         "a cancelled request abandons its submitted write and releases its locks",
     ),
@@ -2259,6 +2290,1033 @@ MUTANTS: tuple[Mutant, ...] = (
         (TRF,),
         "discovery discloses an inaccessible registration that requires reauthorisation",
     ),
+    Mutant(
+        "M265",
+        SES,
+        "        if not (access.allows_device(session.device_id) and access.allows_origin(session.origin)):\n",
+        "        if not access.allows_origin(session.origin):\n",
+        (TSH + "::test_an_inaccessible_session_is_answered_exactly_like_an_unknown_one",),
+        "a session of an inaccessible device is served",
+    ),
+    Mutant(
+        "M266",
+        SES,
+        "        if not (access.allows_device(session.device_id) and access.allows_origin(session.origin)):\n",
+        "        if not access.allows_device(session.device_id):\n",
+        (TSH + "::test_an_inaccessible_session_is_answered_exactly_like_an_unknown_one",),
+        "a session of an inaccessible origin is served",
+    ),
+    Mutant(
+        "M267",
+        PSE,
+        "        if which.devices is not None:\n",
+        "        if False:\n",
+        (TSH + "::test_a_restricted_list_never_reveals_hidden_sessions_through_pages_or_filters",),
+        "the session list ignores the device restriction",
+    ),
+    Mutant(
+        "M268",
+        SES,
+        "devices = named if devices is None else named & devices",
+        "devices = named",
+        (TSH + "::test_a_restricted_list_never_reveals_hidden_sessions_through_pages_or_filters",),
+        "naming a device in the filter bypasses the device restriction",
+    ),
+    Mutant(
+        "M269",
+        SES,
+        "                    if not principal.access.allows_origin(origin):\n",
+        "                    if False:\n",
+        (TSH + "::test_a_principal_without_live_access_gets_an_empty_default_list",),
+        "the session list ignores the origin restriction",
+    ),
+    Mutant(
+        "M270",
+        PSE,
+        "q = select(recording_sessions).where(c.origin == which.origin.value)",
+        "q = select(recording_sessions)",
+        (TSH + "::test_origins_are_never_mixed_and_default_to_live",),
+        "sessions of every origin are listed together",
+    ),
+    Mutant(
+        "M271",
+        SES,
+        "query.origin or DataOrigin.DEVICE_LIVE",
+        "query.origin or DataOrigin.SIMULATED",
+        (TSH + "::test_origins_are_never_mixed_and_default_to_live",),
+        "simulated sessions are listed by default",
+    ),
+    Mutant(
+        "M272",
+        PSE,
+        "            c.recording_session_pk == session.pk,\n            # written",
+        "            # written",
+        (TSH + "::test_the_payloads_are_the_committed_ones",),
+        "records of other sessions are listed",
+    ),
+    Mutant(
+        "M273",
+        PSE,
+        ".where(gaps.c.recording_session_pk == session.pk)",
+        ".where(gaps.c.id > 0)",
+        (TSH + "::test_the_payloads_are_the_committed_ones",),
+        "gaps of other sessions are listed",
+    ),
+    Mutant(
+        "M274",
+        PSE,
+        "q = select(user_annotations).where(user_annotations.c.recording_session_pk == session.pk)",
+        "q = select(user_annotations)",
+        (TSA + "::test_an_annotation_belongs_to_its_session_only",),
+        "annotations of other sessions are listed",
+    ),
+    Mutant(
+        "M275",
+        PSE,
+        "                user_annotations.c.recording_session_pk == session.pk,\n",
+        "",
+        (TSP + "::test_an_annotation_is_found_only_under_its_own_session",),
+        "an annotation is found under another session",
+    ),
+    Mutant(
+        "M276",
+        PSE,
+        "or_(key > major, pk > last)",
+        "key > major",
+        (TSH + "::test_status_records_with_one_build_time_are_paged_by_their_row",),
+        "records with equal order keys are lost at a page boundary",
+    ),
+    Mutant(
+        "M277",
+        PSE,
+        "or_(c.first_received_at < started, c.id < last)",
+        "c.first_received_at < started",
+        (TSH + "::test_sessions_are_listed_newest_first_exactly_once_for_every_page_size",),
+        "sessions with equal start times are lost at a page boundary",
+    ),
+    Mutant(
+        "M278",
+        PSE,
+        "c.first_received_at.desc(), c.id.desc()",
+        "c.first_received_at.desc(), c.id.asc()",
+        (TSH + "::test_sessions_are_listed_newest_first_exactly_once_for_every_page_size",),
+        "the session order contradicts its cursor on equal start times",
+    ),
+    Mutant(
+        "M279",
+        PSE,
+        "q.order_by(order, c.id)",
+        "q.order_by(c.id)",
+        (TSH + "::test_status_records_with_one_build_time_are_paged_by_their_row",),
+        "records are paged in arrival order against a device-time cursor",
+    ),
+    Mutant(
+        "M280",
+        PSE,
+        "gaps.c.id > after[1]",
+        "gaps.c.id >= after[1]",
+        (TSH + "::test_pages_of_every_list_partition_it",),
+        "the last gap of a page is repeated on the next",
+    ),
+    Mutant(
+        "M281",
+        PSE,
+        "user_annotations.c.id > after[1]",
+        "user_annotations.c.id >= after[1]",
+        (TSA + "::test_annotations_are_paged_in_creation_order",),
+        "the last annotation of a page is repeated on the next",
+    ),
+    Mutant(
+        "M282",
+        SES,
+        "                if len(rows) > limit:\n                    rows = rows[:limit]\n                    last",
+        "                if len(rows) >= limit:\n                    rows = rows[:limit]\n                    last",
+        (TSH + "::test_sessions_are_listed_newest_first_exactly_once_for_every_page_size",),
+        "the last full page of sessions announces a further page",
+    ),
+    Mutant(
+        "M283",
+        SES,
+        "                if len(rows) > limit:\n                    rows = rows[:limit]\n              "
+        "      next_cursor",
+        "                if len(rows) >= limit:\n                    rows = rows[:limit]\n             "
+        "       next_cursor",
+        (TSH + "::test_pages_of_every_list_partition_it",),
+        "the last full page of records announces a further page",
+    ),
+    Mutant(
+        "M284",
+        SES,
+        '"client": principal.client_id,\n        "devices"',
+        '"devices"',
+        (TSH + "::test_a_cursor_belongs_to_one_client_and_its_access",),
+        "a cursor of another client is accepted",
+    ),
+    Mutant(
+        "M285",
+        SES,
+        '"devices": None if access.devices is None else sorted(access.devices),',
+        '"devices": None,',
+        (TSH + "::test_a_cursor_belongs_to_one_client_and_its_access",),
+        "a cursor outlives a change of the device access",
+    ),
+    Mutant(
+        "M286",
+        SES,
+        '"origins": sorted(o.value for o in access.origins),',
+        '"origins": [],',
+        (TSH + "::test_a_cursor_belongs_to_one_client_and_its_access",),
+        "a cursor outlives a change of the origin access",
+    ),
+    Mutant(
+        "M287",
+        SES,
+        '        "session": session_id,\n        "filters"',
+        '        "filters"',
+        (TSH + "::test_a_cursor_is_valid_only_for_the_list_it_came_from",),
+        "a cursor of another session is accepted",
+    ),
+    Mutant(
+        "M288",
+        SES,
+        '        "filters": filters,\n',
+        "",
+        (TSH + "::test_a_cursor_is_valid_only_for_the_list_it_came_from",),
+        "a cursor of another filter is accepted",
+    ),
+    Mutant(
+        "M289",
+        SES,
+        '        "operation": operation_id,\n        "client"',
+        '        "client"',
+        (TSH + "::test_a_cursor_is_valid_only_for_the_list_it_came_from",),
+        "a cursor of another list is accepted",
+    ),
+    Mutant(
+        "M290",
+        SES,
+        'filters={"state": state, "kind": event_kind}',
+        'filters={"kind": event_kind}',
+        (TSH + "::test_a_cursor_is_valid_only_for_the_list_it_came_from",),
+        "a cursor of an unfiltered window list is accepted with a state filter",
+    ),
+    Mutant(
+        "M291",
+        SES,
+        'filters={"state": state, "kind": event_kind}',
+        'filters={"state": state}',
+        (TSH + "::test_a_cursor_is_valid_only_for_the_list_it_came_from",),
+        "a cursor of an unfiltered event list is accepted with a kind filter",
+    ),
+    Mutant(
+        "M292",
+        SES,
+        '                "device_id": query.device_id,\n',
+        "",
+        (TSH + "::test_a_cursor_is_valid_only_for_the_list_it_came_from",),
+        "a cursor of the whole session list is accepted with a device filter",
+    ),
+    Mutant(
+        "M293",
+        SES,
+        "                    epoch = repo.cursor_epoch(conn)\n                    after = None\n       "
+        "             if cursor is not None:\n                        try:\n                           "
+        " after",
+        "                    epoch = 1\n                    after = None\n                    if cursor"
+        " is not None:\n                        try:\n                            after",
+        (TSH + "::test_a_cursor_expires_after_a_day_and_with_the_cursor_epoch",),
+        "a record cursor survives a restore",
+    ),
+    Mutant(
+        "M294",
+        SES,
+        "                    epoch = repo.cursor_epoch(conn)\n                    after = None\n       "
+        "             if cursor is not None:\n                        try:\n                           "
+        " position",
+        "                    epoch = 1\n                    after = None\n                    if cursor"
+        " is not None:\n                        try:\n                            position",
+        (TSH + "::test_a_cursor_expires_after_a_day_and_with_the_cursor_epoch",),
+        "a session cursor survives a restore",
+    ),
+    Mutant(
+        "M295",
+        PSE,
+        ">= iso(which.started_after)",
+        "> iso(which.started_after)",
+        (TSH + "::test_sessions_are_filtered_by_device_and_half_open_interval",),
+        "a session starting at the lower bound is lost",
+    ),
+    Mutant(
+        "M296",
+        PSE,
+        "< iso(which.started_before)",
+        "<= iso(which.started_before)",
+        (TSH + "::test_sessions_are_filtered_by_device_and_half_open_interval",),
+        "a session starting at the upper bound is repeated",
+    ),
+    Mutant(
+        "M297",
+        ASE,
+        "if started_after is not None and started_before is not None and started_after >= started_before:",
+        "if False:",
+        (TSH + "::test_invalid_filters_are_refused_without_echoing_them",),
+        "an inverted date range is answered with an empty page",
+    ),
+    Mutant(
+        "M298",
+        ASE,
+        "if started_after is not None and started_before is not None and started_after >= started_before:",
+        "if started_after is not None and started_before is not None and started_after > started_before:",
+        (TSH + "::test_invalid_filters_are_refused_without_echoing_them",),
+        "an empty date range is accepted",
+    ),
+    Mutant(
+        "M299",
+        ASE,
+        "    if not known.issuperset(names):\n",
+        "    if False:\n",
+        (TSH + "::test_invalid_filters_are_refused_without_echoing_them",),
+        "a misspelt filter is ignored",
+    ),
+    Mutant(
+        "M300",
+        ASE,
+        "    if len(names) != len(set(names)):\n",
+        "    if False:\n",
+        (TSH + "::test_invalid_filters_are_refused_without_echoing_them",),
+        "a repeated filter is resolved silently",
+    ),
+    Mutant(
+        "M301",
+        ASE,
+        '"msg": "Unknown query parameter"',
+        '"msg": f"Unknown query parameter {names}"',
+        (TSH + "::test_invalid_filters_are_refused_without_echoing_them",),
+        "an unknown parameter is echoed",
+    ),
+    Mutant(
+        "M302",
+        PSE,
+        "        if state is not None:\n",
+        "        if False:\n",
+        (TSH + "::test_a_withheld_value_is_null_never_zero",),
+        "the state filter is ignored",
+    ),
+    Mutant(
+        "M303",
+        ASE,
+        'state: Annotated[Literal["valid", "withheld", "not_ready"] | None, Query()]',
+        "state: Annotated[str | None, Query()]",
+        (TSH + "::test_a_withheld_value_is_null_never_zero",),
+        "an invalid inference state is answered with an empty page",
+    ),
+    Mutant(
+        "M304",
+        PSE,
+        "        if event_kind is not None:\n",
+        "        if False:\n",
+        (TSH + "::test_events_are_filtered_by_kind",),
+        "the event kind filter is ignored",
+    ),
+    Mutant(
+        "M305",
+        PSE,
+        "            *_after(order, c.id, after),\n",
+        "            *_after(order, c.id, after),\n            c.is_conflict.is_(False),\n",
+        (TSH + "::test_a_conflicting_redelivery_is_listed_beside_the_record_and_not_counted_twice",),
+        "a conflicting re-delivery is hidden",
+    ),
+    Mutant(
+        "M306",
+        PSE,
+        "c.device_time_unwrapped_ms if kind",
+        "c.device_built_ms if kind",
+        (TSH + "::test_status_order_follows_the_device_clock_across_its_wraparound",),
+        "status records are out of order after the device clock wraps",
+    ),
+    Mutant(
+        "M307",
+        S,
+        " and gap.record_type is RecordType.INFERENCE and gap.records_missing",
+        " and gap.records_missing",
+        (TSP + "::test_ingestion_keeps_the_totals",),
+        "missing events are counted as missing windows",
+    ),
+    Mutant(
+        "M308",
+        S,
+        "frozenset({GapKind.DEVICE_REPORTED_MISSED, GapKind.INFERENCE_SEQUENCE_GAP})",
+        "frozenset({GapKind.DEVICE_REPORTED_MISSED})",
+        (TSH + "::test_coverage_counts_what_was_received_and_what_was_reported_missing",),
+        "windows lost on the link are not reported missing",
+    ),
+    Mutant(
+        "M309",
+        S,
+        "func.coalesce(c.unobserved_ms, 0) + gap.device_duration_ms",
+        "gap.device_duration_ms",
+        (TSP + "::test_ingestion_keeps_the_totals",),
+        "only the last unobserved duration is kept",
+    ),
+    Mutant(
+        "M310",
+        S,
+        "isinstance(rec, InferenceWindowRecord) and conflict_of is None:",
+        "isinstance(rec, InferenceWindowRecord):",
+        (TSH + "::test_a_conflicting_redelivery_is_listed_beside_the_record_and_not_counted_twice",),
+        "a conflicting re-delivery is counted as a further window",
+    ),
+    Mutant(
+        "M311",
+        S,
+        "        if age < HALF_U32:\n            end",
+        "        if True:\n            end",
+        (TSP + "::test_ingestion_keeps_the_totals",),
+        "a window from the future extends the covered span",
+    ),
+    Mutant(
+        "M312",
+        SES,
+        " / WINDOW_STEP_MS) + 1",
+        " / WINDOW_STEP_MS)",
+        (TSH + "::test_coverage_counts_what_was_received_and_what_was_reported_missing",),
+        "the expected windows exclude the first",
+    ),
+    Mutant(
+        "M313",
+        SES,
+        "row.windows_valid / observed if observed else None",
+        "row.windows_valid / observed if observed else 0.0",
+        (TSH + "::test_sessions_without_windows_and_an_empty_history",),
+        "a session without windows reports a valid fraction of zero",
+    ),
+    Mutant(
+        "M314",
+        SES,
+        "unobserved_ms=row.unobserved_ms",
+        "unobserved_ms=row.unobserved_ms or 0",
+        (TSH + "::test_sessions_without_windows_and_an_empty_history",),
+        "an unknown unobserved duration is reported as zero",
+    ),
+    Mutant(
+        "M315",
+        SES,
+        'r.state != "closed" and not s.device_revoked',
+        'r.state != "closed"',
+        (TSH + "::test_a_revoked_device_keeps_its_history_but_its_session_is_not_open",),
+        "the session of a revoked device is reported open",
+    ),
+    Mutant(
+        "M316",
+        PSE,
+        "links.c.connection.distinct()",
+        "links.c.connection",
+        (TSP + "::test_connections_are_counted_once_each_including_one_shared_by_two_boots",),
+        "a connection is counted once per link",
+    ),
+    Mutant(
+        "M317",
+        PSE,
+        "max(1, n.get(r.id, 0))",
+        "n.get(r.id, 0)",
+        (TSP + "::test_connections_are_counted_once_each_including_one_shared_by_two_boots",),
+        "a session without a stored connection reports none",
+    ),
+    Mutant(
+        "M318",
+        MIG,
+        " AND is_conflict = 0",
+        "",
+        (TSP + "::test_upgrading_a_populated_store_fills_in_exactly_what_ingestion_would_have_kept",),
+        "the migration counts conflicting re-deliveries as windows",
+    ),
+    Mutant(
+        "M319",
+        MIG,
+        " & 4294967295 AS age",
+        " AS age",
+        (TSP + "::test_upgrading_a_populated_store_fills_in_exactly_what_ingestion_would_have_kept",),
+        "the migration places a window from the future",
+    ),
+    Mutant(
+        "M320",
+        MIG,
+        "kind IN ('device_reported_missed', 'inference_sequence_gap')",
+        "kind IN ('device_reported_missed')",
+        (TSP + "::test_upgrading_a_populated_store_fills_in_exactly_what_ingestion_would_have_kept",),
+        "the migration omits windows lost on the link",
+    ),
+    Mutant(
+        "M321",
+        MIG,
+        "        AND record_type = 'inference' AND kind",
+        "        AND kind",
+        (TSP + "::test_upgrading_a_populated_store_fills_in_exactly_what_ingestion_would_have_kept",),
+        "the migration counts missing events as missing windows",
+    ),
+    Mutant(
+        "M322",
+        SMO,
+        "    if not value.strip():\n",
+        "    if False:\n",
+        (TSA + "::test_invalid_annotations_are_refused_and_not_echoed",),
+        "a blank annotation is stored",
+    ),
+    Mutant(
+        "M323",
+        SMO,
+        "    if any(unicodedata",
+        "    if False and any(unicodedata",
+        (TSA + "::test_invalid_annotations_are_refused_and_not_echoed",),
+        "control characters are stored in an annotation",
+    ),
+    Mutant(
+        "M324",
+        SMO,
+        "ANNOTATION_TEXT_MAX: Final = 500",
+        "ANNOTATION_TEXT_MAX: Final = 5000",
+        (TSA + "::test_invalid_annotations_are_refused_and_not_echoed",),
+        "an over-long annotation is not refused as invalid",
+    ),
+    Mutant(
+        "M325",
+        SMO,
+        "    if not isinstance(text, str) or _UTC_TIMESTAMP.fullmatch(text) is None:\n",
+        "    if False:\n",
+        (TSA + "::test_invalid_annotations_are_refused_and_not_echoed",),
+        "a number or an offset is accepted as a timestamp",
+    ),
+    Mutant(
+        "M326",
+        SES,
+        "occurred_at=body.occurred_at,",
+        "occurred_at=body.occurred_at or self._utc(),",
+        (TSA + "::test_an_annotation_is_created_with_server_assigned_identity_and_listed",),
+        "an unstated time is filled in with the creation time",
+    ),
+    Mutant(
+        "M327",
+        SES,
+        "            created_at=self._utc(),\n",
+        "            created_at=body.occurred_at or self._utc(),\n",
+        (TSA + "::test_an_annotation_is_created_with_server_assigned_identity_and_listed",),
+        "the stated time replaces the creation time",
+    ),
+    Mutant(
+        "M328",
+        SES,
+        "if rec.request_digest != digest:",
+        "if False:",
+        (TSA + "::test_a_key_is_bound_to_its_content_and_session",),
+        "a key reused with other content answers the first annotation",
+    ),
+    Mutant(
+        "M329",
+        SES,
+        'request_digest(op, {"session_id": session_id}, ',
+        "request_digest(op, {}, ",
+        (TSA + "::test_a_key_is_bound_to_its_content_and_session",),
+        "a key is not bound to the session",
+    ),
+    Mutant(
+        "M330",
+        PSE,
+        "            DeviceRepository.record_idempotency(conn, idem, annotation.annotation_id,"
+        " annotation.created_at)\n",
+        "",
+        (TSA + "::test_a_retry_answers_the_same_annotation_once",),
+        "a retry creates a second annotation",
+    ),
+    Mutant(
+        "M331",
+        PSE,
+        "            DeviceRepository.record_idempotency(conn, idem, annotation.annotation_id,"
+        " annotation.created_at)\n",
+        "            conn.commit()\n            DeviceRepository.record_idempotency(conn, idem,"
+        " annotation.annotation_id, annotation.created_at)\n",
+        (TSA + "::test_the_annotation_and_its_idempotency_record_commit_together",),
+        "the annotation commits without its idempotency record",
+    ),
+    Mutant(
+        "M332",
+        SES,
+        "now + IDEMPOTENCY_WINDOW)",
+        "now + 2 * IDEMPOTENCY_WINDOW)",
+        (TSA + "::test_the_replay_window_is_24_hours",),
+        "an annotation key replays after its window",
+    ),
+    Mutant(
+        "M333",
+        SES,
+        "self._idem_locks.hold((principal.client_id, op, kd))",
+        "self._idem_locks.hold(object())",
+        (TSA + "::test_concurrent_identical_requests_create_one_annotation",),
+        "concurrent retries are not serialised",
+    ),
+    Mutant(
+        "M334",
+        SES,
+        "                    return self._find(repo, conn, principal, session_id, op)\n",
+        "                    return repo.find(conn, session_id)\n",
+        (TSA + "::test_a_replay_is_answered_after_the_access_checks",),
+        "a replay is answered without the access checks",
+    ),
+    Mutant(
+        "M335",
+        SES,
+        "                if annotation is None:",
+        "                if False:",
+        (TSA + "::test_a_session_deleted_between_the_checks_and_the_write_or_replay_is_not_found",),
+        "a replay after its session was deleted fails or answers nothing",
+    ),
+    Mutant(
+        "M336",
+        PSE,
+        "        self.store.check_optional_capacity()\n",
+        "",
+        (TSA + "::test_a_full_store_refuses_annotations_but_still_answers_replays_and_reads",),
+        "annotations grow a full store",
+    ),
+    Mutant(
+        "M337",
+        SES,
+        "await owned_write(\n                    ingestion, on_cancelled, repo.create_annotation,",
+        "await ingestion.call_writer(\n                    repo.create_annotation,",
+        (TSA + "::test_a_cancelled_request_still_owns_its_write_and_a_retry_replays",),
+        "a cancelled annotation request abandons its submitted write",
+    ),
+    Mutant(
+        "M338",
+        SES,
+        "            if failure is not None and not isinstance(failure, AnnotationLimitError",
+        "            if False and not isinstance(failure, AnnotationLimitError",
+        (TSA + "::test_a_cancelled_write_that_fails_is_counted_and_leaves_nothing",),
+        "a failed write of a cancelled request leaves no trace",
+    ),
+    Mutant(
+        "M339",
+        SES,
+        "        self._idle.clear()\n",
+        "",
+        (TSA + "::test_stopping_drains_running_requests_and_refuses_new_ones",),
+        "a shutdown does not wait for running annotations",
+    ),
+    Mutant(
+        "M340",
+        SES,
+        "        if self._closed:\n            self.counters",
+        "        if False:\n            self.counters",
+        (TSA + "::test_stopping_drains_running_requests_and_refuses_new_ones",),
+        "a stopping service accepts requests",
+    ),
+    Mutant(
+        "M341",
+        S,
+        'annotations_deleted=counts["annotations"],',
+        "annotations_deleted=0,",
+        (TSP + "::test_retention_deletes_annotations_with_their_session_only_and_audits_them",),
+        "the deletion audit omits the annotations",
+    ),
+    Mutant(
+        "M342",
+        S,
+        "user_annotations.delete().where(user_annotations.c.recording_session_pk == s.id)",
+        "user_annotations.delete()",
+        (TSP + "::test_retention_deletes_annotations_with_their_session_only_and_audits_them",),
+        "retention deletes the annotations of other sessions",
+    ),
+    Mutant(
+        "M343",
+        SES,
+        "OperationalEvent.ANNOTATION_CREATED, category=body.category",
+        "OperationalEvent.ANNOTATION_CREATED, category=body.text",
+        (TSA + "::test_annotation_text_and_keys_reach_neither_the_log_nor_errors_nor_metadata_nor_the_disk",),
+        "annotation text is logged",
+    ),
+    Mutant(
+        "M344",
+        IDM,
+        'return hashlib.sha256(_KEY_DOMAIN + key.encode("ascii")).hexdigest()',
+        "return key",
+        (TSA + "::test_annotation_text_and_keys_reach_neither_the_log_nor_errors_nor_metadata_nor_the_disk",),
+        "the idempotency key itself is stored",
+    ),
+    Mutant(
+        "M345",
+        SES,
+        "if self._in_flight == 0 and not self._reads:",
+        "if self._in_flight == 0:",
+        (TSR + "::test_shutdown_waits_for_the_worker_of_a_cancelled_read",),
+        "a shutdown does not wait for the worker of a cancelled read",
+    ),
+    Mutant(
+        "M346",
+        SES,
+        "                self._reads[work] = True\n",
+        "                pass\n",
+        (TSR,),
+        "an unfinished read is not reported by a shutdown",
+    ),
+    Mutant(
+        "M347",
+        SES,
+        "                return  # cancelled while it waited for a worker\n",
+        "                pass\n",
+        (TSR,),
+        "a read cancelled before it started runs all the same",
+    ),
+    Mutant(
+        "M348",
+        SES,
+        '        self.counters.add("reads_completed_after_cancellation")\n',
+        "",
+        (TSR,),
+        "the end of an abandoned read is not counted",
+    ),
+    Mutant(
+        "M349",
+        SES,
+        "        if failure is not None and not isinstance(failure, SessionHistoryError):",
+        "        if False:",
+        (TSR,),
+        "the failure of an abandoned read leaves no trace",
+    ),
+    Mutant(
+        "M350",
+        S,
+        "        if self.stop_reading():\n            raise StorageError",
+        "        if self.stop_reading() < 0:\n            raise StorageError",
+        (TSR + "::test_closing_a_store_with_an_open_snapshot_is_refused",),
+        "the store closes under an open read snapshot",
+    ),
+    Mutant(
+        "M351",
+        SNP,
+        "            if self._refusing:\n",
+        "            if False:\n",
+        (TSR + "::test_the_store_is_not_closed_under_a_read_that_outlived_the_shutdown",),
+        "a read may begin while the store closes",
+    ),
+    Mutant(
+        "M352",
+        SNP,
+        "            self._active += 1\n",
+        "            self._active += 0\n",
+        (TSR + "::test_closing_a_store_with_an_open_snapshot_is_refused",),
+        "open read snapshots are not counted",
+    ),
+    Mutant(
+        "M353",
+        SNP,
+        "                driver.interrupt()\n",
+        "                pass\n",
+        (TSR + "::test_a_statement_that_outlives_the_shutdown_is_interrupted",),
+        "a running statement is not interrupted at shutdown",
+    ),
+    Mutant(
+        "M354",
+        STL,
+        'reason="readers_active")\n                unfinished.append("persistence")\n',
+        'reason="readers_active")\n',
+        (TSR,),
+        "a store left open under a read is not reported",
+    ),
+    Mutant(
+        "M355",
+        PSE,
+        ">= limits.max_annotations_per_session",
+        "> limits.max_annotations_per_session",
+        (TAL + "::test_a_session_holds_exactly_its_limit_and_other_sessions_are_unaffected",),
+        "a session holds one annotation more than its limit",
+    ),
+    Mutant(
+        "M356",
+        PSE,
+        "select(func.count()).where(user_annotations.c.recording_session_pk == session.pk)",
+        "select(func.count()).select_from(user_annotations)",
+        (TAL + "::test_a_session_holds_exactly_its_limit_and_other_sessions_are_unaffected",),
+        "the session limit counts the annotations of every session",
+    ),
+    Mutant(
+        "M357",
+        PSE,
+        "if self.annotation_bytes(conn) > limits.max_annotation_bytes:",
+        "if self.annotation_bytes(conn) >= limits.max_annotation_bytes:",
+        (TAL + "::test_the_storage_allocation_is_exact_to_the_charged_byte",),
+        "the last annotation that fits the allocation is refused",
+    ),
+    Mutant(
+        "M358",
+        PSE,
+        "if self.annotation_bytes(conn) > limits.max_annotation_bytes:",
+        "if self.annotation_bytes(conn) > limits.max_annotation_bytes + 1:",
+        (TAL + "::test_the_storage_allocation_is_exact_to_the_charged_byte",),
+        "the allocation is exceeded by a byte",
+    ),
+    Mutant(
+        "M359",
+        MIG,
+        "+ 400 + length(CAST(NEW.text AS BLOB)) * 21 / 10",
+        "+ 400 + length(NEW.text) * 21 / 10",
+        (TAL + "::test_the_storage_allocation_is_exact_to_the_charged_byte",),
+        "wide characters are charged as one byte",
+    ),
+    Mutant(
+        "M360",
+        MIG,
+        "- 400 - length(CAST(OLD.text AS BLOB)) * 21 / 10",
+        "- 400",
+        (TAL + "::test_retention_returns_the_annotations_but_orphaned_replay_evidence_stays_charged_until_purged",),
+        "retention does not return the charge of the text",
+    ),
+    Mutant(
+        "M361",
+        MIG,
+        "charged_bytes = charged_bytes + 1024;",
+        "charged_bytes = charged_bytes;",
+        (TAL + "::test_the_storage_allocation_is_exact_to_the_charged_byte",),
+        "replay evidence is not charged",
+    ),
+    Mutant(
+        "M362",
+        MIG,
+        "SET charged_bytes = charged_bytes - 1024;",
+        "SET charged_bytes = charged_bytes;",
+        (TAL + "::test_retention_returns_the_annotations_but_orphaned_replay_evidence_stays_charged_until_purged",),
+        "purged replay evidence stays charged",
+    ),
+    Mutant(
+        "M363",
+        MIG,
+        "WHEN NEW.operation_id = 'create_session_annotation' BEGIN",
+        "WHEN 1 BEGIN",
+        (TAL + "::test_the_records_of_other_operations_are_not_charged",),
+        "device operations use up the annotation allocation",
+    ),
+    Mutant(
+        "M364",
+        S,
+        "self.config.max_database_bytes - reserve:",
+        "self.config.max_database_bytes:",
+        (TAL + "::test_annotations_are_refused_while_there_is_still_room_for_telemetry",),
+        "annotations take the last of the database size from telemetry",
+    ),
+    Mutant(
+        "M365",
+        S,
+        "self.config.min_free_bytes + reserve:",
+        "self.config.min_free_bytes:",
+        (TAL + "::test_annotations_are_refused_while_there_is_still_room_for_telemetry",),
+        "annotations take the last of the disk from telemetry",
+    ),
+    Mutant(
+        "M366",
+        SES,
+        "            async with self._annotation_turn:\n",
+        "            if True:\n",
+        (TAL + "::test_a_burst_of_annotations_puts_one_write_at_a_time_in_front_of_telemetry",),
+        "a burst of annotations queues in front of telemetry",
+    ),
+    Mutant(
+        "M367",
+        SES,
+        " and not isinstance(failure, AnnotationLimitError | CapacityExceededError)",
+        "",
+        (TAL + "::test_a_cancelled_write_that_is_refused_is_not_a_storage_failure",),
+        "a refused annotation is counted as a storage failure",
+    ),
+    Mutant(
+        "M368",
+        ASE,
+        "return ApiError(409, ErrorCode(e.reason)",
+        "return ApiError(429, ErrorCode(e.reason)",
+        (TAL + "::test_at_a_limit_replays_conflicts_and_reads_are_answered_and_telemetry_continues",),
+        "a used-up limit is answered like a rate limit",
+    ),
+    Mutant(
+        "M369",
+        S,
+        "min(sess.first_window_ms, end)",
+        "sess.first_window_ms",
+        (TST + "::test_the_totals_equal_the_stored_records_after_every_step",),
+        "a late window before the first does not extend the span",
+    ),
+    Mutant(
+        "M370",
+        S,
+        "max(sess.last_window_ms, end)",
+        "end",
+        (TST + "::test_the_totals_equal_the_stored_records_after_every_step",),
+        "a late window shortens the span",
+    ),
+    Mutant(
+        "M371",
+        S,
+        "        if age < HALF_U32:\n            end",
+        "        if True:\n            end",
+        (TST + "::test_the_totals_equal_the_stored_records_after_every_step",),
+        "a window that ends after its message was built extends the span",
+    ),
+    Mutant(
+        "M372",
+        S,
+        "c.windows_missing + gap.records_missing",
+        "gap.records_missing",
+        (TST + "::test_the_totals_equal_the_stored_records_after_every_step",),
+        "only the last loss is counted",
+    ),
+    Mutant(
+        "M373",
+        S,
+        "gap.kind in MISSING_WINDOW_KINDS and gap.record_type is RecordType.INFERENCE",
+        "gap.record_type is RecordType.INFERENCE",
+        (TST + "::test_the_totals_equal_the_stored_records_after_every_step",),
+        "a loss inside the gateway is reported as missed by the device",
+    ),
+    Mutant(
+        "M374",
+        S,
+        "gap.kind in MISSING_WINDOW_KINDS and gap.record_type is RecordType.INFERENCE",
+        "gap.kind in MISSING_WINDOW_KINDS",
+        (TST + "::test_the_totals_equal_the_stored_records_after_every_step",),
+        "missing events are counted as windows",
+    ),
+    Mutant(
+        "M375",
+        S,
+        "gap.kind is GapKind.DISCONNECTED_INTERVAL and gap.device_duration_ms is not None",
+        "gap.kind is GapKind.DISCONNECTED_INTERVAL and gap.device_duration_ms",
+        (TST + "::test_the_totals_equal_the_stored_records_after_every_step",),
+        "a reported duration of zero is left unknown",
+    ),
+    Mutant(
+        "M376",
+        S,
+        "            return (wraps - 1) * U32 + t, wraps, last\n",
+        "            return wraps * U32 + t, wraps, last\n",
+        (TST + "::test_the_totals_equal_the_stored_records_after_every_step",),
+        "a record from before a clock wraparound is placed a lap later",
+    ),
+    Mutant(
+        "M377",
+        MIG,
+        "min(CASE WHEN age < 2147483648 THEN device_time_unwrapped_ms - age END)",
+        "min(device_time_unwrapped_ms)",
+        (TST + "::test_the_totals_equal_the_stored_records_after_every_step",),
+        "the migration starts the span at the build time",
+    ),
+    Mutant(
+        "M378",
+        COL,
+        "        gc.freeze()\n",
+        "",
+        (LIFE.format("a_dedicated_application_holds_and_releases_its_startup_objects"),),
+        "every full collection visits what the start-up created",
+    ),
+    Mutant(
+        "M379",
+        COL,
+        "                gc.unfreeze()\n",
+        "                pass\n",
+        (LIFE.format("a_dedicated_application_holds_and_releases_its_startup_objects"),),
+        "an application that has stopped keeps its memory from the collector",
+    ),
+    Mutant(
+        "M380",
+        COL,
+        "        gc.collect()  # what is garbage already must not become permanent\n",
+        "",
+        (LIFE.format("a_dedicated_application_holds_and_releases_its_startup_objects"),),
+        "garbage from before the start is never freed",
+    ),
+    Mutant(
+        "M381",
+        "app.py",
+        "startup_objects_permanent(lifespan) if dedicated_process else lifespan",
+        "startup_objects_permanent(lifespan)",
+        (LIFE.format("an_ordinary_application_uses_the_collector_like_any_code"),),
+        "every application changes the collector of its interpreter",
+    ),
+    Mutant(
+        "M382",
+        "__main__.py",
+        ", dedicated_process=True)",
+        ")",
+        ("tests/test_app_lifecycle.py::test_serve_keeps_its_startup_objects_permanent_and_says_so",),
+        "the deployed server runs without the optimisation that is measured",
+    ),
+    Mutant(
+        "M383",
+        COL,
+        "        if gc.get_freeze_count():\n",
+        "        if False:\n",
+        (LIFE.format("objects_frozen_before_a_dedicated_application"),),
+        "a generation frozen by the caller is extended and then released",
+    ),
+    Mutant(
+        "M384",
+        COL,
+        "        if not gc.isenabled():\n",
+        "        if False:\n",
+        (LIFE.format("collection_disabled_before_a_dedicated_application"),),
+        "a collection is forced on a caller that has switched them off",
+    ),
+    Mutant(
+        "M385",
+        COL,
+        "        if not _HOLDER.acquire(blocking=False):\n",
+        "        if not _HOLDER.acquire(blocking=False) and False:\n",
+        (LIFE.format("only_one_of_many_simultaneous_claims_succeeds"),),
+        "two applications hold the generation at the same time",
+    ),
+    Mutant(
+        "M386",
+        COL,
+        "            self.release()\n            return Claim.REFUSED_FROZEN\n",
+        "            return Claim.REFUSED_FROZEN\n",
+        (LIFE.format("a_refused_application_does_not_block_the_next"),),
+        "an application that was refused blocks the others while it runs",
+    ),
+    Mutant(
+        "M387",
+        COL,
+        "            _HOLDER.release()\n",
+        "            pass\n",
+        (LIFE.format("an_exception_in_the_running_application"),),
+        "after the first application no other can use the collector",
+    ),
+    Mutant(
+        "M388",
+        COL,
+        "        with StartupObjects() as startup:\n            async with lifespan(app):\n",
+        "        async with lifespan(app):\n            with StartupObjects() as startup:\n",
+        (LIFE.format("a_shutdown_that_fails"),),
+        "the objects are released while the application is still stopping",
+    ),
+    Mutant(
+        "M389",
+        COL,
+        "        self.release()\n\n    def claim",
+        "        if kind is None:\n            self.release()\n\n    def claim",
+        (LIFE.format("cancelled_while_running"),),
+        "a cancelled application leaves its objects frozen",
+    ),
+    Mutant(
+        "M390",
+        COL,
+        "            if frozen and gc.get_freeze_count() > frozen:",
+        "            if False:",
+        (LIFE.format("what_another_caller_froze_meanwhile_is_not_released"),),
+        "what another caller froze meanwhile is released",
+    ),
+    Mutant(
+        "M391",
+        COL,
+        "        if not self._holding:\n            return\n",
+        "",
+        (LIFE.format("a_dedicated_application_inside_another"),),
+        "a refused application gives away the right of the holder",
+    ),
 )
 
 
@@ -2286,20 +3344,42 @@ def tree_digest() -> dict[str, str]:
     return out
 
 
-def run_mutant(m: Mutant, workdir: Path) -> tuple[str, float, str]:
-    copy = workdir / m.name
+@dataclass(frozen=True)
+class Result:
+    outcome: str
+    seconds: float
+    detail: str
+    failed_test: str = ""
+    failure: str = ""
+    output: str = ""  # of a run that did not judge the mutant
+
+
+def run_mutant(m: Mutant, workdir: Path) -> Result:
+    # The layout of the repository: the contract commands look for these files relative to the package.
+    root = workdir / m.name
+    copy = root / "software" / "backend"
     shutil.copytree(SRC, copy / "src", ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"))
-    target = copy / "src" / PKG / m.file
-    text = target.read_text(encoding="utf-8")
-    if text.count(m.old) != 1:
-        return "anchor_not_found", 0.0, f"expected the anchor once in {m.file}, found {text.count(m.old)}"
-    mutated = text.replace(m.old, m.new)
-    try:
-        compile(mutated, str(target), "exec")
-    except SyntaxError as e:
-        return "invalid", 0.0, f"the mutated file does not compile: {e.msg}"
-    target.write_text(mutated, encoding="utf-8", newline="\n")
-    env = {**os.environ, "PYTHONPATH": str(copy / "src"), "PYTHONDONTWRITEBYTECODE": "1"}
+    shutil.copytree(BACKEND / "contracts", copy / "contracts")
+    shutil.copytree(BACKEND.parents[1] / FIXTURES, root / FIXTURES)
+    if m.old != m.new:  # equal in a control run
+        target = copy / "src" / PKG / m.file
+        text = target.read_text(encoding="utf-8")
+        if text.count(m.old) != 1:
+            return Result("anchor_not_found", 0.0, f"expected the anchor once in {m.file}, found {text.count(m.old)}")
+        mutated = text.replace(m.old, m.new)
+        try:
+            compile(mutated, str(target), "exec")
+        except SyntaxError as e:
+            return Result("invalid", 0.0, f"the mutated file does not compile: {e.msg}")
+        target.write_text(mutated, encoding="utf-8", newline="\n")
+    tmp = copy / "tmp"
+    tmp.mkdir()
+    env = {
+        **os.environ,
+        "PYTHONPATH": str(copy / "src"),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        **dict.fromkeys(("PYTEST_DEBUG_TEMPROOT", "TEMP", "TMP", "TMPDIR"), str(tmp)),
+    }
     # Fixed argv, our own interpreter.
     probe = subprocess.run(  # nosec B603
         [sys.executable, "-c", f"import {PKG}, pathlib; print(pathlib.Path({PKG}.__file__).resolve())"],
@@ -2310,37 +3390,53 @@ def run_mutant(m: Mutant, workdir: Path) -> tuple[str, float, str]:
         check=False,
     )
     if Path(probe.stdout.strip()).resolve().parents[1] != (copy / "src").resolve():
-        return "copy_not_imported", 0.0, probe.stdout.strip() or probe.stderr.strip()
-    return _judge(m, env)
+        return Result("copy_not_imported", 0.0, probe.stdout.strip() or probe.stderr.strip())
+    result = _judge(m, env, copy / "result.xml")
+    shutil.rmtree(root, ignore_errors=True)
+    return result
 
 
-def _judge(m: Mutant, env: dict[str, str]) -> tuple[str, float, str]:
+def _judge(m: Mutant, env: dict[str, str], report: Path) -> Result:
     """Run the mutant's tests against the copy and classify the result."""
     started = time.monotonic()
+    argv = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", f"--junitxml={report}", *m.tests]
     # Fixed argv, our own interpreter.
     with subprocess.Popen(  # nosec B603
-        [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *m.tests],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=env,
-        cwd=BACKEND,
+        argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", env=env, cwd=BACKEND
     ) as proc:
         try:
-            stdout, _ = proc.communicate(timeout=MUTANT_TIMEOUT_S)
+            stdout, stderr = proc.communicate(timeout=MUTANT_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             _kill_tree(proc)
             proc.communicate()
-            return "timeout", time.monotonic() - started, f"no result within {MUTANT_TIMEOUT_S} s"
+            return Result("timeout", time.monotonic() - started, f"no result within {MUTANT_TIMEOUT_S} s")
     elapsed = time.monotonic() - started
     last = (stdout.strip().splitlines() or [""])[-1]
+    failed, failure = _first_failure(report)
     # pytest exit status: 0 all passed, 1 tests ran and some failed; anything else (2 interrupted or collection
-    # error, 3 internal error, 4 usage error, 5 nothing collected) means the tests did not judge the mutant.
-    if proc.returncode == 1 and (" failed" in last or " error" in last):
-        return "killed", elapsed, last
-    if proc.returncode == 0:
-        return "survived", elapsed, last
-    return "invalid", elapsed, f"pytest exit status {proc.returncode}: {last}"
+    # error, 3 internal error, 4 usage error, 5 nothing collected) means the tests did not judge the mutant. An
+    # exception in pytest's own teardown also ends with 1, but without the summary line.
+    summary = re.search(r"\b(\d+) (failed|passed)\b.* in [\d.]+s", last)
+    if proc.returncode == 1 and failed and summary and summary[2] == "failed":
+        return Result("killed", elapsed, last, failed, failure)
+    if proc.returncode == 0 and summary and summary[2] == "passed":
+        return Result("survived", elapsed, last)
+    return Result(
+        "invalid", elapsed, f"pytest exit status {proc.returncode}: {last}", failed, failure, stdout + "\n" + stderr
+    )
+
+
+def _first_failure(report: Path) -> tuple[str, str]:
+    """The first failed test (not a fixture error) in pytest's result file, and what it raised."""
+    try:
+        cases = ET.parse(report).iter("testcase")  # noqa: S314  # nosec B314 - written by our own test run
+        for case in cases:
+            failure = case.find("failure")
+            if failure is not None:
+                return f"{case.get('classname')}::{case.get('name')}", (failure.get("message") or "")[:300]
+    except (OSError, ET.ParseError):
+        pass
+    return "", ""
 
 
 def _kill_tree(proc: subprocess.Popen[str]) -> None:
@@ -2361,26 +3457,45 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("names", nargs="*", help="mutant names (default: all)")
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--jobs", type=int, default=1, help="test runs at the same time (default: 1)")
+    ap.add_argument("--json", type=Path, help="write the inventory of all results to this file")
+    ap.add_argument("--control", action="store_true", help="run the test selections on the unmutated source")
     a = ap.parse_args(argv)
+    if unknown := set(a.names) - {m.name for m in MUTANTS}:
+        ap.error(f"no such mutant: {', '.join(sorted(unknown))}")
     selected = [m for m in MUTANTS if not a.names or m.name in a.names]
     if a.list:
         for m in selected:
             print(f"{m.name}  {m.file:<22} {m.what}")
         return 0
+    if a.control:
+        selections = sorted({m.tests for m in selected})
+        selected = [Mutant(f"C{i:03}", "", "", "", s, " ".join(s)) for i, s in enumerate(selections, 1)]
+    wanted = "survived" if a.control else "killed"
     before = tree_digest()
-    results = []
-    with tempfile.TemporaryDirectory(prefix="auralis-backend-mutants-") as tmp:
-        for m in selected:
-            outcome, secs, detail = run_mutant(m, Path(tmp))
-            results.append((m, outcome))
-            print(f"{m.name}  {outcome:<18} {secs:6.1f} s  {m.what}  [{detail}]", flush=True)
+
+    def run(m: Mutant) -> Result:
+        result = run_mutant(m, Path(tmp))
+        print(f"{m.name}  {result.outcome:<18} {result.seconds:6.1f} s  {m.what}  [{result.detail}]", flush=True)
+        return result
+
+    with (
+        tempfile.TemporaryDirectory(prefix="auralis-backend-mutants-", ignore_cleanup_errors=True) as tmp,
+        ThreadPoolExecutor(max(1, a.jobs)) as pool,
+    ):
+        results = list(pool.map(run, selected))
     after = tree_digest()
     unchanged = before == after
     for path in sorted(set(before) ^ set(after) | {k for k in before.keys() & after.keys() if before[k] != after[k]}):
         print(f"working tree changed: {path}")
-    killed = sum(o == "killed" for _, o in results)
-    print(f"\n{killed}/{len(results)} mutants killed; working tree unchanged: {unchanged} ({len(before)} files hashed)")
-    return 0 if unchanged and killed == len(results) else 1
+    if a.json is not None:
+        inventory = [{**asdict(m), **asdict(r)} for m, r in zip(selected, results, strict=True)]
+        document = {"control": a.control, "tree_unchanged": unchanged, "results": inventory}
+        a.json.write_text(json.dumps(document, indent=1) + "\n", encoding="utf-8")
+    good = sum(r.outcome == wanted for r in results)
+    label = "selections pass on the unmutated source" if a.control else "mutants killed"
+    print(f"\n{good}/{len(results)} {label}; working tree unchanged: {unchanged} ({len(before)} files hashed)")
+    return 0 if unchanged and good == len(results) else 1
 
 
 if __name__ == "__main__":

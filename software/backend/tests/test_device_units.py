@@ -20,7 +20,7 @@ from sqlalchemy import select, text
 import _wire as W
 from _auth import Clocks
 from _devices import AdvertisingTransport
-from _store import FakeProtector, make_store
+from _store import FakeProtector, make_store, undo_session_history
 from auralis_backend.ble.compatibility import CAPABILITY_CLASSES, HardwareLine, TransportKind
 from auralis_backend.ble.mapping import device_status_from_serial
 from auralis_backend.contracts.device_models import DeviceRegistration, DeviceUpdate, normalise_display_name
@@ -37,11 +37,8 @@ from auralis_backend.devices.live import freshness, inference_limit_s, status_li
 from auralis_backend.devices.service import (
     DeviceService,
     RegistryUnavailableError,
-    _ScopedLocks,
     battery_mv,
     capability_view,
-    key_digest,
-    request_digest,
 )
 from auralis_backend.domain.common import Freshness
 from auralis_backend.domain.identity import DeviceInfo
@@ -60,6 +57,7 @@ from auralis_backend.persistence.devices import (
     _origins,
 )
 from auralis_backend.persistence.schema import SCHEMA_REVISION, devices, storage_events
+from auralis_backend.services.idempotency import ScopedLocks, key_digest, request_digest
 
 PROTECTOR = FakeProtector()
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
@@ -508,6 +506,7 @@ def test_the_device_management_revision_migrates_a_populated_database(tmp_path):
     store = make_store(tmp_path, PROTECTOR)
     ref = store.ensure_device(TransportKind.SIMULATED, "peer-a").ref
     with store.transaction() as conn:
+        undo_session_history(conn)
         conn.execute(text("DROP INDEX ix_idempotency_records_expires_at"))
         conn.execute(text("DROP TABLE idempotency_records"))
         conn.execute(text("ALTER TABLE devices DROP COLUMN reauthorisation_required_at"))
@@ -542,7 +541,7 @@ def test_every_declarable_capability_is_classified_and_refused_ones_are_listed()
 
 @sync
 async def test_device_locks_are_released_when_no_one_holds_them():
-    locks = _ScopedLocks()
+    locks = ScopedLocks()
     async with locks.hold("a"), locks.hold("b"):
         assert len(locks) == 2
     assert len(locks) == 0

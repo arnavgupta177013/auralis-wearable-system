@@ -63,6 +63,7 @@ flowchart LR
 | `app.py`, `runtime.py`, `__main__.py` | application factory, lifespan, runtime container, CLI (`serve`, `check-config`, `export-contracts`, `storage-*`, `auth-*`) | FastAPI, Uvicorn |
 | `cli_auth.py` | `auth-status` (credential state, clients without credentials, what the next start will do) and `auth-reset --confirm` (revoke every client); run with the gateway stopped | auth, persistence |
 | `cli_storage.py` | storage maintenance commands (status, backup, key rotation, retention, restore); run with the gateway stopped | persistence, security |
+| `collector.py` | the right to keep the start-up objects of a dedicated process out of full garbage collections: one holder, released when it stops | observability |
 | `lifecycle.py` | `ComponentRegistry` (readiness), `TaskSupervisor` (bounded, named, cancelled at shutdown) | asyncio |
 | `observability.py` | JSON/text log formatters, redaction, correlation id, exception frames without messages | logging |
 | `api/middleware.py` | correlation id, trusted host, request-size limit, security headers, access log, uniform error envelope | ASGI |
@@ -72,6 +73,11 @@ flowchart LR
 | `devices/service.py` | device registry operations, idempotency, revocation, connection requests, health, capability and compatibility views, readiness | persistence, gateway |
 | `devices/discovery.py`, `devices/live.py`, `devices/features.py`, `devices/cursor.py` | bounded discovery candidates; the live tracker and freshness rule; the feature availability matrix; signed device-list cursors | gateway, ingestion (committed-record bus) |
 | `persistence/devices.py` | device registry and idempotency records on the store's writer thread | persistence |
+| `api/sessions.py` | the eight session history and annotation operations; refuses unknown query parameters; maps service refusals to stable error codes | sessions, auth |
+| `sessions/service.py` | session views and coverage, record, status, event, gap and annotation pages, annotation creation with idempotency, readiness | persistence, ingestion (writer) |
+| `persistence/sessions.py` | the history queries (one snapshot per request, keyset pages) and the annotation transaction with its limits | persistence |
+| `persistence/snapshots.py` | accounting of open read snapshots: refuses new ones when the store closes, interrupts running statements | - |
+| `services/idempotency.py` | key and request digests, the replay window, per-scope locks and owned writes, shared by the device and session services | ingestion (writer) |
 | `api/auth.py` | the eight authentication operations, browser protections (Origin, custom header, media type, Sec-Fetch-Site), the refresh cookie | auth |
 | `auth/credentials.py`, `auth/policy.py`, `auth/ratelimit.py` | credential format, hashing and lifetimes; the operation-permission matrix, topics, resource access; token-bucket limits | - |
 | `auth/repository.py`, `auth/service.py` | credential tables (encrypted store, or memory when storage is off), rollback anchor; issuance, rotation, revocation, tickets, enrolment codes, cleanup, readiness | persistence (store transaction, writer thread) |
@@ -87,7 +93,7 @@ flowchart LR
 | `security/keys.py` | key ring: DPAPI-protected 256-bit keys per purpose (`database`, `cursor`), rotation, fail-closed loading | Windows DPAPI (ctypes) |
 | `security/paths.py` | storage location checks: absolute, local, not a link or junction, not inside a source checkout | - |
 | `persistence/engine.py` | SQLCipher connections (raw key, encryption proof, pragmas) and SQLAlchemy engines | `sqlcipher3`, SQLAlchemy |
-| `persistence/schema.py`, `migrations/`, `migrate.py` | tables, constraints, indexes; static Alembic revisions (`0001_initial`, `0002_authentication`, `0003_device_management`); forward-only upgrade | SQLAlchemy, Alembic |
+| `persistence/schema.py`, `migrations/`, `migrate.py` | tables, constraints, indexes; static Alembic revisions (`0001_initial`, `0002_authentication`, `0003_device_management`, `0004_session_history`); forward-only upgrade | SQLAlchemy, Alembic |
 | `persistence/store.py`, `batches.py`, `identity.py`, `lock.py` | the store: fail-closed opening, atomic batches, record identity and conflicts, sessions and gaps, backups, rotation, retention, restore | engine, schema, security |
 | `ingestion/` | bounded queue, batching, single writer thread, retries, loss accounting, committed-record bus, counters | persistence |
 | `gateway/transport.py`, `gateway/bleak_adapter.py`, `gateway/service.py` | transport interface; bleak adapter (lazy import); device workers through `DeviceLink` into ingestion | ble, ingestion |
@@ -103,9 +109,9 @@ implemented ones, never the reverse.
 | module | milestone | purpose |
 |---|---|---|
 | `transport/simulated.py` | simulator and frontend handoff | deterministic scenarios ([frontend-api-integration-matrix.md](frontend-api-integration-matrix.md) section 4) |
-| `services/` (application) | application API and analytics | sessions, analytics, preferences, notifications, privacy |
+| `services/` (application) | application API and analytics | analytics, preferences, notifications, privacy |
 | physical transport authorisation | a later milestone with physical verification | `PHYSICAL_COLLECTION_AUTHORISED` is a code constant (`False`), not a setting |
-| session, history, analytics, export and deletion routes; `realtime/` | application API and analytics | serve the remaining published contracts |
+| analytics, synchronisation, export and deletion routes; `realtime/` | application API and analytics | serve the remaining published contracts |
 | adversarial verification of `auth/` | security and adversarial verification | attack the implemented authentication ([backend-security-threat-model.md](backend-security-threat-model.md)) |
 
 ## 2. Request path (implemented)
@@ -147,7 +153,7 @@ is the client procedure; [application-api-contract.md](application-api-contract.
 | revocation not recorded | an administrative revocation whose transaction fails stays pending: it is applied again inside every later credential transaction (refresh, enrolment, logout, cleanup) until one commits, and only then counted as recorded; readiness `revocation_pending` (not ready); the anchor is put one revision ahead (`hold_ahead`) so that a restart revokes every client, and the next transaction raises the stored revision to it. A transaction acknowledges only the pending revocations it carried; while another is outstanding (it failed after that transaction began), the transaction first writes the anchor above its own commit, so recording one never removes the protection of another, also when the process ends right after the commit. Readiness states the protection the anchor actually gives. A failed logout, reuse check or expiry changes nothing and answers 503 |
 | restore and rollback | `storage-restore` revokes every client of the restored copy (`state_rollback`) and raises its revision in the transaction that prepares the copy, before the swap (telemetry untouched; the result reports `credential_clients_revoked`). A store revision older than the anchor revokes every client at start. A failed anchor write is retried with every later credential transaction (readiness `anchor_stale`, `auth-status` `anchor_behind`) |
 | lifecycle | `start` resets memory and begins a new run (epoch); `stop(timeout)` refuses new operations (`stopping`, 503), waits for the running ones up to the shutdown deadline, records pending revocations, retries the anchor, clears memory and returns what did not finish; an operation that outlives its run changes nothing. The application stops the supervisor's tasks, then device management (21 Dec 2026), then authentication, then telemetry, so the writer serves authentication until it has drained. One application object runs once; `serve` restarts by starting a new process |
-| authorisation | `OPERATION_POLICIES`: 50 operations (29 planned and 21 served since 21 Dec 2026; 42 and 8 on 20 Dec 2026), each with authentication, scope, rate class and resource guards; `verify_routes` stops the start if a route has no entry, a planned entry, a different method or path, or lacks its dependency |
+| authorisation | `OPERATION_POLICIES`: 50 operations (21 planned and 29 served since 23 Dec 2026; 29 and 21 on 21 Dec 2026; 42 and 8 on 20 Dec 2026), each with authentication, scope, rate class and resource guards; `verify_routes` stops the start if a route has no entry, a planned entry, a different method or path, or lacks its dependency |
 | bounds | 16 clients, 8 access credentials per client, 64 tickets, 4 enrolment codes; 8 192 refresh generations per client, every digest of a living family kept (reuse detected over its whole life; at most 16 x 8 192 = 131 072 digest rows in active families); an ended family keeps only its last digest; ended clients are deleted 7 days after they ended, and how many exist is bounded by the enrolment-code rate (3 per minute): at most about 30 262, so at most about 161 334 digest rows and 30 278 client rows in all (about 41 MiB written densely; the file keeps its largest size until a `VACUUM`); at most 16 pending revocations; rate-limit key tables bounded; a cleanup task every 60 s drops expired memory, marks clients past their lifetime expired and deletes clients 7 days after they ended, with their last digest |
 | events | `auth.*` operational events with client identifiers, a non-secret code reference, reasons and counts only (section 5.1) |
 | readiness | required component `authentication`; `state` volatile, persistent or anchor_stale (ready); revocation_pending, persistence_failed, storage_unavailable, credential_state_invalid, initializing, stopping or stopped (not ready). The wearable plays no part in it |
@@ -177,6 +183,27 @@ ADR-B08 and ADR-B11 with their amendments of 21 Dec 2026 are the decisions;
 | readiness | component `device_management`: `disabled` without storage, `not_ready` while stopping or with the store unavailable, otherwise `ready` (`no_transport` or `ready`); `/health/ready` reports `application_api` `partial` |
 | lifecycle | started after authentication; stopped after the supervisor's tasks and before authentication: new operations answer 503, running ones drain, scans stop, the gateway admits no device once its stop began, connections close within the shutdown deadline; unfinished operations, scans and workers that had to be cancelled are reported (`device_operations`, `device_discovery`, `gateway`) |
 
+### 2.3 Session history and annotations (implemented 23 Dec 2026)
+
+ADR-B08 and ADR-B11 with their amendments of 23 Dec 2026 are the decisions;
+[application-api-contract.md](application-api-contract.md) section 1.3 lists the operations and
+[frontend-session-integration.md](frontend-session-integration.md) is the client procedure.
+
+| aspect | implementation |
+|---|---|
+| session | one device boot, created, extended and closed only by ingestion; the history operations never change one |
+| reads | one worker-thread function per request: access decision, cursor epoch and page come from one database snapshot; the page is validated against its contract model and serialised on the same thread, so neither holds the event loop |
+| access | the session's device **and** origin are decided before the cursor, the filters or a record is read; a refusal answers like an unknown session and is logged as `session.access_denied` with the operation, client and status only. `list_sessions` filters in SQL before ordering and limiting |
+| pages | keyset on (order key, row id), `limit + 1` rows read, at most 500 returned; cursors bound to client, device and origin access, operation, session, filters and store epoch |
+| coverage | totals kept on the session row by the ingestion transaction (windows by state, reported misses, unobserved time, first and last window), so listing sessions reads no record |
+| annotations | written once, on the store's writer thread between ingestion batches, with the idempotency record in the same transaction; never changed; deleted with their session. The text is encrypted with the rest of the database and never logged |
+| cancelled reads | Python cannot stop a thread, so a cancelled request ends at once while the read it submitted runs to its end. The service accounts for the worker, not for the caller; an exception of such a read is logged (`session.persistence_failed`, operation `cancelled`), and a read that has not started never runs. Reads of different requests stay independent |
+| cancelled writes | a submitted annotation write is owned to its end, as in section 2.2. If a client loses the response it does not know the outcome; repeating the request with the same key yields the one annotation |
+| annotation limits | 1 000 per session (rows counted in the transaction) and 64 MiB charged for all of them (table `annotation_usage`, kept by triggers on annotations and their idempotency records, so that every deletion path credits it); both refuse with 409 and roll back |
+| telemetry first | an annotation is refused (503, not retryable) while a last 1/32 of the database size or of the free space (64 MiB by default) remains, which only ingestion may use; at most one annotation is queued for the writer thread. Reads and replays continue |
+| readiness | component `session_history` (never required): `disabled` without storage, `not_ready` while stopping or with the store unavailable, otherwise `ready` |
+| lifecycle | new operations are refused once the stop began (503) and running ones drain within the shutdown deadline, before the writer stops; a request that did not finish is reported as `session_operations`, a read whose request is gone as `session_reads`. The store is not closed under a read (section 3) |
+
 ## 3. Lifecycle
 
 - **Start-up:** settings are validated before the app is built, and an invalid configuration exits with code 2
@@ -198,8 +225,29 @@ ADR-B08 and ADR-B11 with their amendments of 21 Dec 2026 are the decisions;
   unclean shutdown. Carried loss evidence is not written after the deadline (the writer is busy) or after the
   ingestion consumer ended with a defect (counts derived from its state are not trusted): its size is logged
   (`persist.carry_discarded`) and the store records each connection still open as interrupted, count unknown.
+  The same holds for reads. Once the services have drained and the writer has stopped, the store refuses new read
+  snapshots, interrupts the statements of those still open and waits at most 1 s (or `shutdown_timeout_s` if shorter)
+  for them to end. If one is left, the store stays open (`storage.close_deferred`, `reason=readers_active`) and
+  `persistence` is reported as unfinished; closing the store under a reader is refused in the store itself. This also
+  covers reads of the device operations, whose service does not account for cancelled reads.
   A part that does not stop cleanly is listed in `app.stopped` and yields exit status 1. The wearable's state never affects backend
   health.
+- **Garbage collection** (`collector.py`). A full collection of CPython's cyclic collector stops all threads while it
+  visits every tracked object; most of them are modules, models and routes (longest pause measured with them: 55 to
+  190 ms; without them: 3 ms). `gc.freeze` exempts what exists, but for the whole interpreter. Therefore:
+  - `create_app` leaves the collector alone. Any number of its applications can run in one process, also overlapping.
+  - `serve` runs in a process of its own and passes `dedicated_process=True`; so do the demonstrations and the
+    benchmarks, and a benchmark stops if the objects are not frozen. When the application has started, it runs one full collection
+    and freezes what is left; when it has stopped, normally, by an exception or by cancellation, it releases that.
+    A start that fails freezes nothing.
+  - One application at a time can hold this. A second one, objects frozen by somebody else, or automatic collection being
+    switched off make the claim fail: nothing is changed, the application runs without the optimisation, and
+    `collector.startup_objects` logs the reason as a warning. Success is logged with `outcome` `permanent`.
+  - The automatic collection and its thresholds are never changed; objects created later are collected as usual.
+  - Costs and limits: a cycle that existed at the claim and is dropped later stays in memory until the application stops.
+    Python does not tell whose the frozen objects are. If somebody freezes more meanwhile, their number is higher at the
+    end; then nothing is released (`collector.release_withheld`). A freeze that is outweighed by freed objects is not
+    noticed, so other code in a dedicated process must not freeze or unfreeze.
 - **Background tasks** are started only through `TaskSupervisor` (at most 32, named). A failure is logged and
   recorded and never stops the process.
 - **Shutdown:** `app.stopping`. Then every task is cancelled and awaited within `shutdown_timeout_s` (10 s); tasks
@@ -287,6 +335,7 @@ stay reserved.
 | `task.failed`, `task.cancelled_at_shutdown` | yes | `storage.opened`, `storage.open_failed`, `storage.recovery_required`, `storage.unclean_shutdown`, `storage.closed`, `storage.close_deferred`, `storage.backup_written`, `storage.key_rotated`, `sync.cursor_refused` | yes |
 | `ble.device_discovered` | reserved (discovery is not authorised) | `ble.protocol_error`, `ble.record_rejected`, `ble.sequence_gap`, `ble.pre_admission_overflow` | reserved (counted) |
 | `auth.ready`, `auth.unavailable`, `auth.stopped`, `auth.enrolment_code_issued`, `auth.client_enrolled`, `auth.session_refreshed`, `auth.refresh_reuse_detected`, `auth.client_revoked` | yes (20 Dec 2026) | `auth.denied`, `auth.rate_limited`, `auth.ticket_issued`, `auth.ticket_consumed`, `auth.ticket_refused`, `auth.state_rollback_detected`, `auth.persistence_failed`, `auth.anchor_write_failed`, `auth.revocation_pending`, `auth.cleanup`, `auth.overloaded` | yes (20 Dec 2026; ticket and refresh events at DEBUG; `auth.revocation_pending` added with the review corrections) |
+| `collector.startup_objects`, `collector.release_withheld` | yes (24 Dec 2026; only with `dedicated_process`) | | |
 
 Further planned event names (added to the enumeration when implemented): `ws.slow_consumer`,
 `sim.run_started`, `sim.run_stopped`.
@@ -339,7 +388,8 @@ synthetic and simulated data only. Threats and residual risks:
 | retention (6.6) | implemented as an explicit command (`storage-retention --older-than-days N`); no scheduled task and no `RetentionSettings` endpoint yet |
 | deletion (6.8) | implemented in the store (`delete_sessions`, reasons `retention`, `deletion_request`); no deletion endpoint yet |
 | backup and restore (6.9) | implemented (encrypted, verified, offline restore) |
-| annotations, consent records, local identity, export jobs and deletion requests (entities in 6.1), exports (6.7) | planned (application API milestone) |
+| user annotations | implemented (23 Dec 2026, migration `0004_session_history`) |
+| consent records, local identity, export jobs and deletion requests (entities in 6.1), exports (6.7) | planned (application API milestone) |
 
 ### 6.1 Entities and relationships
 
@@ -353,7 +403,7 @@ erDiagram
     RECORDING_SESSION ||--o{ DEVICE_STATUS : contains
     RECORDING_SESSION ||--o{ DEVICE_EVENT : contains
     RECORDING_SESSION ||--o{ DATA_GAP : contains
-    RECORDING_SESSION ||--o{ USER_ANNOTATION : contains
+    RECORDING_SESSION ||--o{ USER_ANNOTATION : "annotated by"
     CONNECTION ||--o{ COMPATIBILITY_REPORT : "assessed by"
     CHANGE_LOG }o--|| RECORDING_SESSION : "orders changes of"
     CONSENT_RECORD }o--|| LOCAL_IDENTITY : "given by"
@@ -363,9 +413,9 @@ erDiagram
 
 Implemented tables: `devices`, `boots` (boot history with generation and sequence floors), `recording_sessions`,
 `connections` (with the compatibility verdict and termination cause), `records`, `gaps`, `change_log`,
-`ingest_batches`, `ingest_counters`, `sync_checkpoints`, `deletion_audit`, `storage_events`, `storage_metadata`, the credential tables (20 Dec 2026) and `idempotency_records` (21 Dec 2026).
-Foreign keys are enforced on every connection. The planned entities above (annotations, consent, identity, export
-and deletion requests) are not created yet.
+`ingest_batches`, `ingest_counters`, `sync_checkpoints`, `deletion_audit`, `storage_events`, `storage_metadata`, the credential tables (20 Dec 2026), `idempotency_records` (21 Dec 2026), `user_annotations` and `annotation_usage` (23 Dec 2026).
+Foreign keys are enforced on every connection. The planned entities above (consent, identity, export and
+deletion requests) are not created yet.
 
 A **recording session** is one device boot (`boot_id` and `boot_generation`; a later boot that drew the same
 random `boot_id` is a new generation). That is the only span over which device time and device sequence numbers
@@ -405,6 +455,11 @@ session is refused and counted (`origin_violations`); origins are never promoted
 `(recording_session_id, device_seq)` for history pages; `(device_id, started_at)` for session lists;
 `(change_seq)` for the sync feed; `(origin, started_at)` so that simulated and synthetic data are never scanned
 with live data; `(recording_session_id, kind)` for gaps. Pagination is by keyset, never by offset.
+*Implemented (23 Dec 2026)*, checked against the query plans in `test_session_persistence.py`: sessions by (origin,
+first receipt) or (device, first receipt); inference windows and events by (session, type, sequence); inference windows
+of one state by (session, state, sequence); status records by (session, unwrapped device time); gaps, annotations and
+connections by session. No history page sorts or scans beyond its session. One exception: `kind` on events is evaluated
+on the events of the session (it is read from the stored payload), so a rare kind reads the session's remaining events.
 
 ### 6.4 Transactions, concurrency, crash recovery
 
@@ -459,7 +514,9 @@ with live data; `(recording_session_id, kind)` for gaps. Pagination is by keyset
 Alembic, with one linear history and no automatic downgrade on user data. Each migration is tested
 forward-only on a copy of a fixture database. Before migrating, the service writes a backup (section 6.9).
 `schema_version` is checked at start-up, and an unknown newer version refuses to start. *Implemented:* revision
-`0001_initial`, `0002_authentication` (20 Dec 2026: the two credential tables, additive) and `0003_device_management` (21 Dec 2026: three nullable device columns, the last being the reauthorisation marker added on 22 Dec 2026 before the revision was released, and the idempotency table, additive) are static (not
+`0001_initial`, `0002_authentication` (20 Dec 2026: the two credential tables, additive) and `0003_device_management` (21 Dec 2026: three nullable device columns, the last being the reauthorisation marker added on 22 Dec 2026 before the revision was released, and the idempotency table, additive)
+and `0004_session_history` (23 Dec 2026: the annotation table, the storage account of the annotations with its triggers, the coverage totals of a session filled in from the rows
+already stored, a deletion-audit count and four indexes, additive) are static (not
 autogenerated at run time); migrations run only through the store's own encrypted
 connection, never offline; a failing revision is rolled back as a whole; a database with tables but no revision
 is refused (`schema_unversioned`); downgrade is refused.
@@ -501,7 +558,8 @@ of each file.
 A deletion request removes the named sessions, or all of them, with their records, gaps, annotations and exports in
 one transaction, then runs `VACUUM` so freed pages do not keep the data. A deletion audit row keeps only the request
 id, the scope, counts and time. Backups made before the deletion still contain the data until they expire, and the
-user is told so. Operational logs contain no physiological values (section 5.1).
+user is told so. *Implemented (23 Dec 2026):* the annotations of a deleted session are deleted in the same transaction
+and counted in the deletion audit; an idempotency record that names one keeps only its identifier until it expires. Operational logs contain no physiological values (section 5.1).
 
 ### 6.9 Backup and restore
 
@@ -522,6 +580,8 @@ record exists the store refuses to open (`restore_incomplete`) and `storage-stat
 restore. Repeating the restore after an interruption at any step reuses the recorded directory, so a displaced
 database stays with its write-ahead log (which may hold its newest committed records) and no old journal file is
 ever paired with the restored database. Displaced groups are never deleted automatically.
+Sessions and annotations come back as they were in the backup, with the same identifiers; annotations added after the
+backup are only in the displaced database. Cursors and idempotency records of before the restore no longer apply.
 *Interruptions (implemented):* a backup needs free space for a full copy plus the free-space margin, or nothing is
 written (`disk_space_low`). It is written as `*.partial`, verified, renamed, and its manifest is written the same way,
 so a crash or a full disk leaves either a complete pair or leftovers that are never listed, pruned as backups or
@@ -627,6 +687,7 @@ operation that starts acquisition, drives the actuator, changes thresholds or ca
 | gateway, ingestion and persistence | **delivered (operational-internal, 18 Dec 2026):** gateway service and bleak adapter (physical collection refused), ingestion service, encrypted store (SQLCipher, DPAPI key ring), migrations, persisted boot history, internal change feed, storage commands; synthetic and simulated data only. Not delivered: device registration endpoint, feed endpoint | this foundation approved and merged |
 | authentication and authorisation | **delivered (20 Dec 2026):** ADR-B11 conditions 1-20 implemented (5-6 per data operation as they are served), eight authentication operations, WebSocket ticket admission, migration `0002_authentication` | persistence merged |
 | device management and live telemetry | **delivered (21 Dec 2026):** thirteen operations (features, discovery, registration, listing, rename, revocation, connection requests, health, capabilities, compatibility, live snapshot), migration `0003_device_management`; simulated transports only | authentication merged |
+| session history and annotations | **delivered (23 Dec 2026):** eight operations (sessions, inference windows, device status, events, gaps, annotations), migration `0004_session_history`; synthetic data only | device management merged |
 | application API and analytics | remaining REST v1 operations and WebSocket served from the published contracts, **behind the implemented ADR-B11 authentication and authorisation, with per-operation object-level tests**; session analytics; preferences; notifications | persistence merged |
 | security and adversarial verification | adversarial testing of authentication and authorisation, consent enforcement, export and deletion, encryption at rest (threat model section 3.1), fuzzing of every endpoint, threat-model tests; only then may network exposure be reconsidered | API merged |
 | simulator and frontend handoff | deterministic simulator with the 20 scenarios, simulator profile, generated client types, handoff to the frontend | API contract stable |
@@ -636,9 +697,10 @@ operation that starts acquisition, drives the actuator, changes thresholds or ca
 
 - Nothing has run against a BLE radio or a device. The gate and gateway are host-verified with golden vectors,
   scripted synthetic transports and a substitute bleak library only; physical collection is refused in code.
-- Session, history, analytics, export and deletion endpoints and the WebSocket are not served; `/health/ready`
+- Analytics, synchronisation, consent, export and deletion endpoints and the WebSocket are not served; `/health/ready`
   reports `application_api` as `partial`. The authentication operations (20 Dec 2026) and the device management
-  and live telemetry operations (21 Dec 2026) are served and have not been adversarially verified; the device
+  and live telemetry operations (21 Dec 2026) and the session history and annotation operations (23 Dec 2026) are
+  served and have not been adversarially verified; the device
   operations have run only against simulated transports. Persistence, ingestion and the change feed are internal (no endpoint).
 - The key protector is Windows DPAPI (current user) only; data is bound to that Windows profile.
 - Resource limits marked provisional have not been measured.

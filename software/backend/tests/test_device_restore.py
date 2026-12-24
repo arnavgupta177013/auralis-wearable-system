@@ -34,6 +34,7 @@ from _devices import (
     scan,
     wait_state,
 )
+from _store import undo_session_history
 from auralis_backend import cli_storage
 from auralis_backend.gateway.service import GatewayRefusedError
 from auralis_backend.persistence.schema import devices, idempotency_records, records, storage_events, storage_metadata
@@ -314,6 +315,7 @@ def test_a_backup_of_an_older_schema_is_marked_after_its_migration(tmp_path, tra
         dev = register(c, s)["device_id"]
     store = offline(tmp_path)
     with store.transaction() as conn:
+        undo_session_history(conn)
         conn.execute(text("DROP INDEX ix_idempotency_records_expires_at"))
         conn.execute(text("DROP TABLE idempotency_records"))
         conn.execute(text("ALTER TABLE devices DROP COLUMN reauthorisation_required_at"))

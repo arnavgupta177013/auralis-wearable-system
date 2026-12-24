@@ -80,6 +80,15 @@ change exactly once and that replay is idempotent. No endpoint exists; the plann
   with the new cursor.
 - **Deletion:** a deletion request removes records from the store and the feed. Clients with a cached copy
   receive `resync_required` / `cursor_expired` and must drop the deleted sessions.
+- **Until the feed is served** (state of 23 Dec 2026): `/sessions` and the lists below a session are served and are
+  the only way to fill a cache ([frontend-session-integration.md](frontend-session-integration.md)). Their cursors
+  page one list for up to 24 hours; they are not feed cursors and not an offline resume point. Refresh by reading the
+  lists again.
+- **Annotations are not in the change log:** adding one writes no change, so a feed built on it as it
+  stands would not tell a client about an annotation made elsewhere, nor that its cached list is out of date. A client
+  that caches annotations reads the session's annotation list again: when the session is opened, after the reconnection
+  of the client, and after creating one. The feed must either carry them or keep documenting this; that is open until
+  the feed is served.
 - **Status:** `GET /api/v1/sync/status` returns `SyncState` per device: transport state, persistence state, last
   admission, last cursor and `device_history_recoverable: false`.
 

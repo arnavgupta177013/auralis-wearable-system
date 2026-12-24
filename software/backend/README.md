@@ -17,8 +17,11 @@ contains:
 - **device management and live telemetry:** feature availability, discovery, registration, listing, rename,
   revocation, connection requests, device health, capabilities, compatibility and the live snapshot (thirteen
   operations), behind the same authentication; they need the encrypted store
-- the versioned application API contract; its session, history, analytics, alert, export and deletion operations are
-  designed but **not served**
+- **session history and annotations:** the session list and detail with coverage, stored inference windows, device
+  status, events and gaps, and user annotations (eight operations), behind the same authentication; they need the
+  encrypted store
+- the versioned application API contract; its analytics, synchronisation, consent, export, deletion, preference,
+  notification and simulator operations are designed but **not served**
 
 It does not connect to a device: physical BLE discovery, pairing, connection and collection are refused in code in
 this release, so the gateway runs over synthetic transports only (tests, demonstration, benchmark), which are
@@ -34,9 +37,9 @@ answer, but a scan or a connection request is refused with `409 conflict`. No pa
 | REST contract | [application-api-contract.md](../../documentation/system-architecture/application-api-contract.md) |
 | real-time contract | [realtime-event-contract.md](../../documentation/system-architecture/realtime-event-contract.md) |
 | offline and sync | [offline-synchronization-architecture.md](../../documentation/system-architecture/offline-synchronization-architecture.md) |
-| frontend integration | [frontend-api-integration-matrix.md](../../documentation/system-architecture/frontend-api-integration-matrix.md), [frontend-authentication-integration.md](../../documentation/system-architecture/frontend-authentication-integration.md), [frontend-device-integration.md](../../documentation/system-architecture/frontend-device-integration.md) |
+| frontend integration | [frontend-api-integration-matrix.md](../../documentation/system-architecture/frontend-api-integration-matrix.md), [frontend-authentication-integration.md](../../documentation/system-architecture/frontend-authentication-integration.md), [frontend-device-integration.md](../../documentation/system-architecture/frontend-device-integration.md), [frontend-session-integration.md](../../documentation/system-architecture/frontend-session-integration.md) |
 | security | [backend-security-threat-model.md](../../documentation/system-architecture/backend-security-threat-model.md) |
-| verification | [backend-verification-strategy.md](../../documentation/system-architecture/backend-verification-strategy.md), test records: [foundation](../../documentation/system-architecture/test-evidence/backend-foundation-test-record.md), [gateway and persistence](../../documentation/system-architecture/test-evidence/gateway-persistence-test-record.md), [authentication and authorisation](../../documentation/system-architecture/test-evidence/authentication-authorization-test-record.md), [device management and live telemetry](../../documentation/system-architecture/test-evidence/device-management-telemetry-api-test-record.md) |
+| verification | [backend-verification-strategy.md](../../documentation/system-architecture/backend-verification-strategy.md), test records: [foundation](../../documentation/system-architecture/test-evidence/backend-foundation-test-record.md), [gateway and persistence](../../documentation/system-architecture/test-evidence/gateway-persistence-test-record.md), [authentication and authorisation](../../documentation/system-architecture/test-evidence/authentication-authorization-test-record.md), [device management and live telemetry](../../documentation/system-architecture/test-evidence/device-management-telemetry-api-test-record.md), [session history and annotations](../../documentation/system-architecture/test-evidence/session-history-annotations-api-test-record.md) |
 
 ## Environment
 
@@ -87,6 +90,10 @@ py -3.11 -m venv .venv
 - **Stopping.** Ctrl+C (or Ctrl+Break, or SIGTERM) stops the server gracefully. The exit status says what happened,
   and the last log line (`app.exit`) repeats it: 0 stopped cleanly, 1 shutdown incomplete, 2 invalid configuration,
   3 the server never started (for example the port is in use).
+- **Garbage collection.** `serve` keeps the objects of its start-up out of full garbage collections, whose pauses would
+  otherwise reach the answers; `collector.startup_objects` in the log says `permanent`. It assumes a process of its own.
+  An application made with `create_app` in another process leaves the collector alone unless `dedicated_process=True`
+  is given ([details](../../documentation/system-architecture/backend-architecture.md)).
 - **Settings.** All settings are environment variables prefixed `AURALIS_BACKEND_`; the
   [table](../../documentation/system-architecture/backend-architecture.md) lists them.
 - **Refused configurations.** A misspelled or unknown variable is refused by name, and so is any invalid value,
@@ -195,6 +202,18 @@ the same device boot and the value is recent, measured from the instant the tran
 are `stale` or `unavailable`, never invented. The client procedure is
 [frontend-device-integration.md](../../documentation/system-architecture/frontend-device-integration.md).
 
+### Session history and annotations
+
+The session operations (`/api/v1/sessions/...`) read what the gateway stored; nothing is recomputed or filled in. They
+need the encrypted store (migration `0004_session_history`, applied with a backup at the first start) and answer 503
+without it. A session is one device boot. Lists page with cursors (24 hours); without `origin` only live-device sessions
+are listed. Annotations take an `Idempotency-Key` like registrations, are stored exactly as sent, cannot be changed or
+deleted singly and are deleted with their session (`storage-retention`). A session takes at most 1 000 annotations, and all
+annotations together 64 MiB of charged storage; both refuse with 409. Annotations also stop 1/32 of
+`storage_max_database_bytes` before telemetry does. A development database created with an earlier, unreleased form of
+migration `0004` has no annotation account: adding an annotation answers 503 there, and the database must be created again.
+The client procedure is [frontend-session-integration.md](../../documentation/system-architecture/frontend-session-integration.md).
+
 ### Synthetic demonstration and benchmark
 
 All of them use synthetic wearables only and a fresh temporary store (DPAPI with a tool-specific entropy); every output
@@ -207,6 +226,10 @@ connection-interval or power behaviour.
 .\.venv\Scripts\python.exe tools\auth_benchmark.py --out auth-bench.json  # authentication performance, about 40 min
 .\.venv\Scripts\python.exe tools\device_api_demo.py                   # device workflow on a loopback server, JSON report
 .\.venv\Scripts\python.exe tools\device_api_benchmark.py --out device-bench.json  # device API performance
+.\.venv\Scripts\python.exe tools\session_api_demo.py                  # session history workflow on a loopback server
+.\.venv\Scripts\python.exe tools\session_api_benchmark.py --out session-bench.json  # session API performance
+.\.venv\Scripts\python.exe tools\session_workload_benchmark.py --populate --data DIR  # 30 days of synthetic history, about 45 min
+.\.venv\Scripts\python.exe tools\session_workload_benchmark.py --data DIR --out workload.json  # paced request mix, about 45 min
 ```
 
 Keep benchmark reports out of the repository.
@@ -285,7 +308,9 @@ The files in `contracts\` are generated:
 - **Mutation check.** `tools\mutation_check.py` applies each mutant to a temporary copy of `src` and runs the
   targeted tests; every mutant must be killed by a test failure (a mutant that does not compile, stops pytest before
   the tests run, or exceeds the time limit fails the check). It never changes the working tree, and it checks this by
-  hashing the backend tree and its `git status` before and after.
+  hashing the backend tree and its `git status` before and after. `--jobs 6` runs mutants in parallel, each with a temporary
+  directory of its own; `--control` runs every targeted selection on the unmutated source, which must pass; `--json FILE`
+  writes the result of every mutant.
 - **Coverage.** The `serve` tests start the real server process; coverage measures those processes too and writes
   one data file per process, which `coverage combine` merges before the report.
 - **Network access.** pip-audit queries a public vulnerability database. It is the only verification step that

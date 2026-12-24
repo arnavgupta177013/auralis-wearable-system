@@ -27,7 +27,12 @@ def engine(tmp_path):
 
 def test_head_is_the_schema_revision_the_code_writes():
     assert migrate.head_revision() == SCHEMA_REVISION
-    assert migrate.known_revisions() == {"0001_initial", "0002_authentication", SCHEMA_REVISION}
+    assert migrate.known_revisions() == {
+        "0001_initial",
+        "0002_authentication",
+        "0003_device_management",
+        SCHEMA_REVISION,
+    }
 
 
 def test_migrated_database_equals_the_metadata(engine):

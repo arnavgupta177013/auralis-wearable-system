@@ -37,6 +37,15 @@ IMPLEMENTED = {
     "get_device_capabilities",
     "get_device_compatibility",
     "get_live_snapshot",
+    # session history and annotations
+    "list_sessions",
+    "get_session",
+    "list_session_inferences",
+    "list_session_status",
+    "list_session_events",
+    "list_session_gaps",
+    "list_session_annotations",
+    "create_session_annotation",
 }
 
 
@@ -55,7 +64,7 @@ def principal(*scopes: Scope, access: P.ResourceAccess = P.LOCAL_OPERATOR_ACCESS
 
 def test_the_matrix_covers_the_planned_contract_exactly_with_its_scopes():
     planned = planned_operations()
-    assert len(planned) == 29  # 42 before the thirteen device operations were implemented
+    assert len(planned) == 21  # 42 before the thirteen device operations, 29 before the eight session operations
     matrix_planned = {k: v for k, v in P.OPERATION_POLICIES.items() if v.status == "planned"}
     assert set(matrix_planned) == set(planned)
     for op_id, (method, path, scope) in planned.items():

@@ -118,7 +118,7 @@ class SyntheticWearable:
             self.produced_windows += 1
             withheld = self.withheld_every and seq % self.withheld_every == self.withheld_every - 1
             body = (
-                W.withheld_body(seq=seq)
+                W.withheld_body(seq=seq, window_end_ms=self.t_ms & 0xFFFFFFFF)
                 if withheld
                 else W.inference_body(seq=seq, window_end_ms=self.t_ms & 0xFFFFFFFF)
             )

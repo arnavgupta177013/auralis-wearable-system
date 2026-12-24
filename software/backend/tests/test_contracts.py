@@ -42,7 +42,7 @@ def test_generation_is_deterministic():
 
 
 # --------------------------------------------------------------------------------------- implemented vs planned
-def test_implemented_document_contains_only_the_health_authentication_and_device_operations():
+def test_implemented_document_contains_only_the_served_operations():
     doc = load("openapi/implemented-v1.json")
     assert set(doc["paths"]) == {
         "/health/live",
@@ -66,6 +66,13 @@ def test_implemented_document_contains_only_the_health_authentication_and_device
         "/api/v1/devices/{device_id}/capabilities",
         "/api/v1/devices/{device_id}/compatibility",
         "/api/v1/devices/{device_id}/live",
+        "/api/v1/sessions",
+        "/api/v1/sessions/{session_id}",
+        "/api/v1/sessions/{session_id}/inferences",
+        "/api/v1/sessions/{session_id}/device-status",
+        "/api/v1/sessions/{session_id}/events",
+        "/api/v1/sessions/{session_id}/gaps",
+        "/api/v1/sessions/{session_id}/annotations",
     }
     assert doc["x-implementation-status"] == "implemented"
     assert set(doc["components"]["securitySchemes"]) == {"localBearer", "refreshCookie"}
@@ -81,7 +88,7 @@ def test_implemented_document_contains_only_the_health_authentication_and_device
 def test_every_planned_operation_is_marked_and_scoped():
     doc = load("openapi/planned-v1.json")
     ops = [(p, m, o) for p, d in doc["paths"].items() for m, o in d.items()]
-    assert len(ops) == 29
+    assert len(ops) == 21
     for path, method, o in ops:
         assert path.startswith("/api/v1/"), path
         assert o["x-implementation-status"] == "planned", o["operationId"]
@@ -99,19 +106,19 @@ def test_planned_operations_are_not_served():
     served = create_app(Settings(environment="test"))
     served_paths = {c.path for c in iter_route_contexts(served.routes)}
     planned_paths = {c.path for c in iter_route_contexts(build_planned_app().routes) if "/api/" in (c.path or "")}
-    assert len(planned_paths) == 26
+    assert len(planned_paths) == 19
     assert "/health/ready" in served_paths
     assert not served_paths & planned_paths
     with auth_client() as c:
         session = enrol(c)
-        for p in ("/api/v1/sessions", "/api/v1/sync/status", "/api/v1/ws", "/api/v1/exports"):
+        for p in ("/api/v1/analytics/trends", "/api/v1/sync/status", "/api/v1/ws", "/api/v1/exports"):
             assert c.get(p).status_code == 401
             assert c.get(p, headers=bearer(session)).status_code == 404
 
 
 def test_planned_handlers_refuse_to_run():
     with TestClient(build_planned_app(), raise_server_exceptions=True) as c, pytest.raises(NotImplementedError):
-        c.get("/api/v1/sessions")
+        c.get("/api/v1/privacy")
 
 
 def test_no_operation_controls_the_device():

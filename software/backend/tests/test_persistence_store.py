@@ -645,7 +645,7 @@ def test_deleting_sessions_leaves_tombstones_and_raises_the_feed_floor(store):
     [ses] = rd.sessions(device_id=sess.ref.device_id, origins=SIM)
     top = rd.max_change_seq()
     counts = store.delete_sessions([ses["session_id"], "ses_unknown"], reason="deletion_request")
-    assert counts == {"sessions": 1, "records": 4, "gaps": 0}
+    assert counts == {"sessions": 1, "records": 4, "gaps": 0, "annotations": 0}
     assert rd.record_counts(origins=SIM) == {}
     rows = rd.changes(after=0, up_to=10**9, origins=SIM, device_id=None, limit=50)
     assert [(r.kind, r.entity_ref) for r in rows] == [("tombstone", ses["session_id"])]
@@ -1199,7 +1199,8 @@ def test_capacity_reports_the_headroom_and_counts_backups_separately(root):
 def test_the_wal_counts_towards_capacity_and_shrinks_after_a_blocked_checkpoint(root, monkeypatch):
     """A reader that holds an old snapshot blocks checkpoints, so the WAL grows (and counts towards the capacity
     limit); once the snapshot ends, the next checkpoint truncates the WAL file back to the configured size."""
-    monkeypatch.setattr(E, "WAL_SIZE_LIMIT_BYTES", 256 * 1024)
+    limit = 512 * 1024  # above what one of the batches below writes (about 260 KiB with every index)
+    monkeypatch.setattr(E, "WAL_SIZE_LIMIT_BYTES", limit)
     s = make_store(root)
     sess, _ = stream(s, 1)
     wal = root / "gateway.db-wal"
@@ -1212,7 +1213,7 @@ def test_the_wal_counts_towards_capacity_and_shrinks_after_a_blocked_checkpoint(
         assert s.database_bytes() >= (root / "gateway.db").stat().st_size + grown
     for _ in range(3):
         s.write_batch(batch(sess.windows(16)))
-    assert wal.stat().st_size <= 256 * 1024
+    assert wal.stat().st_size <= limit
     s.close()
 
 

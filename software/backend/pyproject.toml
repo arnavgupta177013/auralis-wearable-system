@@ -109,6 +109,8 @@ ignore = [
 "tools/device_api_demo.py" = ["PLR2004"]
 # The benchmark verdicts compare with the documented bounds inline, one rule per threshold.
 "tools/device_api_benchmark.py" = ["PLR2004"]
+"tools/session_api_benchmark.py" = ["PLR2004"]
+"tools/session_api_demo.py" = ["PLR2004"]
 # Contract checklists: one branch per documented rule, in the documented order, each covered by its own test.
 # Splitting them would scatter the rule list the contract documents enumerate.
 "src/auralis_backend/ble/compatibility.py" = ["PLR0911", "PLR0912", "PLR0915"]
@@ -132,7 +134,7 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 # the synthetic wearable used by tools/ is test support (tests/, not on the mypy path)
-module = ["_synthetic", "_wire", "_harness", "_store", "_devices", "_auth"]
+module = ["_synthetic", "_wire", "_harness", "_store", "_devices", "_auth", "_sessions"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

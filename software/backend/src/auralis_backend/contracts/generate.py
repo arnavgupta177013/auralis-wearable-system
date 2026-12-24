@@ -4,7 +4,7 @@ export-contracts``; ``--check`` fails if the committed files differ, which the t
 Output (all JSON, sorted keys, two-space indent, LF):
 
 * ``openapi/implemented-v1.json``  the HTTP surface this release serves (health, authentication, identity,
-  real-time ticket, device management, discovery and live snapshot operations);
+  real-time ticket, device management, discovery, live snapshot, session history and annotation operations);
 * ``openapi/planned-v1.json``      the planned application API (design stage; never served);
 * ``asyncapi/realtime-v1.json``    the planned WebSocket contract;
 * ``schemas/<Model>.schema.json``  JSON Schema 2020-12 of each canonical domain and API model (serialization form,
@@ -58,6 +58,7 @@ from .device_models import (
 )
 from .examples import build_examples
 from .planned_api import planned_openapi
+from .session_models import AnnotationCreate
 
 JSON_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
 MANAGED_DIRS = ("openapi", "asyncapi", "schemas", "catalogue", "examples")
@@ -107,6 +108,7 @@ SCHEMA_MODELS: tuple[type[BaseModel], ...] = (
     DeviceUpdate,
     ConnectionAttempt,
     CapabilityView,
+    AnnotationCreate,
 )
 
 #: HTTP status of each error code (application-api-contract.md, "Error codes").
@@ -138,6 +140,8 @@ ERROR_STATUS: dict[ErrorCode, int] = {
     ErrorCode.DELETION_IN_PROGRESS: 409,
     ErrorCode.SUBSCRIPTION_LIMIT_REACHED: 429,
     ErrorCode.SERVICE_UNAVAILABLE: 503,
+    ErrorCode.ANNOTATION_SESSION_LIMIT_REACHED: 409,
+    ErrorCode.ANNOTATION_STORAGE_LIMIT_REACHED: 409,
 }
 RETRYABLE = frozenset(
     {ErrorCode.NOT_READY, ErrorCode.RATE_LIMITED, ErrorCode.SERVICE_UNAVAILABLE, ErrorCode.EXPORT_NOT_READY}
@@ -157,11 +161,12 @@ def implemented_openapi() -> dict[str, Any]:
         "The HTTP surface served by this release: liveness and readiness, local enrolment and session operations, "
         "the local identity and real-time tickets (ADR-B11), the supported-feature matrix, device discovery, "
         "registration, management and revocation, connection requests, and per-device health, capabilities, "
-        "compatibility and live snapshot. Every operation under /api/ requires an access credential (localBearer) "
+        "compatibility and live snapshot, recording sessions with their stored inference, status, event and gap "
+        "records, and user annotations. Every operation under /api/ requires an access credential (localBearer) "
         "unless it is marked otherwise; the public bootstrap and refresh operations require an allowed Origin and "
-        "X-Auralis-Request: 1 instead. Device operations also check the credential's device and data-origin access "
-        "(an inaccessible device is answered as unknown). No session history, analytics, alert, export or deletion "
-        "operation is served; the rest of the application API is described in planned-v1.json."
+        "X-Auralis-Request: 1 instead. Device and session operations also check the credential's device and "
+        "data-origin access (an inaccessible device or session is answered as unknown). No analytics, alert, export "
+        "or deletion operation is served; the rest of the application API is described in planned-v1.json."
     )
     doc.setdefault("components", {})["securitySchemes"] = {
         "localBearer": {

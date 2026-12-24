@@ -7,6 +7,7 @@
 | contracts | REST: `software/backend/contracts/openapi/implemented-v1.json` (served) and `planned-v1.json` (design); realtime: `contracts/asyncapi/realtime-v1.json`; schemas: `contracts/schemas/`; examples: `contracts/examples/`; errors: `contracts/catalogue/error-codes.json` |
 | authentication | [frontend-authentication-integration.md](frontend-authentication-integration.md): enrolment, credential handling, refresh, errors, WebSocket tickets, development topology (served since 20 Dec 2026) |
 | devices and live telemetry | [frontend-device-integration.md](frontend-device-integration.md): feature availability, discovery, registration, connection requests, device list and detail, health, capabilities, compatibility, live snapshot, revocation, idempotency (served since 21 Dec 2026) |
+| session history and annotations | [frontend-session-integration.md](frontend-session-integration.md): session list and detail, historical windows, status, events and gaps, annotations, pagination, missing and withheld values, expiry and restore (served since 23 Dec 2026) |
 | explanations | [application-api-contract.md](application-api-contract.md), [realtime-event-contract.md](realtime-event-contract.md), [backend-data-contracts.md](backend-data-contracts.md), [offline-synchronization-architecture.md](offline-synchronization-architecture.md) |
 
 **The backend owns** BLE decoding, compatibility enforcement, persistence, scientific logic, analytics,
@@ -27,7 +28,7 @@ vibration alert and the application's notifications are different things (sectio
 | class | meaning |
 |---|---|
 | **P4** | supported by current P4 contracts (the as-built P4 perfboard, BLE protocol 1.3): the device provides the data and the contract defines it |
-| **BE** | requires backend implementation (every planned operation; health, the authentication operations and the thirteen device and live-snapshot operations are served) |
+| **BE** | requires backend implementation (every planned operation; health, the authentication operations, the thirteen device and live-snapshot operations and the eight session history and annotation operations are served) |
 | **FE** | frontend-only implementation |
 | **FW** | requires an additional firmware capability (not available on P4) |
 | **PV** | requires physical verification on hardware before it can be relied on |
@@ -90,7 +91,7 @@ milestone, and the verification that must pass before the feature counts as done
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | historical trends | P4 · BE | `get_trends` | `TrendBucket.start`, `end`, `windows.*`, `positive_smoothed_windows`, `positive_fraction_of_valid` (nullable) | - | read; consent `analytics` | bucket with no valid window: an empty bar, not zero | 403 `consent_required` → consent screen | cached with sync time | S05, S06 | none | APP | analytics property tests (denominator = valid windows) |
 | valid-observation coverage | P4 · BE | `get_session_analytics`, `get_trends` | `Coverage.windows.{observed, valid, withheld, not_ready}`, `valid_fraction_of_observed`, `expected_windows`, `missing_windows_reported`, `unobserved_ms` | - | read | - | - | cached | S07, S13 | none | APP | coverage invariants tested (done: `observed = valid + withheld + not_ready`) |
-| session summaries | P4 · BE | `list_sessions`, `get_session`, `get_session_analytics` | `RecordingSession.*`, `SessionAnalytics.*` | `sync_changed` | read | empty → "no sessions yet" | 404 `session_not_found` | cached | S05 | none | APP | - |
+| session summaries | P4 · BE (`list_sessions`, `get_session` served 23 Dec 2026; analytics planned) | `list_sessions`, `get_session`, `get_session_analytics` | `RecordingSession.*`, `SessionAnalytics.*` | `sync_changed` | read | empty → "no sessions yet" | 404 `session_not_found` | cached | S05 | none | APP | - |
 | stress episodes (where justified) | P4 · BE | `get_session_analytics` | `AlertEpisode.kind = smoothed_model_alert`, `interpretation = pattern_resembling_laboratory_stressor_response`, `interval`, `windows`, `interrupted_by` | `device_event` (`alert_state`) | read | none → "no model alert episodes" | - | cached | S06 | none | APP | wording review: "pattern resembling a laboratory stressor response", never "stress attack" |
 | signal-quality summaries | P4 · BE | `get_session_analytics` | `withheld_reasons[]` (reason, count), `coverage` | - | read | - | - | cached | S08 | none | APP | only real reason names (validator, done) |
 | plain-language explanations | P4 · BE · FE | `get_session_analytics` | `limitations[]` (from the backend), reason codes | - | read | - | - | - | S07 | none | APP, FE | text review against the claim rules |
@@ -102,7 +103,7 @@ milestone, and the verification that must pass before the feature counts as done
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | calibration progress | P4 · BE | `get_live_snapshot` | `status.calibration.progress_permille`, `warmup_permille`, `phase` | `device_status`, `inference_window` | read | 0 ‰ → "starting" | - | stale | S04 | none | APP | - |
 | calibration readiness | P4 · BE | `get_live_snapshot` | `status.calibration.valid`, `reliability.inference_eligible` | `device_status` | read | - | - | stale | S04 | none | APP | - |
-| failure reasons | P4 · BE | `list_session_events` | `CalibrationFinished.outcome`, `flags[]`; `calibration.last_rejection_flags_raw` | `device_event` (`calibration`, `calibration_invalidated`) | read | - | each flag → guidance ("keep still", "check contact") | cached | S04 | none | APP | flag text table |
+| failure reasons | P4 · BE (served 23 Dec 2026) | `list_session_events` | `CalibrationFinished.outcome`, `flags[]`; `calibration.last_rejection_flags_raw` | `device_event` (`calibration`, `calibration_invalidated`) | read | - | each flag → guidance ("keep still", "check contact") | cached | S04 | none | APP | flag text table |
 | fault states | P4 · BE | `get_device_health` | `reliability.state` (`latched_fault` etc.), `faults[]` | `device_event` (`faults`) | read | - | - | stale | S10 | none | APP | - |
 | recovery guidance | P4 · FE | - (static text keyed by fault and reason codes) | codes above | - | - | - | **guidance only**: the app never recalibrates or resets the device remotely; recovery steps are done on the wearable | - | S10 | none | FE | review: no device-control action in the UI |
 | alert state and inhibition reasons | P4 · BE | `get_live_snapshot` | `status.alert.state`, `inhibit[]`, `actuator_permitted`, `actuator_commanded`; `inference.alert.state` | `device_status`, `device_event` (`alert_state`) | read | - | **no remote dismiss or trigger** | stale | S11 | none | APP | contract test: no control operation (done) |
@@ -111,11 +112,11 @@ milestone, and the verification that must pass before the feature counts as done
 
 | feature | class | operations | data fields | realtime | scope | loading / empty | errors / recovery | offline / stale | sim | firmware dependency | milestone | verification |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| historical records | P4 · BE | `list_session_inferences`, `list_session_status`, `list_session_events` | `Page[...].items`, `next_cursor` | - | read | empty page is valid | 404 | cache | S05 | none | APP | pagination tests |
+| historical records | P4 · BE (served 23 Dec 2026) | `list_session_inferences`, `list_session_status`, `list_session_events` | `Page[...].items`, `next_cursor` | - | read | empty page is valid | 404 `session_not_found` | cache | S05 | none | APP | pagination tests (done, host) |
 | incremental sync cursors | P4 · BE | `get_sync_changes` | `ChangeFeed.changes[]` (`change_seq`, record or gap), `next_cursor`, `has_more`, `cursor_expires_at` | `sync_changed` | read | - | 410 `cursor_expired` → rebuild from snapshot | the cursor is the offline resume point | S12, S18 | none | GW | cursor monotonicity and completeness property test |
 | pagination | P4 · BE | all list operations | `cursor`, `limit` (1-500) | - | read | - | 400 `cursor_invalid` | - | - | none | APP | - |
-| filtering | P4 · BE | `list_sessions` (`device_id`, `started_after`, `started_before`, `origin`), `list_session_inferences` (`state`), `list_session_events` (`kind`) | - | - | read | - | 422 for invalid filters | - | - | none | APP | - |
-| data-gap representation | P4 · BE | `list_session_gaps` | `DataGap.kind`, `interval`, `records_missing` (nullable), `device_duration_ms`, `detail` | `data_gap` | read | - | - | gaps drawn as gaps on every time axis | S13, S15 | SESSION_START counters (exist) | GW | gap tests (done, host) |
+| filtering | P4 · BE (served 23 Dec 2026) | `list_sessions` (`device_id`, `started_after`, `started_before`, `origin`), `list_session_inferences` (`state`), `list_session_events` (`kind`) | - | - | read | - | 422 for invalid filters | - | - | none | APP | - |
+| data-gap representation | P4 · BE (served 23 Dec 2026) | `list_session_gaps` | `DataGap.kind`, `interval`, `records_missing` (nullable), `device_duration_ms`, `detail` | `data_gap` | read | - | - | gaps drawn as gaps on every time axis | S13, S15 | SESSION_START counters (exist) | GW | gap tests (done, host) |
 | last synchronisation time | P4 · BE · FE | `get_sync_status` | `last_admitted_at`; frontend's own last sync time | `sync_changed` | read | - | - | shown when offline | S18 | none | GW, FE | - |
 | stale-data semantics | P4 · BE | all live views | `Freshness` | `freshness_changed` | read | - | - | defined in backend-data-contracts.md section 6 | S20 | none | APP | - |
 | offline cache contract | FE | - | `record_key`, `change_cursor`, `session_id` | - | - | - | - | offline-synchronization-architecture.md section 5 | S18 | none | FE | cache invalidation on deletion (test) |
@@ -179,8 +180,8 @@ preferences do not change it.
 
 | class | features | which |
 |---|---|---|
-| P4 contract exists | 65 | all of 2.1-2.9 except the offline cache contract, history recovery, display units and goals; plus four product-experience rows (trends, sync status, guided onboarding, explanations). **A designed contract only: of the 65, the local identity lifecycle (authentication, 20 Dec 2026) and the device onboarding, management, health and live-snapshot rows (21 Dec 2026, over a simulated transport) are served, and none is physically verified** |
-| needs backend implementation (BE) | 63 | every feature that calls an operation: **served are `/health/*`, the authentication operations and the thirteen device and live-snapshot operations; the other 29 are planned** |
+| P4 contract exists | 65 | all of 2.1-2.9 except the offline cache contract, history recovery, display units and goals; plus four product-experience rows (trends, sync status, guided onboarding, explanations). **A designed contract only: of the 65, the local identity lifecycle (authentication, 20 Dec 2026) the device onboarding, management, health and live-snapshot rows (21 Dec 2026, over a simulated transport) and the session, history, gap and annotation operations (23 Dec 2026, synthetic data) are served, and none is physically verified** |
+| needs backend implementation (BE) | 63 | every feature that calls an operation: **served are `/health/*`, the authentication operations, the thirteen device and live-snapshot operations and the eight session operations; the other 21 are planned** |
 | frontend-only (FE alone) | 7 | offline cache contract, user-defined goals, glanceable, responsive, accessible, explicit offline, premium visual |
 | frontend work as part of a mixed class | 6 | pairing guidance, plain-language explanations, recovery guidance, last sync time, display units, guided onboarding |
 | needs physical verification (PV) | 7 | discovery, pairing guidance, reconnection, battery information, signal-quality indicators, battery notifications, wearable alert behaviour |
@@ -280,6 +281,7 @@ The gate tests use the same building blocks.
 | example request and response payloads | **available** (synthetic) | `contracts/examples/rest/`, index `contracts/examples/index.json` |
 | example real-time payloads | **available** (synthetic) | `contracts/examples/realtime/` |
 | device and live-snapshot instructions | **available** (implemented 21 Dec 2026) | [frontend-device-integration.md](frontend-device-integration.md) |
+| session history and annotation instructions | **available** (implemented 23 Dec 2026) | [frontend-session-integration.md](frontend-session-integration.md) |
 | authentication instructions | **available** (implemented 20 Dec 2026) | [frontend-authentication-integration.md](frontend-authentication-integration.md); [application-api-contract.md](application-api-contract.md) section 1.1 |
 | error-code catalogue | **available** | `contracts/catalogue/error-codes.json` |
 | frontend state-mapping guide | **available** | section 3 |

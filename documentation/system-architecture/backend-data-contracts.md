@@ -37,12 +37,12 @@
 | connection state | `ConnectionState`, `CompatibilityReport` | `sessions.py` | implemented |
 | firmware and protocol versions | `DeviceInfo` (`fw_*`, `protocol_*`, `source_digest32`) | `identity.py` | implemented |
 | boot identity | `DeviceInfo.boot_id`, `RecordProvenance.boot_id`, `BootTransition` | `identity.py`, `sessions.py` | implemented |
-| recording session identity | `RecordingSession` (one device boot) | `application.py` | planned API model |
+| recording session identity | `RecordingSession` (one device boot) | `application.py` | implemented (served 23 Dec 2026) |
 | physiological telemetry and inference | `InferenceWindow` (+ `InferenceWindowRecord`) | `telemetry.py`, `records.py` | implemented |
 | signal-quality state | `InferenceWindow.signal`, `.inference.reasons`; `DeviceStatus.sensors` | `telemetry.py`, `device_status.py` | implemented |
 | calibration state | `InferenceWindow.calibration`; `DeviceStatus.calibration`; calibration events | `telemetry.py`, `device_status.py`, `events.py` | implemented |
 | reliability events | `DeviceEvent` (8 payload kinds) | `events.py` | implemented |
-| user-generated events | `ButtonMarker` (device button); `UserAnnotation` (application) | `events.py` | implemented / planned API |
+| user-generated events | `ButtonMarker` (device button); `UserAnnotation` (application) | `events.py` | implemented (annotations served 23 Dec 2026) |
 | alert state | `InferenceWindow.alert`, `DeviceStatus.alert`, `AlertStateChanged`, `AlertEpisode` | several | implemented / planned |
 | battery and power | `DeviceStatus.hardware.power`; `DeviceHealth.battery_mv_uncalibrated` | `device_status.py`, `application.py` | implemented / planned |
 | synchronisation state | `SyncState`, `SyncCursor` | `application.py`, `sessions.py` | planned API model |
@@ -166,6 +166,11 @@ not a measured vibration.
 Every event has `event_seq` (u32 per boot) and `occurred` (`TimeEstimate`, section 5). Unknown event kinds are
 refused, not mapped. `UserAnnotation` (`note`, `activity`, `context`; text ≤ 500) is application data entered by
 the user. It is never a device record and never changes a device record.
+Served since 23 Dec 2026. `AnnotationCreate` (`contracts/session_models.py`) carries only `occurred_at` (null allowed),
+`category` and `text`: 1 to 500 code points, not blank, no control character except tab and line breaks, stored exactly
+as sent. `annotation_id` and `created_at` are assigned by the gateway. `created_at` is when the gateway stored it;
+`occurred_at` is what the user stated. A session holds at most 1 000 annotations, and all annotations share a storage
+allocation of 64 MiB ([application-api-contract.md](application-api-contract.md) section 1.3).
 
 ### 3.5 `RecordProvenance` (attached to every admitted record)
 
@@ -215,8 +220,8 @@ counts from an expected total.
 
 ### 3.7 Application models (planned API; summary)
 
-`DeviceHealth` and `LiveSnapshot` are served since 21 Dec 2026 (application-api-contract.md section 1.2); the other
-models are planned.
+`DeviceHealth` and `LiveSnapshot` are served since 21 Dec 2026 (application-api-contract.md section 1.2),
+`RecordingSession` with `Coverage` and `WindowCounts` since 23 Dec 2026 (section 1.3); the other models are planned.
 
 | model | key fields and rules |
 |---|---|

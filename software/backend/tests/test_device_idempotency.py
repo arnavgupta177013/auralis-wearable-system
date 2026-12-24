@@ -192,16 +192,16 @@ def test_the_record_and_the_effect_commit_together(tmp_path, transport, monkeypa
         s = enrol(c, scopes=ALL)
         devices = c.app.state.runtime.devices  # type: ignore[attr-defined]
         body = {"candidate_id": scan(c, s)[0]["candidate_id"]}
-        real = devices.repo._idempotency
+        real = devices.repo.record_idempotency
 
         def broken(*a: Any, **k: Any) -> None:
             raise OSError("disk I/O error")
 
-        monkeypatch.setattr(devices.repo, "_idempotency", broken)
+        monkeypatch.setattr(devices.repo, "record_idempotency", broken)
         r = c.post("/api/v1/devices", json=body, headers=headers(s, KEY))
         assert (r.status_code, code(r)) == (503, "service_unavailable")
         assert c.get("/api/v1/devices", headers=bearer(s)).json()["items"] == []
-        monkeypatch.setattr(devices.repo, "_idempotency", real)
+        monkeypatch.setattr(devices.repo, "record_idempotency", real)
         assert c.post("/api/v1/devices", json=body, headers=headers(s, KEY)).status_code == 201
         assert len(c.get("/api/v1/devices", headers=bearer(s)).json()["items"]) == 1
 

@@ -216,7 +216,7 @@ def response_body(
 
 # ------------------------------------------------------------------------------------------- patched golden bodies
 #: Byte offsets in the INFERENCE body (decode_inference).
-INF_TM_SEQ, INF_WINDOW_INDEX, INF_WINDOW_END, INF_THRESHOLD = 0, 4, 8, 28
+INF_TM_SEQ, INF_WINDOW_INDEX, INF_WINDOW_END, INF_STATE_CODE, INF_THRESHOLD = 0, 4, 8, 14, 28
 
 
 def inference_body(*, seq: int, window_end_ms: int | None = None, threshold: float = OP1_THRESHOLD) -> bytes:
@@ -231,9 +231,14 @@ def inference_body(*, seq: int, window_end_ms: int | None = None, threshold: flo
     return bytes(b)
 
 
-def withheld_body(*, seq: int) -> bytes:
+def withheld_body(*, seq: int, window_end_ms: int | None = None, not_ready: bool = False) -> bytes:
+    """The golden withheld window with a new sequence number; ``not_ready`` changes only its state code."""
     b = bytearray(golden_body("inference_withheld"))
     struct.pack_into("<I", b, INF_TM_SEQ, seq)
+    if window_end_ms is not None:
+        struct.pack_into("<I", b, INF_WINDOW_END, window_end_ms)
+    if not_ready:
+        b[INF_STATE_CODE] = P.INF_STATE.index("not_ready")
     struct.pack_into("<f", b, INF_THRESHOLD, OP1_THRESHOLD)
     return bytes(b)
 

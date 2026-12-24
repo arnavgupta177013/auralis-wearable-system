@@ -1,9 +1,9 @@
-"""Opaque page cursors of ``list_devices`` (the sync feed's mechanism: base64url, HMAC with the key ring's cursor
-key, bound to its scope and the store's cursor epoch).
+"""Opaque page cursors of ``list_devices`` and, through ``encode_position``, of the session lists (the sync feed's
+mechanism: base64url, HMAC with the key ring's cursor key, bound to its scope and the store's cursor epoch).
 
 Layout::
 
-    version u8 | epoch u32 | expires_at u64 (unix s) | registered_us i64 | row id u64
+    version u8 | epoch u32 | expires_at u64 (unix s) | order key i64 (registered_us) | row id u64
     | scope digest 16 bytes | HMAC-SHA256 (cursor key), first 16 bytes
 
 * **Tamper-evident and scoped.** A changed cursor, or one used by another client or with other resource access,
@@ -57,20 +57,23 @@ def _text(us: int) -> str:
 
 
 def encode(key: bytes, epoch: int, position: SortKey, scope: bytes, now: datetime) -> str:
+    return encode_position(key, epoch, (_us(position.registered_at), position.pk), scope, now)
+
+
+def decode(key: bytes, epoch: int, cursor: str, scope: bytes, now: datetime) -> SortKey:
+    registered_us, pk = decode_position(key, epoch, cursor, scope, now)
+    return SortKey(_text(registered_us), pk)
+
+
+def encode_position(key: bytes, epoch: int, position: tuple[int, int], scope: bytes, now: datetime) -> str:
+    """A cursor of any keyset of (signed 64-bit key, row id); ``scope`` must name the list it belongs to."""
     expires = int((now + CURSOR_LIFETIME - _EPOCH).total_seconds())
-    body = _BODY.pack(
-        CURSOR_VERSION,
-        epoch,
-        expires,
-        _us(position.registered_at),
-        position.pk,
-        scope,
-    )
+    body = _BODY.pack(CURSOR_VERSION, epoch, expires, *position, scope)
     mac = hmac.new(key, body, hashlib.sha256).digest()[:_MAC_BYTES]
     return base64.urlsafe_b64encode(body + mac).rstrip(b"=").decode("ascii")
 
 
-def decode(key: bytes, epoch: int, cursor: str, scope: bytes, now: datetime) -> SortKey:
+def decode_position(key: bytes, epoch: int, cursor: str, scope: bytes, now: datetime) -> tuple[int, int]:
     try:
         raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
     except (binascii.Error, ValueError):
@@ -80,9 +83,9 @@ def decode(key: bytes, epoch: int, cursor: str, scope: bytes, now: datetime) -> 
     body, mac = raw[: _BODY.size], raw[_BODY.size :]
     if not hmac.compare_digest(mac, hmac.new(key, body, hashlib.sha256).digest()[:_MAC_BYTES]):
         raise DeviceCursorError("cursor_invalid")
-    version, cur_epoch, expires, registered_us, pk, cur_scope = _BODY.unpack(body)
+    version, cur_epoch, expires, major, pk, cur_scope = _BODY.unpack(body)
     if version != CURSOR_VERSION or not hmac.compare_digest(cur_scope, scope):
         raise DeviceCursorError("cursor_invalid")
     if cur_epoch != epoch or (now - _EPOCH).total_seconds() >= expires:
         raise DeviceCursorError("cursor_expired")
-    return SortKey(_text(registered_us), pk)
+    return major, pk

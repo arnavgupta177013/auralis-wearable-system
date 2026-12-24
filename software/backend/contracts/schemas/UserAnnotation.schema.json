@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "Planned application-level annotation entered by the user (application-api-contract.md). Not a label used\nby the device or the model; never a diagnosis.",
+  "description": "Application-level annotation entered by the user (application-api-contract.md). Not a label used\nby the device or the model; never a diagnosis.",
   "properties": {
     "annotation_id": {
       "pattern": "^ann_[0-9a-z]{20,40}$",

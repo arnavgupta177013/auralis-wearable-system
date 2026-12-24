@@ -93,7 +93,7 @@ def serve(settings: Settings) -> int:
         sys.stdout.write(message)
         sys.stdout.flush()
 
-    app = create_app(settings, enrolment_console=show_on_console)
+    app = create_app(settings, enrolment_console=show_on_console, dedicated_process=True)
     config = uvicorn.Config(
         app,
         host=settings.bind_host,
