@@ -98,6 +98,41 @@ const BOOTSTRAP = { "X-Auralis-Request": "1", "Content-Type": "application/json"
 `X-Auralis-Request: 1` is the CSRF protection: a cross-site form cannot send it, and its presence makes the browser
 send a CORS pre-flight. Send `Content-Type: application/json` with every body (415 otherwise).
 
+**Query parameters are strict** (every operation, since 24 Dec 2026). Send only the parameters an operation lists, each
+once, with the published name (`limit`, not `Limit` or `page_size`). Anything else answers `422
+request_validation_failed` and has no effect; before, the authentication and device operations ignored it. Valid requests
+are unchanged. The usual causes in a frontend are a cache-busting parameter (`?_=1735…`), a shared helper that adds
+common parameters to every call, and an optional value sent as the text `undefined` or `null`:
+
+```ts
+// Leaves out what is not set. A list is never expected: no operation takes a parameter twice.
+function query(params: Record<string, string | number | null | undefined>): string {
+  const q = new URLSearchParams();
+  for (const [name, value] of Object.entries(params)) if (value != null && value !== "") q.set(name, String(value));
+  const text = q.toString();
+  return text ? `?${text}` : "";
+}
+api("/api/v1/devices" + query({ limit: 20, cursor: next })); // `next` null on the first page: no `cursor` at all
+```
+
+| request | answer |
+|---|---|
+| `GET /api/v1/devices?limit=20` | 200 |
+| `GET /api/v1/devices?limit=20&cursor=<page.next_cursor>` | 200 |
+| `GET /api/v1/devices?limit=20&limit=20` | 422, issue `repeated_parameter` |
+| `GET /api/v1/devices?page_size=20` | 422, issue `extra_forbidden` |
+| `GET /api/v1/devices?cursor=undefined` | 422, `location` `["query", "cursor"]` |
+| `GET /api/v1/identity?_=1735034400` | 422, issue `extra_forbidden` |
+| `POST /api/v1/auth/session/refresh?_=1735034400` | 422; the refresh cookie is not rotated and stays valid |
+
+There is no need for cache busting: every response carries `Cache-Control: no-store`. The error does not say which name
+was wrong (it is your input); compare the request with the operation's list in the contract.
+
+**Aborting a request** (`AbortController`) ends your wait, not necessarily the work: a database read that has begun runs to
+its end in the backend, and a write that was submitted may be stored. An aborted read needs nothing. After an aborted
+write you do not know the outcome: read the state again, or repeat the request with the **same** `Idempotency-Key` where
+the operation takes one. Aborting never starts or repeats a write.
+
 **Never** put a credential in `localStorage`, `sessionStorage`, IndexedDB, a cookie of your own, a URL, a log line,
 an analytics event or an error report. A page reload loses the access credential by design; the page refreshes
 instead (section 4).
@@ -199,6 +234,7 @@ The session itself ends after 7 days without a refresh, and after 30 days in any
 | 403 | `forbidden` | the client's scopes do not grant the operation, or the request's origin or headers are refused | do not retry and do not refresh; hide or disable the feature for this client |
 | 404 | `not_found` | with a valid credential: no such resource, or a planned operation not served yet | show "not available in this version" for planned features |
 | 409 | `conflict` | client limit on enrolment | ask an administrator to revoke a client |
+| 422 | `request_validation_failed` | a field, a value or a query parameter is not valid (section 3); nothing happened | fix the request (a programming error); do not refresh or retry |
 | 415 | `unsupported_media_type` | missing `Content-Type: application/json` | fix the request (a programming error) |
 | 429 | `rate_limited` | too many requests, too many failed credentials, or too many outstanding codes or tickets | wait the `Retry-After` seconds; never retry in a loop |
 | 503 | `service_unavailable` | authentication is temporarily unavailable | keep the session, show "temporarily unavailable", retry after `Retry-After` |
@@ -250,6 +286,7 @@ const ws = new WebSocket(`ws://127.0.0.1:8765/api/v1/ws?ticket=${encodeURICompon
 - [ ] `credentials: "include"` on every request to the backend
 - [ ] `X-Auralis-Request: 1` on enrolment, refresh and logout; `Content-Type: application/json` with every body
 - [ ] access credential in memory only; nothing in web storage, URLs or logs
+- [ ] only listed query parameters, each once; unset ones left out, never `undefined` or `null` as text
 - [ ] one refresh at a time (Web Locks); share the result and the end of the session with `BroadcastChannel`
 - [ ] refresh before expiry and once after a 401; never in a loop
 - [ ] 401 → refresh → enrolment; 403 → hide, never refresh; 429 / 503 → keep the session, wait `Retry-After`

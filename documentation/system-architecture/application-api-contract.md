@@ -171,13 +171,16 @@ and only the re-registration clears it. Supplying it in `register_device` or `up
 connection refusal above is enforced independently of it, and it never implies verified pairing, an authenticated
 device or completed compatibility.
 
-**Cancellation and shutdown.** A store write, once submitted to the single writer, is owned to its end: a cancelled
+**Cancellation and shutdown.** A database read cannot be stopped once its worker thread runs. A cancelled request ends at
+once; the read it submitted is accounted for until its worker has ended, and a read that has not started never runs. A
+store write, once submitted to the single writer, is owned to its end: a cancelled
 request still waits for it (it may commit) before the cancellation propagates, so the request's locks and in-flight
 accounting cover it and no concurrent request acts on state it is about to change. Authorisation is decided at
 admission: a request already admitted completes if its credential is revoked meanwhile; later requests are refused.
-At shutdown new operations answer 503, running ones are drained within the shutdown timeout, and the gateway admits
-no device once its stop has begun; anything that did not end by itself (an operation, a write, a worker that had to
-be cancelled) is reported as unfinished, never as a clean stop.
+At shutdown new operations, those that only read included, answer 503, running ones are drained within the shutdown
+timeout, and the gateway admits no device once its stop has begun; anything that did not end by itself (an operation, a
+write, a read whose request is gone, a worker that had to be cancelled) is reported as unfinished, never as a clean
+stop.
 
 **Connection requests** respect the gateway: a link being managed answers `accepted: false` (`busy`, or
 `reconnect_scheduled` while the reconnect policy runs); a manual request within 5 s of the previous one answers
@@ -295,12 +298,7 @@ a session whose start sorts before it) is not returned by that traversal, and on
 after its deletion.
 
 **Query parameters.** Unknown and repeated parameters are refused with 422, so a misspelt filter never returns more than
-was asked for. The operations served before do not refuse them yet: all thirteen device operations of section 1.2 and
-all eight authentication operations of section 1.1 ignore an unknown parameter (checked 23 Dec 2026), which differs from
-section 2. Only `list_devices` has query parameters, so only there can a misspelt one change an answer: a misspelt
-`cursor` returns the first page again, a misspelt `limit` the default page size. Follow-up: apply the check of
-`api/sessions.py` to these operations in a change of its own, announced to clients, because it turns requests that
-succeed today into 422.
+was asked for. Since 24 Dec 2026 this holds for every served operation (section 2.2).
 
 **Limits on annotations.** All are checked in the writer before the commit, so concurrent requests cannot pass them, and
 they survive a restart and a restore. A replay of a stored annotation is answered even when a limit is reached.
@@ -336,7 +334,7 @@ The frontend procedure is in [frontend-session-integration.md](frontend-session-
 | media type | `application/json; charset=utf-8`; export content `application/x-ndjson` or `text/csv` |
 | time | RFC 3339 UTC with `Z` (pattern published in every schema). Device times are device-monotonic milliseconds, and device event times are `TimeEstimate` intervals ([backend-data-contracts.md](backend-data-contracts.md) section 5) |
 | pagination | cursor-based: `cursor` (opaque, 16-128 chars), `limit` 1-500 (default 50 for devices and sessions, 200 for records); response `Page[T]` with `items`, `next_cursor` (null at the end). Order is fixed per collection (records by device sequence, sessions by start, newest first) |
-| filtering | only the listed query parameters (`device_id`, `origin`, `state`, `started_after`, `started_before`, `from`, `to`, `kind`, `unacknowledged`, `bucket`); unknown parameters are refused (implemented for the session operations of section 1.3; the device operations of section 1.2 ignore them, a known deviation) |
+| filtering | only the listed query parameters (`device_id`, `origin`, `state`, `started_after`, `started_before`, `from`, `to`, `kind`, `unacknowledged`, `bucket`); unknown and repeated parameters are refused (every served operation, section 2.2) |
 | origin | `origin` omitted means `device_live` only (stated in the parameter description); simulated and synthetic data appear only when requested by name |
 | request size | 64 KiB per body (setting `max_request_body_bytes`), 413 `payload_too_large` |
 | idempotency | `GET`, `PUT` and `DELETE` are idempotent by method. A state-changing `POST` accepts `Idempotency-Key` (16-64 chars): a replay within 24 h answers the first request's status with the resource's current representation, after the same access checks (no response body is stored); the same key with a different request is 422 `idempotency_key_reused`. `request_connection`, `create_realtime_ticket` and `start_simulator_run` are not idempotent by design (`x-idempotent: false`) |
@@ -390,6 +388,45 @@ tells the client whether retrying the same request can succeed.
 | `annotation_storage_limit_reached` | 409 | no | yes |
 | `subscription_limit_reached` | 429 | no | planned |
 | `service_unavailable` | 503 | yes | yes |
+
+### 2.2 Query parameters
+
+Every served operation accepts exactly the query parameters its contract lists. Seven of the 29 have any:
+
+| operation | parameters |
+|---|---|
+| `list_devices`, `list_session_status`, `list_session_gaps`, `list_session_annotations` | `cursor`, `limit` |
+| `list_sessions` | `device_id`, `started_after`, `started_before`, `origin`, `cursor`, `limit` |
+| `list_session_inferences` | `state`, `cursor`, `limit` |
+| `list_session_events` | `kind`, `cursor`, `limit` |
+| the other 22 | none |
+
+- A parameter that is not listed, or a listed one given more than once (with the same value too), answers 422
+  `request_validation_failed` and nothing happens. Names are case-sensitive; an encoded name is the name it decodes to;
+  an empty value is a value. An empty query (`?`) is no query.
+- `details` has one entry per kind of problem, with `location` `["query"]` and `issue` `extra_forbidden` or
+  `repeated_parameter`. It does not repeat the name or the value, because both are the client's input. An invalid
+  **value** of a listed parameter is reported as before, with the parameter's published name in `location`.
+- The query is decided after everything that decides whether the caller may use the operation, and before everything the
+  operation does:
+
+| order | bearer operations (25) | the four operations without a bearer credential |
+|---|---|---|
+| 1 | requests in progress (503), credential (401, 429, 503) | requests in progress (503) |
+| 2 | body that is not JSON (422 `json_invalid`) | body that is not JSON (422 `json_invalid`) |
+| 3 | scope (403), rate limit (429) | `Origin`, `Sec-Fetch-Site`, `X-Auralis-Request` (403), media type (415) |
+| 4 | **unknown and repeated query parameters (422)** | **unknown and repeated query parameters (422)** |
+| 5 | path, values of the query, headers and fields of the body (422) | fields of the body (422) |
+| 6 | the operation: access to the device or session, idempotency, effect | rate limit (429), then the operation |
+
+An invalid query of a bearer operation spends one token of its rate limit, like any admitted request. The four other
+operations take theirs only for a request that is valid, so an invalid query spends nothing there, exactly like an
+invalid body.
+
+**Compatibility.** The refusal was part of these conventions from the start; until 24 Dec 2026 the eight authentication
+and the thirteen device operations did not apply it and ignored such parameters. The change removes that deviation; it
+adds no rule, and 422 was already a documented answer of every operation. A client that sends only listed parameters,
+each once, sees no difference. The health endpoints are not application operations and ignore a query, as before.
 
 ## 3. Resource design (refined from the preliminary list)
 

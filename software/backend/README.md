@@ -39,7 +39,7 @@ answer, but a scan or a connection request is refused with `409 conflict`. No pa
 | offline and sync | [offline-synchronization-architecture.md](../../documentation/system-architecture/offline-synchronization-architecture.md) |
 | frontend integration | [frontend-api-integration-matrix.md](../../documentation/system-architecture/frontend-api-integration-matrix.md), [frontend-authentication-integration.md](../../documentation/system-architecture/frontend-authentication-integration.md), [frontend-device-integration.md](../../documentation/system-architecture/frontend-device-integration.md), [frontend-session-integration.md](../../documentation/system-architecture/frontend-session-integration.md) |
 | security | [backend-security-threat-model.md](../../documentation/system-architecture/backend-security-threat-model.md) |
-| verification | [backend-verification-strategy.md](../../documentation/system-architecture/backend-verification-strategy.md), test records: [foundation](../../documentation/system-architecture/test-evidence/backend-foundation-test-record.md), [gateway and persistence](../../documentation/system-architecture/test-evidence/gateway-persistence-test-record.md), [authentication and authorisation](../../documentation/system-architecture/test-evidence/authentication-authorization-test-record.md), [device management and live telemetry](../../documentation/system-architecture/test-evidence/device-management-telemetry-api-test-record.md), [session history and annotations](../../documentation/system-architecture/test-evidence/session-history-annotations-api-test-record.md) |
+| verification | [backend-verification-strategy.md](../../documentation/system-architecture/backend-verification-strategy.md), test records: [foundation](../../documentation/system-architecture/test-evidence/backend-foundation-test-record.md), [gateway and persistence](../../documentation/system-architecture/test-evidence/gateway-persistence-test-record.md), [authentication and authorisation](../../documentation/system-architecture/test-evidence/authentication-authorization-test-record.md), [device management and live telemetry](../../documentation/system-architecture/test-evidence/device-management-telemetry-api-test-record.md), [session history and annotations](../../documentation/system-architecture/test-evidence/session-history-annotations-api-test-record.md), [query validation and device reads](../../documentation/system-architecture/test-evidence/api-consistency-device-reader-lifecycle-test-record.md) |
 
 ## Environment
 
@@ -315,6 +315,14 @@ The files in `contracts\` are generated:
   one data file per process, which `coverage combine` merges before the report.
 - **Network access.** pip-audit queries a public vulnerability database. It is the only verification step that
   needs the network.
+
+## Query parameters and cancelled requests
+
+Every `/api/v1` operation refuses a query parameter it does not declare, and one given twice, with 422 before it does
+anything. The declared names are read from the route; a route without the check (`KnownParameters`, last of its
+dependencies) does not start. A cancelled request ends at once, but a database read that has begun runs to its end: the
+device and session services account for it, and a shutdown that could not wait for it names it (`device_reads`,
+`session_reads`) and exits with 1.
 
 ## Safety boundaries
 

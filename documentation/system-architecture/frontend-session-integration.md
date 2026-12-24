@@ -48,7 +48,8 @@ encrypted store is open; read it at start-up instead of hard-coding what exists.
 | `state` | inferences | `valid`, `withheld`, `not_ready` | all |
 | `kind` | events | an event payload kind, for example `button` or `alert_state` | all |
 
-A misspelt parameter, or one given twice, answers `422`: a filter is never silently ignored. An event `kind` that no
+A misspelt parameter, or one given twice, answers `422`: a filter is never silently ignored. This is the rule of every
+operation, not only of these (authentication guide, section 3, with a helper that leaves out what is not set). An event `kind` that no
 event has yields an empty page.
 
 ## 2. What a session is
