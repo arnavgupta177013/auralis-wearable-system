@@ -84,6 +84,69 @@
         "title": "ActuatorFaultRaised",
         "type": "object"
       },
+      "AlertEpisode": {
+        "additionalProperties": false,
+        "description": "A run of consecutive valid windows whose smoothed (4-of-5) Model D alert was positive.",
+        "properties": {
+          "first_device_seq": {
+            "minimum": 0.0,
+            "title": "First Device Seq",
+            "type": "integer"
+          },
+          "interpretation": {
+            "const": "pattern_resembling_laboratory_stressor_response",
+            "default": "pattern_resembling_laboratory_stressor_response",
+            "title": "Interpretation",
+            "type": "string"
+          },
+          "interrupted_by": {
+            "description": "What directly follows the last window: none, a negative smoothed alert (the end was observed); withheld_window or not_ready, a window without a decision; data_gap, a window that was never received; session_end, nothing yet.",
+            "enum": [
+              "none",
+              "withheld_window",
+              "not_ready",
+              "data_gap",
+              "session_end"
+            ],
+            "title": "Interrupted By",
+            "type": "string"
+          },
+          "interval": {
+            "$ref": "#/components/schemas/TimeEstimate"
+          },
+          "kind": {
+            "const": "smoothed_model_alert",
+            "default": "smoothed_model_alert",
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_device_seq": {
+            "minimum": 0.0,
+            "title": "Last Device Seq",
+            "type": "integer"
+          },
+          "session_id": {
+            "pattern": "^ses_[0-9a-z]{20,40}$",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "windows": {
+            "minimum": 1.0,
+            "title": "Windows",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "session_id",
+          "first_device_seq",
+          "last_device_seq",
+          "windows",
+          "interval",
+          "interrupted_by"
+        ],
+        "title": "AlertEpisode",
+        "type": "object"
+      },
       "AlertManager": {
         "additionalProperties": false,
         "properties": {
@@ -2211,7 +2274,8 @@
           "subscription_limit_reached",
           "service_unavailable",
           "annotation_session_limit_reached",
-          "annotation_storage_limit_reached"
+          "annotation_storage_limit_reached",
+          "analytics_episode_limit_reached"
         ],
         "title": "ErrorCode",
         "type": "string"
@@ -3206,7 +3270,7 @@
         "additionalProperties": false,
         "properties": {
           "application_api": {
-            "description": "``partial``: authentication, identity, real-time ticket, device management, live snapshot, session history and annotation operations are served; analytics, alert, export and deletion operations are not. ``not_available`` is no longer emitted (kept so that earlier clients still validate).",
+            "description": "``partial``: authentication, identity, real-time ticket, device management, live snapshot, session history, annotation, session analytics and trend operations are served (the last two only with the user's consent to analytics); alert, export and deletion operations are not. ``not_available`` is no longer emitted (kept so that earlier clients still validate).",
             "enum": [
               "not_available",
               "partial"
@@ -3889,6 +3953,89 @@
         "title": "Sensors",
         "type": "object"
       },
+      "SessionAnalytics": {
+        "additionalProperties": false,
+        "description": "Coverage-aware summary of one recording session. Every share names its denominator.",
+        "properties": {
+          "alert_episodes": {
+            "items": {
+              "$ref": "#/components/schemas/AlertEpisode"
+            },
+            "title": "Alert Episodes",
+            "type": "array"
+          },
+          "calibration_outcomes": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Calibration events in the session by outcome.",
+            "title": "Calibration Outcomes",
+            "type": "object"
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/Coverage"
+          },
+          "gaps": {
+            "minimum": 0.0,
+            "title": "Gaps",
+            "type": "integer"
+          },
+          "limitations": {
+            "description": "Plain-language limitations shown with the summary (model scope, coverage, verification).",
+            "items": {
+              "type": "string"
+            },
+            "title": "Limitations",
+            "type": "array"
+          },
+          "positive_fraction_of_valid": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "positive_smoothed_windows / valid windows; null when no window was valid.",
+            "title": "Positive Fraction Of Valid"
+          },
+          "positive_smoothed_windows": {
+            "description": "Valid windows with smoothed_alert true.",
+            "minimum": 0.0,
+            "title": "Positive Smoothed Windows",
+            "type": "integer"
+          },
+          "session_id": {
+            "pattern": "^ses_[0-9a-z]{20,40}$",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "withheld_reasons": {
+            "description": "Why windows were withheld, most frequent first.",
+            "items": {
+              "$ref": "#/components/schemas/WithheldReasonCount"
+            },
+            "title": "Withheld Reasons",
+            "type": "array"
+          }
+        },
+        "required": [
+          "session_id",
+          "coverage",
+          "positive_smoothed_windows",
+          "positive_fraction_of_valid",
+          "alert_episodes",
+          "withheld_reasons",
+          "calibration_outcomes",
+          "gaps",
+          "limitations"
+        ],
+        "title": "SessionAnalytics",
+        "type": "object"
+      },
       "SignalQuality": {
         "additionalProperties": false,
         "properties": {
@@ -4013,6 +4160,54 @@
           "method"
         ],
         "title": "TimeEstimate",
+        "type": "object"
+      },
+      "TrendBucket": {
+        "additionalProperties": false,
+        "description": "One time bucket of a trend. Buckets without valid windows have null shares, never zero.",
+        "properties": {
+          "end": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "End",
+            "type": "string"
+          },
+          "positive_fraction_of_valid": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Positive Fraction Of Valid"
+          },
+          "positive_smoothed_windows": {
+            "minimum": 0.0,
+            "title": "Positive Smoothed Windows",
+            "type": "integer"
+          },
+          "start": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Start",
+            "type": "string"
+          },
+          "windows": {
+            "$ref": "#/components/schemas/WindowCounts"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "windows",
+          "positive_smoothed_windows",
+          "positive_fraction_of_valid"
+        ],
+        "title": "TrendBucket",
         "type": "object"
       },
       "UserAnnotation": {
@@ -4304,6 +4499,27 @@
         ],
         "title": "WindowHealth",
         "type": "object"
+      },
+      "WithheldReasonCount": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "description": "A telemetry v1 reason name (reasons of the INFERENCE record).",
+            "title": "Reason",
+            "type": "string"
+          },
+          "windows": {
+            "minimum": 1.0,
+            "title": "Windows",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reason",
+          "windows"
+        ],
+        "title": "WithheldReasonCount",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -4321,13 +4537,201 @@
     }
   },
   "info": {
-    "description": "The HTTP surface served by this release: liveness and readiness, local enrolment and session operations, the local identity and real-time tickets (ADR-B11), the supported-feature matrix, device discovery, registration, management and revocation, connection requests, and per-device health, capabilities, compatibility and live snapshot, recording sessions with their stored inference, status, event and gap records, and user annotations. Every operation under /api/ requires an access credential (localBearer) unless it is marked otherwise; the public bootstrap and refresh operations require an allowed Origin and X-Auralis-Request: 1 instead. Device and session operations also check the credential's device and data-origin access (an inaccessible device or session is answered as unknown). No analytics, alert, export or deletion operation is served; the rest of the application API is described in planned-v1.json.",
+    "description": "The HTTP surface served by this release: liveness and readiness, local enrolment and session operations, the local identity and real-time tickets (ADR-B11), the supported-feature matrix, device discovery, registration, management and revocation, connection requests, and per-device health, capabilities, compatibility and live snapshot, recording sessions with their stored inference, status, event and gap records, user annotations, session analytics and trends. Every operation under /api/ requires an access credential (localBearer) unless it is marked otherwise; the public bootstrap and refresh operations require an allowed Origin and X-Auralis-Request: 1 instead. Device and session operations also check the credential's device and data-origin access (an inaccessible device or session is answered as unknown). Session analytics and trends also need the local user's consent to analytics and answer 403 consent_required without it; no operation of this release records that consent. No alert, export or deletion operation is served; the rest of the application API is described in planned-v1.json.",
     "summary": "Local-first gateway for the AURALIS wearable (stress-pattern detection research prototype; not a medical device).",
     "title": "AURALIS backend gateway",
     "version": "0.1.0"
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/analytics/trends": {
+      "get": {
+        "description": "Windows by the UTC time at which the gateway received them, of one ``origin``: without it, records of a device's\nown acquisition (``device_live``). The first and the last bucket are cut at ``from`` and ``to``. Every bucket of the\nrange is returned: one without valid windows has a null share, never zero. A device or an origin the credential may\nnot access yields empty buckets, like an unknown device.",
+        "operationId": "get_trends",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "pattern": "^dev_[0-9a-z]{20,40}$",
+              "title": "Device Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Start of the range, included.",
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "description": "Start of the range, included.",
+              "format": "date-time",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+              "title": "From",
+              "type": "string"
+            }
+          },
+          {
+            "description": "End of the range, excluded; later than from.",
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "description": "End of the range, excluded; later than from.",
+              "format": "date-time",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+              "title": "To",
+              "type": "string"
+            }
+          },
+          {
+            "description": "UTC hours or days; at most 366 of them.",
+            "in": "query",
+            "name": "bucket",
+            "required": false,
+            "schema": {
+              "default": "day",
+              "description": "UTC hours or days; at most 366 of them.",
+              "enum": [
+                "hour",
+                "day"
+              ],
+              "title": "Bucket",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The records counted: those of this origin only. Origins are never added up.",
+            "in": "query",
+            "name": "origin",
+            "required": false,
+            "schema": {
+              "default": "device_live",
+              "description": "The records counted: those of this origin only. Origins are never added up.",
+              "enum": [
+                "device_live",
+                "device_synthetic",
+                "simulated"
+              ],
+              "title": "Origin",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TrendBucket"
+                  },
+                  "title": "Response Get Trends",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden, consent_required"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable (storage disabled, full or unavailable)"
+          }
+        },
+        "security": [
+          {
+            "localBearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Coverage-aware trend buckets (at most 366)",
+        "tags": [
+          "analytics"
+        ],
+        "x-authentication": "bearer",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "read",
+        "x-required-scope": "read"
+      }
+    },
     "/api/v1/auth/clients": {
       "get": {
         "description": "Requires admin. No credential or digest is returned.",
@@ -7472,6 +7876,153 @@
         "summary": "One recording session with its coverage",
         "tags": [
           "sessions"
+        ],
+        "x-authentication": "bearer",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "read",
+        "x-required-scope": "read"
+      }
+    },
+    "/api/v1/sessions/{session_id}/analytics": {
+      "get": {
+        "description": "Counts what the device decided; nothing is classified again. Shares are of valid windows and null without any.\nAn alert episode is a run of consecutive windows with a positive smoothed alert, never continued over a window that\nis withheld, not ready or missing. Every episode is returned: a session with more than 20000 of them (none of up to\n27 hours can have so many) is refused with 409 instead. Few summaries are computed at a time and the others wait;\nwhen too many wait, 503 with Retry-After. Show ``limitations`` with every summary.",
+        "operationId": "get_session_analytics",
+        "parameters": [
+          {
+            "description": "Recording session identifier.",
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "description": "Recording session identifier.",
+              "pattern": "^ses_[0-9a-z]{20,40}$",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionAnalytics"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden, consent_required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "session_not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "analytics_episode_limit_reached"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable (storage disabled, full or unavailable)"
+          }
+        },
+        "security": [
+          {
+            "localBearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Coverage-aware session summary with denominators, alert episodes and limitations",
+        "tags": [
+          "analytics"
         ],
         "x-authentication": "bearer",
         "x-implementation-status": "implemented",

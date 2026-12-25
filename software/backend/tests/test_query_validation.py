@@ -186,14 +186,14 @@ def test_invalid_session_filters_are_reported_as_before(tmp_path, query, paramet
 
 # -------------------------------------------------------------------------------------------- the contract
 def test_the_matrix_is_the_published_contract():
-    """29 operations, each with exactly the declared names, and 422 among its documented answers."""
+    """31 operations, each with exactly the declared names, and 422 among its documented answers."""
     published: dict[str, dict[str, Any]] = {
         op["operationId"]: op | {"at": (method.upper(), path)}
         for path, methods in json.loads(CONTRACT.read_text(encoding="utf-8"))["paths"].items()
         for method, op in methods.items()
         if path.startswith("/api/")
     }
-    assert len(published) == 29
+    assert len(published) == 31
     assert set(published) == set(SERVED)
     assert set(QUERY) <= set(SERVED)
     for name, op in published.items():
@@ -457,7 +457,7 @@ def test_aliases_and_declared_lists_are_honoured():
 def test_no_module_keeps_a_list_of_query_parameters_of_its_own():
     """The declared names come from the route. The routers contain the check only as the shared dependency."""
     package = Path(SEC.__file__).parent
-    for name in ("auth.py", "devices.py", "sessions.py"):
+    for name in ("auth.py", "devices.py", "sessions.py", "analytics.py"):
         text = (package / name).read_text(encoding="utf-8")
         assert "query_params" not in text, name
         handlers = [n for n in ast.parse(text).body if isinstance(n, ast.AsyncFunctionDef)]

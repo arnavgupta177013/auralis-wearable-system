@@ -53,6 +53,7 @@ class ErrorCode(StrEnum):
     SERVICE_UNAVAILABLE = "service_unavailable"
     ANNOTATION_SESSION_LIMIT_REACHED = "annotation_session_limit_reached"
     ANNOTATION_STORAGE_LIMIT_REACHED = "annotation_storage_limit_reached"
+    ANALYTICS_EPISODE_LIMIT_REACHED = "analytics_episode_limit_reached"
 
 
 #: Error codes this release can emit (asserted by the tests).
@@ -81,6 +82,9 @@ EMITTED_ERROR_CODES = frozenset(
         ErrorCode.DEVICE_REVOKED,
         # session history and annotations
         ErrorCode.SESSION_NOT_FOUND,
+        # analytics
+        ErrorCode.CONSENT_REQUIRED,
+        ErrorCode.ANALYTICS_EPISODE_LIMIT_REACHED,
         ErrorCode.ANNOTATION_SESSION_LIMIT_REACHED,
         ErrorCode.ANNOTATION_STORAGE_LIMIT_REACHED,
     }
@@ -144,8 +148,8 @@ class ReadinessResponse(ContractModel):
     )
     application_api: Literal["not_available", "partial"] = Field(
         description="``partial``: authentication, identity, real-time ticket, device management, live snapshot, "
-        "session history and annotation operations are served; analytics, alert, export and deletion operations are "
-        "not. "
+        "session history, annotation, session analytics and trend operations are served (the last two only with the "
+        "user's consent to analytics); alert, export and deletion operations are not. "
         "``not_available`` is no longer emitted (kept so that earlier clients still validate)."
     )
 

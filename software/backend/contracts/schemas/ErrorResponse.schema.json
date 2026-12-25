@@ -76,7 +76,8 @@
         "subscription_limit_reached",
         "service_unavailable",
         "annotation_session_limit_reached",
-        "annotation_storage_limit_reached"
+        "annotation_storage_limit_reached",
+        "analytics_episode_limit_reached"
       ],
       "title": "ErrorCode",
       "type": "string"

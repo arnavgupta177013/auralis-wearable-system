@@ -16,9 +16,11 @@
           "type": "string"
         },
         "interrupted_by": {
+          "description": "What directly follows the last window: none, a negative smoothed alert (the end was observed); withheld_window or not_ready, a window without a decision; data_gap, a window that was never received; session_end, nothing yet.",
           "enum": [
             "none",
             "withheld_window",
+            "not_ready",
             "data_gap",
             "session_end"
           ],

@@ -30,6 +30,8 @@ class DeploymentFacts:
     #: "none": no transport (the default deployment: physical BLE is not authorised); "simulated": a synthetic
     #: transport injected by the test or demonstration harness.
     transport: Literal["none", "simulated"]
+    #: Whether the local user's consent to analytics is established. No operation of this release records it.
+    analytics_consent: bool = False
 
 
 @dataclass(frozen=True)
@@ -52,10 +54,18 @@ _HISTORY: Final = (
     ("sessions.annotations", "Served: user notes on a session; they cannot be changed or deleted singly."),
 )
 
+#: Session analytics, served whenever the encrypted store is open and the local user has consented to them.
+_ANALYTICS: Final = (
+    ("analytics.session_summary", "Served: coverage-aware session summaries; model outputs, never a diagnosis."),
+    ("analytics.trends", "Served: coverage-aware hourly and daily trends of a device, one data origin at a time."),
+)
+NO_CONSENT: Final = (
+    "Served, but refused with consent_required: no consent to analytics is recorded, and consent management is not "
+    "served yet."
+)
+
 #: Operations not yet served, by feature (application-api-contract.md section 4).
 _PLANNED: Final = (
-    ("analytics.session_summary", "Coverage-aware session summaries (planned: get_session_analytics)."),
-    ("analytics.trends", "Coverage-aware trends (planned: get_trends)."),
     ("sync.changes", "Incremental change feed (planned: get_sync_changes; the internal feed exists)."),
     ("sync.status", "Synchronisation status of a device (planned: get_sync_status)."),
     ("realtime.stream", "WebSocket stream (planned; tickets are served, the stream is not)."),
@@ -135,6 +145,11 @@ def feature_matrix(facts: DeploymentFacts) -> list[Feature]:
     ]
     out += [
         Feature(name, registry[0], registry[1] if registry[0] != "available" else detail) for name, detail in _HISTORY
+    ]
+    analytics = registry if registry[0] != "available" or facts.analytics_consent else ("requires_backend", NO_CONSENT)
+    out += [
+        Feature(name, analytics[0], analytics[1] if analytics[0] != "available" else detail)
+        for name, detail in _ANALYTICS
     ]
     out += [Feature(name, "requires_backend", detail) for name, detail in _PLANNED]
     out += [Feature(name, status, detail) for name, status, detail in _HARDWARE]

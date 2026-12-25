@@ -94,10 +94,12 @@ flowchart LR
 | `security/keys.py` | key ring: DPAPI-protected 256-bit keys per purpose (`database`, `cursor`), rotation, fail-closed loading | Windows DPAPI (ctypes) |
 | `security/paths.py` | storage location checks: absolute, local, not a link or junction, not inside a source checkout | - |
 | `persistence/engine.py` | SQLCipher connections (raw key, encryption proof, pragmas) and SQLAlchemy engines | `sqlcipher3`, SQLAlchemy |
-| `persistence/schema.py`, `migrations/`, `migrate.py` | tables, constraints, indexes; static Alembic revisions (`0001_initial`, `0002_authentication`, `0003_device_management`, `0004_session_history`); forward-only upgrade | SQLAlchemy, Alembic |
+| `persistence/schema.py`, `migrations/`, `migrate.py` | tables, constraints, indexes; static Alembic revisions (`0001_initial`, `0002_authentication`, `0003_device_management`, `0004_session_history`, `0005_session_analytics`); forward-only upgrade | SQLAlchemy, Alembic |
 | `persistence/store.py`, `batches.py`, `identity.py`, `lock.py` | the store: fail-closed opening, atomic batches, record identity and conflicts, sessions and gaps, backups, rotation, retention, restore | engine, schema, security |
 | `ingestion/` | bounded queue, batching, single writer thread, retries, loss accounting, committed-record bus, counters | persistence |
 | `gateway/transport.py`, `gateway/bleak_adapter.py`, `gateway/service.py` | transport interface; bleak adapter (lazy import); device workers through `DeviceLink` into ingestion | ble, ingestion |
+| `analytics/` | session analytics and trends: `rules.py` (shares, episodes, buckets as functions of values), `consent.py` (who answers for the consent to analytics; without an authority, nobody has consented), `service.py` (the order of the decisions, one snapshot per answer through the session service) | sessions, persistence |
+| `persistence/analytics.py` | the queries of both, on the hour counts and two indexes; no table of answers | schema |
 | `sync/feed.py` | internal change-feed reader: signed, scoped, expiring cursors (no endpoint) | persistence |
 | `services/telemetry.py` | opens and closes store, writer and feed with the application; truthful readiness | persistence, ingestion, sync |
 
@@ -110,9 +112,9 @@ implemented ones, never the reverse.
 | module | milestone | purpose |
 |---|---|---|
 | `transport/simulated.py` | simulator and frontend handoff | deterministic scenarios ([frontend-api-integration-matrix.md](frontend-api-integration-matrix.md) section 4) |
-| `services/` (application) | application API and analytics | analytics, preferences, notifications, privacy |
+| `services/` (application) | application API | preferences, notifications, privacy with the consent record that analytics need |
 | physical transport authorisation | a later milestone with physical verification | `PHYSICAL_COLLECTION_AUTHORISED` is a code constant (`False`), not a setting |
-| analytics, synchronisation, export and deletion routes; `realtime/` | application API and analytics | serve the remaining published contracts |
+| synchronisation, consent, export and deletion routes; `realtime/` | application API | serve the remaining published contracts |
 | adversarial verification of `auth/` | security and adversarial verification | attack the implemented authentication ([backend-security-threat-model.md](backend-security-threat-model.md)) |
 
 ## 2. Request path (implemented)
@@ -155,7 +157,7 @@ is the client procedure; [application-api-contract.md](application-api-contract.
 | revocation not recorded | an administrative revocation whose transaction fails stays pending: it is applied again inside every later credential transaction (refresh, enrolment, logout, cleanup) until one commits, and only then counted as recorded; readiness `revocation_pending` (not ready); the anchor is put one revision ahead (`hold_ahead`) so that a restart revokes every client, and the next transaction raises the stored revision to it. A transaction acknowledges only the pending revocations it carried; while another is outstanding (it failed after that transaction began), the transaction first writes the anchor above its own commit, so recording one never removes the protection of another, also when the process ends right after the commit. Readiness states the protection the anchor actually gives. A failed logout, reuse check or expiry changes nothing and answers 503 |
 | restore and rollback | `storage-restore` revokes every client of the restored copy (`state_rollback`) and raises its revision in the transaction that prepares the copy, before the swap (telemetry untouched; the result reports `credential_clients_revoked`). A store revision older than the anchor revokes every client at start. A failed anchor write is retried with every later credential transaction (readiness `anchor_stale`, `auth-status` `anchor_behind`) |
 | lifecycle | `start` resets memory and begins a new run (epoch); `stop(timeout)` refuses new operations (`stopping`, 503), waits for the running ones up to the shutdown deadline, records pending revocations, retries the anchor, clears memory and returns what did not finish; an operation that outlives its run changes nothing. The application stops the supervisor's tasks, then device management (21 Dec 2026), then authentication, then telemetry, so the writer serves authentication until it has drained. One application object runs once; `serve` restarts by starting a new process |
-| authorisation | `OPERATION_POLICIES`: 50 operations (21 planned and 29 served since 23 Dec 2026; 29 and 21 on 21 Dec 2026; 42 and 8 on 20 Dec 2026), each with authentication, scope, rate class and resource guards; `verify_routes` stops the start if a route has no entry, a planned entry, a different method or path, or lacks its dependency |
+| authorisation | `OPERATION_POLICIES`: 50 operations (19 planned and 31 served since 24 Dec 2026; 21 and 29 on 23 Dec 2026; 29 and 21 on 21 Dec 2026; 42 and 8 on 20 Dec 2026), each with authentication, scope, rate class and resource guards; `verify_routes` stops the start if a route has no entry, a planned entry, a different method or path, or lacks its dependency |
 | bounds | 16 clients, 8 access credentials per client, 64 tickets, 4 enrolment codes; 8 192 refresh generations per client, every digest of a living family kept (reuse detected over its whole life; at most 16 x 8 192 = 131 072 digest rows in active families); an ended family keeps only its last digest; ended clients are deleted 7 days after they ended, and how many exist is bounded by the enrolment-code rate (3 per minute): at most about 30 262, so at most about 161 334 digest rows and 30 278 client rows in all (about 41 MiB written densely; the file keeps its largest size until a `VACUUM`); at most 16 pending revocations; rate-limit key tables bounded; a cleanup task every 60 s drops expired memory, marks clients past their lifetime expired and deletes clients 7 days after they ended, with their last digest |
 | events | `auth.*` operational events with client identifiers, a non-secret code reference, reasons and counts only (section 5.1) |
 | readiness | required component `authentication`; `state` volatile, persistent or anchor_stale (ready); revocation_pending, persistence_failed, storage_unavailable, credential_state_invalid, initializing, stopping or stopped (not ready). The wearable plays no part in it |
@@ -393,6 +395,7 @@ synthetic and simulated data only. Threats and residual risks:
 | deletion (6.8) | implemented in the store (`delete_sessions`, reasons `retention`, `deletion_request`); no deletion endpoint yet |
 | backup and restore (6.9) | implemented (encrypted, verified, offline restore) |
 | user annotations | implemented (23 Dec 2026, migration `0004_session_history`) |
+| session analytics and trends | implemented without stored answers (24 Dec 2026; windows counted by the hour and two indexes, migration `0005_session_analytics`; section 6.3) |
 | consent records, local identity, export jobs and deletion requests (entities in 6.1), exports (6.7) | planned (application API milestone) |
 
 ### 6.1 Entities and relationships
@@ -465,6 +468,29 @@ of one state by (session, state, sequence); status records by (session, unwrappe
 connections by session. No history page sorts or scans beyond its session. One exception: `kind` on events is evaluated
 on the events of the session (it is read from the stored payload), so a rare kind reads the session's remaining events.
 
+*Session analytics (24 Dec 2026)* store no answer. Revision `0005_session_analytics` adds to the encrypted database:
+
+- `window_hours`, one row for each session and UTC hour of receipt with the number of valid, withheld, not ready and
+  positive windows. A trigger counts a window in the statement that stores it, so both are committed or neither; a
+  conflicting re-delivery is not counted; records never change; a session is only deleted whole, and its hours go with
+  it. The migration counts the windows already stored. A backup contains the table, a restore brings it back.
+- two partial indexes on `records`: the windows of a session by conflict, state, smoothed alert and receipt time, and the
+  reason bits of the withheld windows.
+
+*Why a table.* The first version counted a trend in the index alone, without further state. It had to visit the entry of
+every window, half a million for 30 days, in more pages than the cache of a connection holds, and missed the approved limit
+of 150 ms for a route. A smaller index would still have taken about 100 ms for the same count on an idle computer, growing
+with every window. The sums of the hours take a few milliseconds, and their cost follows the hours of the range.
+
+A trend is one statement over the hours, and a second one for the cut ends of its range (at most two parts, each inside one
+hour), counted in the index for the sessions that have a window in that hour. A summary runs a fixed number of statements
+and one more for every 500 windows at the ends of its episodes. These look-ups search by sequence number; the index of the
+trends does not contain it, and a look-up through it would visit every valid window of the session. The episodes are built and
+written after the snapshot has ended, 100 at a time with a pause of 0.5 ms: Python runs one thread at a time, and a worker that
+computes without a break delays every other thread by up to 5 ms each time that one continues. Checked against the query plans in
+`test_analytics_persistence.py`; the cost for ingestion and storage is in the
+[test record](test-evidence/session-analytics-trends-test-record.md).
+
 ### 6.4 Transactions, concurrency, crash recovery
 
 - **One writer**: a single ingestion task owns the write connection and commits in batches of at most 64 records
@@ -520,7 +546,7 @@ forward-only on a copy of a fixture database. Before migrating, the service writ
 `schema_version` is checked at start-up, and an unknown newer version refuses to start. *Implemented:* revision
 `0001_initial`, `0002_authentication` (20 Dec 2026: the two credential tables, additive) and `0003_device_management` (21 Dec 2026: three nullable device columns, the last being the reauthorisation marker added on 22 Dec 2026 before the revision was released, and the idempotency table, additive)
 and `0004_session_history` (23 Dec 2026: the annotation table, the storage account of the annotations with its triggers, the coverage totals of a session filled in from the rows
-already stored, a deletion-audit count and four indexes, additive) are static (not
+already stored, a deletion-audit count and four indexes, additive) and `0005_session_analytics` (24 Dec 2026: the table `window_hours`, filled from the records already stored and kept by a trigger, and two indexes on `records`) are static (not
 autogenerated at run time); migrations run only through the store's own encrypted
 connection, never offline; a failing revision is rolled back as a whole; a database with tables but no revision
 is refused (`schema_unversioned`); downgrade is refused.
@@ -633,7 +659,9 @@ The values are **provisional** where marked. "Validation workload" is how the ne
 | HTTP request body | 64 KiB (setting) | middleware (implemented) | tests (done) |
 | WebSocket | 4 connections per identity, 8 devices per subscription, 256-message queue, 4 KiB client messages, heartbeat 15 s, idle timeout 60 s | contract (implemented constants) | slow-consumer test (planned) |
 | history page | `limit` 1-500 (default 50 for devices and sessions, 200 for records) | contract | 24 h session query |
-| trend buckets | at most 366 per request, `hour` or `day` | contract | 1-year daily trend |
+| trend buckets | at most 366 per request, `hour` or `day`, counted before any read | `api/analytics.py` (implemented) | 366 and 367 hours and days (done) |
+| alert episodes of a summary | 20,000, all or none (409 beyond; never shortened). A session can have as many episodes as positive windows, when none of them has a stored neighbour; with nothing missing at most half of its windows, rounded up | `analytics/rules.py`: the search stops at the first run too many, before any episode is looked up (implemented) | 20,000 and 20,001 episodes, 30 days fragmented (done, [record](test-evidence/session-analytics-trends-test-record.md)) |
+| summaries at a time | 1 computed, 32 waiting, then 503 with `Retry-After`; the reader connections are 4. This keeps readers free, not HTTP places: each waiting summary also holds one of the 32 requests in flight under `/api` (section 2, `api/security.py`), so 1 computed and 31 waiting can fill that limit first, and every operation under `/api` then answers 503 | turns in `analytics/service.py`, given back when the worker has ended (implemented) | interference benchmark (done, same record) |
 | exports | 1 running per identity, ≤ 366 days per job, result kept 24 h | planned (not in the contract yet) | 30-day export |
 | background tasks | 32 | `TaskSupervisor` (implemented) | tests (done) |
 | reconnect | 8 attempts, 1-60 s exponential, ±10 % jitter; never for an incompatible device | `ReconnectPolicy` (implemented) | physical reconnect benchmark (pending) |
@@ -692,7 +720,8 @@ operation that starts acquisition, drives the actuator, changes thresholds or ca
 | authentication and authorisation | **delivered (20 Dec 2026):** ADR-B11 conditions 1-20 implemented (5-6 per data operation as they are served), eight authentication operations, WebSocket ticket admission, migration `0002_authentication` | persistence merged |
 | device management and live telemetry | **delivered (21 Dec 2026):** thirteen operations (features, discovery, registration, listing, rename, revocation, connection requests, health, capabilities, compatibility, live snapshot), migration `0003_device_management`; simulated transports only | authentication merged |
 | session history and annotations | **delivered (23 Dec 2026):** eight operations (sessions, inference windows, device status, events, gaps, annotations), migration `0004_session_history`; synthetic data only | device management merged |
-| application API and analytics | remaining REST v1 operations and WebSocket served from the published contracts, **behind the implemented ADR-B11 authentication and authorisation, with per-operation object-level tests**; session analytics; preferences; notifications | persistence merged |
+| session analytics and trends | **delivered (24 Dec 2026):** two operations, migration `0005_session_analytics`; synthetic data only; **refused with `consent_required` until consent records are served** | session history merged |
+| application API | remaining REST v1 operations and WebSocket served from the published contracts, **behind the implemented ADR-B11 authentication and authorisation, with per-operation object-level tests**; consent records, which session analytics need; preferences; notifications | persistence merged |
 | security and adversarial verification | adversarial testing of authentication and authorisation, consent enforcement, export and deletion, encryption at rest (threat model section 3.1), fuzzing of every endpoint, threat-model tests; only then may network exposure be reconsidered | API merged |
 | simulator and frontend handoff | deterministic simulator with the 20 scenarios, simulator profile, generated client types, handoff to the frontend | API contract stable |
 | physical verification (separate approval) | bench connection, compatibility and reconnection on the P4 device, latency and power measurements | hardware safety blockers resolved; explicit approval |
@@ -701,10 +730,12 @@ operation that starts acquisition, drives the actuator, changes thresholds or ca
 
 - Nothing has run against a BLE radio or a device. The gate and gateway are host-verified with golden vectors,
   scripted synthetic transports and a substitute bleak library only; physical collection is refused in code.
-- Analytics, synchronisation, consent, export and deletion endpoints and the WebSocket are not served; `/health/ready`
+- Session analytics and trends are served and always refuse: no consent can be recorded. `/health/ready` reports
+  `session_analytics` as `not_ready` with the state `consent_required`.
+- Synchronisation, consent, export and deletion endpoints and the WebSocket are not served; `/health/ready`
   reports `application_api` as `partial`. The authentication operations (20 Dec 2026) and the device management
-  and live telemetry operations (21 Dec 2026) and the session history and annotation operations (23 Dec 2026) are
-  served and have not been adversarially verified; the device
+  and live telemetry operations (21 Dec 2026), the session history and annotation operations (23 Dec 2026) and the
+  analytics operations (24 Dec 2026) are served and have not been adversarially verified; the device
   operations have run only against simulated transports. Persistence, ingestion and the change feed are internal (no endpoint).
 - The key protector is Windows DPAPI (current user) only; data is bound to that Windows profile.
 - Resource limits marked provisional have not been measured.

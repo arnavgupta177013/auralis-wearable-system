@@ -645,8 +645,8 @@ If the frontend uses a typed mock adapter shaped like the planned contract, repl
    so a mock that omits it no longer matches). Never send it in a request.
 5. Add what the mock may have skipped: `Idempotency-Key`, `202` semantics, `Retry-After`, `403`/`404` for scopes and
    access, `503` with `retryable`.
-6. Keep the mock only behind a development switch for screens whose operations are still planned (sessions,
-   history, analytics, alerts, exports, deletion, the WebSocket stream).
+6. Keep the mock only behind a development switch for screens whose operations are still planned (alerts,
+   exports, deletion, the WebSocket stream) or refused for want of consent (analytics).
 
 ```ts
 interface DeviceAdapter {

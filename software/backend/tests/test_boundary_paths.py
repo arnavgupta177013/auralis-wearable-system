@@ -141,7 +141,7 @@ def test_a_client_that_disconnects_while_sending_gets_nothing_and_reaches_nothin
 def test_a_failure_after_the_response_started_sends_no_second_response(capfd: pytest.CaptureFixture[str]) -> None:
     async def half(scope: Any, receive: Any, send: Any) -> None:
         await send({"type": "http.response.start", "status": 200, "headers": []})
-        raise RuntimeError("score=1.25")
+        raise RuntimeError("score=88.25")  # not part of any time of day
 
     configure_logging("INFO", "json")
     sent = _run(RequestContextMiddleware(half), _scope([(b"host", b"127.0.0.1")]), [])
@@ -149,7 +149,7 @@ def test_a_failure_after_the_response_started_sends_no_second_response(capfd: py
     assert not [m for m in sent if m["type"] == "http.response.body"]
     logged = capfd.readouterr().err
     assert "app.unhandled_exception" in logged
-    assert "1.25" not in logged
+    assert "88.25" not in logged
 
 
 # ------------------------------------------------------------------------------------------------ error envelope

@@ -63,13 +63,16 @@ class System:
 
 
 class Gate:
-    """Holds whoever passes ``hold`` until released, and counts who completed."""
+    """Holds whoever passes ``hold`` until released, and counts who came (``waiting``) and who completed."""
 
     def __init__(self) -> None:
         self.started, self.release = threading.Event(), threading.Event()
         self.completed = 0
+        self.waiting, self._lock = 0, threading.Lock()
 
     def hold(self) -> None:
+        with self._lock:
+            self.waiting += 1
         self.started.set()
         assert self.release.wait(TIMEOUT)
 

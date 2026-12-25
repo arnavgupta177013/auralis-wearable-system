@@ -2,15 +2,15 @@
 
 | item | value |
 |---|---|
-| served now | `GET /health/live`, `GET /health/ready`, since 20 Dec 2026 the eight authentication operations of section 1.1, since 21 Dec 2026 the thirteen device management and live telemetry operations of section 1.2 and since 23 Dec 2026 the eight session history and annotation operations of section 1.3: `software/backend/contracts/openapi/implemented-v1.json` (29 operations on 26 `/api/v1` paths, plus the 2 health paths) |
-| planned | 21 operations on 19 paths (29 on 26 before the session operations were served; 42 on 37 before the device operations were served; 44 on 39 before `get_local_identity` and `create_realtime_ticket`): `software/backend/contracts/openapi/planned-v1.json` (every operation has `x-implementation-status: planned`, `x-milestone`, `x-required-scope`, `x-idempotent`) |
+| served now | `GET /health/live`, `GET /health/ready`, since 20 Dec 2026 the eight authentication operations of section 1.1, since 21 Dec 2026 the thirteen device management and live telemetry operations of section 1.2, since 23 Dec 2026 the eight session history and annotation operations of section 1.3 and since 24 Dec 2026 the two analytics operations of section 1.4 (refused without consent, which this release cannot record): `software/backend/contracts/openapi/implemented-v1.json` (31 operations on 28 `/api/v1` paths, plus the 2 health paths) |
+| planned | 19 operations on 17 paths (21 on 19 before the analytics operations were served; 29 on 26 before the session operations were served; 42 on 37 before the device operations were served; 44 on 39 before `get_local_identity` and `create_realtime_ticket`): `software/backend/contracts/openapi/planned-v1.json` (every operation has `x-implementation-status: planned`, `x-milestone`, `x-required-scope`, `x-idempotent`) |
 | source of truth | the Pydantic models (`auralis_backend.domain`, `contracts/device_models.py`, `contracts/session_models.py`, `contracts/planned_api.py`) and the served routes (`api/`); files regenerated with `python -m auralis_backend export-contracts` and checked with `--check` |
 | errors | `contracts/catalogue/error-codes.json` (code, HTTP status, retryable, whether this release emits it) |
 | examples | `contracts/examples/rest/` (synthetic; each validates against its schema in `tests/test_contracts.py`) |
 
 **No planned operation is served.** The served application exposes the two health paths, the authentication
-operations of section 1.1, the device operations of section 1.2 and the session operations of section 1.3 (50
-operations in all: 29 served, 21 planned). Every other `/api/v1/...` path needs a bearer access credential before anything else:
+operations of section 1.1, the device operations of section 1.2, the session operations of section 1.3 and the analytics
+operations of section 1.4 (50 operations in all: 31 served, 19 planned). Every other `/api/v1/...` path needs a bearer access credential before anything else:
 without one it answers 401 `unauthenticated` (also for planned and unknown paths, so an anonymous caller learns
 nothing about which paths exist); with a valid one, a planned or unknown path answers 404 `not_found`. The tests check
 both. Planned operations may change until they are first implemented. The frontend may generate types from the planned document but must treat
@@ -325,6 +325,105 @@ announce it. A client learns of annotations made elsewhere only by reading the s
 
 The frontend procedure is in [frontend-session-integration.md](frontend-session-integration.md).
 
+### 1.4 Session analytics and trends (24 Dec 2026)
+
+| method | path | operationId | access, scope | request | success | errors |
+|---|---|---|---|---|---|---|
+| GET | /sessions/{session_id}/analytics | get_session_analytics | bearer, `read`; consent `analytics` | - | 200 `SessionAnalytics` | 401, 403 (`forbidden`, `consent_required`), 404 `session_not_found`, 409 `analytics_episode_limit_reached`, 422, 429, 503 |
+| GET | /analytics/trends | get_trends | bearer, `read`; consent `analytics` | `device_id`, `from`, `to` (required), `bucket` (`hour`, `day`; default `day`), `origin` (default `device_live`) | 200 array of `TrendBucket` | 401, 403 (the same two), 422, 429, 503 |
+
+Both summarise what the device decided and the gateway stored. Nothing is classified, smoothed or computed from signals
+again, no answer is stored, and each describes one committed state of the store. The store keeps the number of windows in each
+hour of a session beside the records, for the trends; it belongs to the session and is deleted with it.
+
+**Consent.** Both need the local user's consent to analytics and answer 403 `consent_required` without it. A credential, a
+scope or a missing record is not consent. **No operation of this release records consent, so a release that is started
+with `serve` refuses both operations always.** They become usable when the planned consent operations are served. The
+order of the decisions is: credential, scope, rate limit, query, consent, store, access to the session or device. The
+consent is asked again before the result is returned. A refusal for consent is therefore the same for a stored, an
+unknown and an inaccessible session. When the consent cannot be established because its source fails, the answer is 503
+with `Retry-After`.
+
+**Which records count.** The first stored record of a window counts. An identical re-delivery is not stored again; a
+conflicting one is stored, listed by the history and **not counted** here, and `limitations` says how many there are.
+
+| field | records | denominator |
+|---|---|---|
+| `coverage` | the totals of the session, the same as in `get_session` | - |
+| `positive_smoothed_windows` | valid windows whose smoothed alert is positive | - |
+| `positive_fraction_of_valid` | - | valid windows; null when there is none |
+| `alert_episodes` | the same windows as the count; their `windows` add up to it | - |
+| `withheld_reasons` | withheld windows, one count under each reason a window carries (the sum can exceed the withheld windows); not ready windows are not included | - |
+| `calibration_outcomes` | calibration events that ended, by the outcome the device reported | - |
+| `gaps` | gap records of every kind and record type | - |
+
+**Alert episodes.** A maximal run of consecutive device sequence numbers whose windows are valid with a positive smoothed
+alert, inside one session (one boot). The device numbers every completed window, connected or not, so a missing number is
+an unobserved window and ends the run; a reconnection without a loss does not. A late record that fills a hole joins the
+runs beside it. `interrupted_by` states what follows the run:
+
+| value | what follows |
+|---|---|
+| `none` | a stored valid window with a negative smoothed alert |
+| `withheld_window` | a stored window that is withheld |
+| `not_ready` | a stored window for which the device was not ready (for example, not calibrated) |
+| `data_gap` | the next window is not stored, but a later one existed: a stored window, a session start or a gap record of the session shows it |
+| `session_end` | nothing in the session shows a later window. In an open session this can still change |
+
+`interval` runs from the lower bound of the end of the first window to the upper bound of the end of the last one
+([backend-data-contracts.md](backend-data-contracts.md) section 5). `earliest` is null when the first window has none, or
+when a step of the gateway clock put the bounds in the wrong order.
+
+Only the window directly after the run decides about `interrupted_by`, by the first record stored for it. The value
+`not_ready` was added on 25 Dec 2026, before the operation was released; until then such a window was reported as
+`withheld_window`. It changes no stored record: the value is derived for each answer.
+
+**How many episodes there can be.** Every episode holds at least one stored positive window, and between two episodes lies
+at least one number that is not a stored positive window. With *p* positive windows, *v* valid ones, *o* observed ones and
+*n* numbers from the first to the last window the device is known to have produced, missing ones included:
+
+| history | most episodes |
+|---|---|
+| any | *p* ≤ *v* ≤ *o*. **Reached** when every stored positive window stands alone, for example the numbers 0, 2, 4, ... with the odd ones never received: as many episodes as windows |
+| any, by the numbers produced | min(*p*, *n* - *p* + 1) ≤ (*n* + 1)/2, rounded down |
+| nothing missing (*o* = *n*) | min(*p*, *o* - *p* + 1) ≤ (*o* + 1)/2, rounded down |
+| nothing missing, decisions of the frozen smoother (4 of 5; a window without a decision enters as negative) | fewer than one for three windows: below 5,760 in 24 hours, below 172,800 in 30 days |
+
+**Limit.** A summary holds at most 20,000 episodes, and always all of them. A session with more is refused with 409
+`analytics_episode_limit_reached`, without counts or a part of the list; its coverage (`get_session`) and its windows
+(`list_session_inferences`) stay readable. A session of up to 20,000 valid windows (27 hours) can never reach the limit,
+whatever was lost. `retryable` is false: the same records give the same refusal, so an immediate or automatic retry is
+pointless. The refusal is not final, though. The number of episodes follows the stored records, and a late delivery can
+change it in either direction: one late positive window that fills a missing number between two episodes joins them, and
+20,001 episodes become 20,000. A later request, made because the session has changed, can therefore succeed. A summary
+that is answered always contains every episode.
+
+**Load.** One summary is computed at a time and the others wait in order of arrival. When 32 wait, the next request is
+answered 503 `service_unavailable` with `Retry-After`. That bound belongs to the summaries alone. Apart from it, the
+application admits at most 32 HTTP requests under `/api` at a time by default, of all operations and clients together,
+and a waiting summary occupies one of these places. One summary that is computed and 31 that wait can fill them all. Any
+further request, of whatever operation, is then answered 503 with `Retry-After` before it reaches its operation, and
+over HTTP this normally happens before 32 summaries wait. Computing one summary at a time keeps reader connections of the
+database free for other operations; it does not reserve HTTP places for them, and no operation under `/api` is guaranteed
+to be available while all places are taken.
+
+**Trends.** Windows of one device and of one origin, counted by `received_at`, the UTC time at which the
+gateway received them: the device has no clock of its own, and an estimate would put a window into a bucket by an
+assumption. A window that arrives late counts in the bucket of its arrival.
+
+- Buckets are UTC hours or days, `start` included, `end` excluded. The first and the last are cut at `from` and `to`.
+- Every bucket of the range is returned in order, also an empty one. A share without a valid window is null, never 0.
+- At most 366 buckets, counted before anything is read; more answers 422 with the issue `too_many_buckets` at `to`. `to`
+  not after `from` answers 422 with `invalid_range`.
+- `origin` (since 25 Dec 2026) names the records to count: `device_live`, `device_synthetic` or `simulated`. Without it,
+  `device_live`. One request counts one origin: origins are never added up, and a bucket does not repeat which one it
+  counts. An unknown, an empty and a repeated `origin` answer 422.
+- An unknown device, an inaccessible one and an origin the credential may not read answer alike: empty buckets, 200. The
+  operation has no 404. Consent is needed for every origin.
+- A revoked device keeps its trend, as it keeps its history.
+
+The frontend procedure is in [frontend-analytics-integration.md](frontend-analytics-integration.md).
+
 ## 2. Conventions (planned operations)
 
 | topic | rule |
@@ -341,7 +440,7 @@ The frontend procedure is in [frontend-session-integration.md](frontend-session-
 | concurrency | `PUT /preferences` requires `If-Match` with the current `revision`; a missing header is 422 `request_validation_failed`, a stale revision 412 `precondition_failed` |
 | rate limits | per client, token bucket: 20 req/s burst 40 for reads; 2 req/s burst 4 for writes; 1 running export; 10 tickets/min (burst 10). Bootstrap, shared by all callers: 3 enrolment codes/min, 10 enrolments/min (burst 5), 30 refreshes/min (burst 10). Failed authentications with a presented credential: 1/s, burst 30. Exceeding a limit returns 429 `rate_limited` with `Retry-After` (provisional values; implemented 20 Dec 2026). Buckets refill: there is no lockout |
 | authentication | `Authorization: Bearer <token>` (`localBearer` scheme, ADR-B11), scopes `read`, `write`, `export`, `admin` per operation (`x-required-scope`); 401 `unauthenticated` with `WWW-Authenticate: Bearer realm="auralis"`, 403 `forbidden`; 503 `service_unavailable` with `Retry-After` while authentication is unavailable (implemented 20 Dec 2026, section 1.1) |
-| consent | operations that need a consent purpose (analytics, export) return 403 `consent_required` while it is withdrawn |
+| consent | operations that need a consent purpose (analytics, export) return 403 `consent_required` unless it is granted; no record is no consent. Applied by the analytics operations (section 1.4) |
 | correlation | every response carries `X-Request-ID`. A harmless client value is reused; otherwise one is generated. Error bodies repeat it as `correlation_id` |
 | caching | `Cache-Control: no-store` on every response |
 | sensitive data | no physiological value in URLs or query strings; responses never echo request bodies in errors; logs contain route templates only |
@@ -380,18 +479,19 @@ tells the client whether retrying the same request can succeed.
 | `device_incompatible` | 409 | no | planned |
 | `device_revoked` | 409 | no | yes |
 | `session_not_found` | 404 | no | yes |
-| `consent_required` | 403 | no | planned |
+| `consent_required` | 403 | no | yes |
 | `export_not_ready` | 409 | yes | planned |
 | `export_expired` | 410 | no | planned |
 | `deletion_in_progress` | 409 | no | planned |
 | `annotation_session_limit_reached` | 409 | no | yes |
 | `annotation_storage_limit_reached` | 409 | no | yes |
+| `analytics_episode_limit_reached` | 409 | no | yes |
 | `subscription_limit_reached` | 429 | no | planned |
 | `service_unavailable` | 503 | yes | yes |
 
 ### 2.2 Query parameters
 
-Every served operation accepts exactly the query parameters its contract lists. Seven of the 29 have any:
+Every served operation accepts exactly the query parameters its contract lists. Eight of the 31 have any:
 
 | operation | parameters |
 |---|---|
@@ -399,7 +499,8 @@ Every served operation accepts exactly the query parameters its contract lists. 
 | `list_sessions` | `device_id`, `started_after`, `started_before`, `origin`, `cursor`, `limit` |
 | `list_session_inferences` | `state`, `cursor`, `limit` |
 | `list_session_events` | `kind`, `cursor`, `limit` |
-| the other 22 | none |
+| `get_trends` | `device_id`, `from`, `to`, `bucket`, `origin` |
+| the other 23 | none |
 
 - A parameter that is not listed, or a listed one given more than once (with the same value too), answers 422
   `request_validation_failed` and nothing happens. Names are case-sensitive; an encoded name is the name it decodes to;
@@ -410,7 +511,7 @@ Every served operation accepts exactly the query parameters its contract lists. 
 - The query is decided after everything that decides whether the caller may use the operation, and before everything the
   operation does:
 
-| order | bearer operations (25) | the four operations without a bearer credential |
+| order | bearer operations (27) | the four operations without a bearer credential |
 |---|---|---|
 | 1 | requests in progress (503), credential (401, 429, 503) | requests in progress (503) |
 | 2 | body that is not JSON (422 `json_invalid`) | body that is not JSON (422 `json_invalid`) |
@@ -455,14 +556,12 @@ classified as state commands that the gateway never uses.
 ## 4. Operations
 
 The planned operations follow. `get_local_identity` and `create_realtime_ticket` were in this table until they were
-served (section 1.1), and so were the thirteen device and live-snapshot operations (section 1.2) and the eight session operations
-(section 1.3). Every operation also declares the common errors 400, 401, 403, 413, 422, 429, 500 and 503. *Specific errors* lists the
+served (section 1.1), and so were the thirteen device and live-snapshot operations (section 1.2), the eight session operations
+(section 1.3) and the two analytics operations (section 1.4). Every operation also declares the common errors 400, 401, 403, 413, 422, 429, 500 and 503. *Specific errors* lists the
 additional ones.
 
 | tag | method | path (under `/api/v1`) | operationId | request | query / headers | success | specific errors | scope | milestone | idempotent |
 |---|---|---|---|---|---|---|---|---|---|---|
-| analytics | GET | /analytics/trends | get_trends | - | device_id, from, to, bucket | 200 list[TrendBucket] | - | read | application | yes |
-| analytics | GET | /sessions/{session_id}/analytics | get_session_analytics | - | - | 200 SessionAnalytics | 404 | read | application | yes |
 | notifications | GET | /notifications | list_notifications | - | unacknowledged, cursor, limit | 200 Page_AppNotification_ | - | read | application | yes |
 | notifications | POST | /notifications/{notification_id}/acknowledgement | acknowledge_notification | - | - | 200 AppNotification | 404 | write | application | yes |
 | preferences | GET | /preferences | get_preferences | - | - | 200 Preferences | - | read | application | yes |
@@ -485,8 +584,6 @@ additional ones.
 
 What each operation does:
 
-- `get_trends`: Coverage-aware trend buckets (at most 366).
-- `get_session_analytics`: Coverage-aware session summary with denominators, alert episodes and limitations.
 - `list_notifications`: Application notifications, newest first.
 - `acknowledge_notification`: Mark a notification as seen (does not affect the wearable's alert).
 - `get_preferences`: Display and application-notification preferences (ETag = revision).

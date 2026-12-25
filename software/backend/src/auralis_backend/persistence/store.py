@@ -1040,8 +1040,15 @@ def _pk(key: Row[Any] | None) -> int:
 
 
 def verify_database_file(path: Path, key: SecretKey) -> str:
-    """Open an encrypted database file read-only, check its integrity and return its schema revision."""
-    conn = open_encrypted(path, key, read_only=True)
+    """Open an encrypted database file read-only, check its integrity and return its schema revision.
+
+    ``key`` is the key the file was written with. If it does not open the file, a page read on opening is damaged."""
+    try:
+        conn = open_encrypted(path, key, read_only=True)
+    except StorageOpenError as e:
+        if e.code != KEY_REJECTED:
+            raise
+        raise StorageError("backup_verification_failed", "the database copy could not be read") from None
     try:
         quick = [r[0] for r in conn.execute("PRAGMA quick_check").fetchall()]
         pages = conn.execute("PRAGMA cipher_integrity_check").fetchall()
