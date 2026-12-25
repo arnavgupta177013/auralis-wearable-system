@@ -118,7 +118,7 @@ def free_socket() -> socket.socket:
 
 @contextlib.asynccontextmanager
 async def served(
-    store: Path, transport: AdvertisingTransport, console: Console, log: io.StringIO
+    store: Path, transport: AdvertisingTransport, console: Console, log: io.StringIO, *, analytics_consent: Any = None
 ) -> AsyncIterator[tuple[httpx.AsyncClient, Any]]:
     """The application on a loopback socket with the configuration ``serve`` uses; yields a client and the app."""
     settings = Settings(
@@ -129,6 +129,7 @@ async def served(
         key_protector=DpapiProtector(entropy=ENTROPY),
         enrolment_console=console,
         transport=transport,
+        analytics_consent=analytics_consent,
         dedicated_process=True,  # as serve
     )
     configure_logging(settings.log_level, settings.log_format, stream=log)  # the backend's handler and redaction

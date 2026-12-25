@@ -74,6 +74,7 @@ def device_client(
     protector: FakeProtector = PROTECTOR,
     gateway_config: GatewayConfig = GATEWAY,
     strict_limits: bool = False,
+    analytics_consent: Any = None,
     **settings: Any,
 ) -> Iterator[TestClient]:
     console = Console()
@@ -89,6 +90,7 @@ def device_client(
         key_protector=protector,
         transport=transport,
         gateway_config=gateway_config,
+        analytics_consent=analytics_consent,
     ) as c:
         yield c
 

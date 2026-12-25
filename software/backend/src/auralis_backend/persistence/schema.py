@@ -15,7 +15,7 @@ increasing and never reused, and with the single writer, assigned in commit orde
 
 Indexes serve the documented queries only: history pages by session and sequence, session lists by device and time,
 the feed by sequence (overall, per device and per origin), gaps by session and kind, annotations and connections by
-session, and record identity lookups.
+session, record identity lookups, and the counts of the analytics (outcome of a window, reasons of a withheld one).
 """
 
 from __future__ import annotations
@@ -39,6 +39,12 @@ from sqlalchemy import (
 
 #: SQL ``IN`` list of the data origins (DataOrigin).
 _ORIGINS: Final = "('device_live', 'device_synthetic', 'simulated')"
+
+#: The smoothed alert of an inference window (1, 0, or null for a window without a decision) and the reason bits of its
+#: inference state, read from its payload. SQLite uses an index on an expression only for the same expression, so the
+#: indexes below and the queries of ``persistence/analytics.py`` share these texts.
+SMOOTHED_ALERT_SQL: Final = "json_extract(payload_json, '$.window.decision.smoothed_alert')"
+REASON_BITS_SQL: Final = "json_extract(payload_json, '$.window.inference.reasons_raw')"
 
 metadata = MetaData(
     naming_convention={
@@ -228,6 +234,43 @@ records = Table(
         "device_time_unwrapped_ms",
         sqlite_where=text("record_type = 'device_status'"),
     ),
+    # Analytics: windows by outcome and receipt time (cut ends of a trend) with their sequence numbers (episodes), and
+    # the reason bits of the withheld windows. Added by 0005_session_analytics.
+    Index(
+        "ix_records_window_outcome",
+        "recording_session_pk",
+        "is_conflict",
+        "inference_state",
+        text(SMOOTHED_ALERT_SQL),
+        "received_at",
+        "device_seq",
+        sqlite_where=text("record_type = 'inference'"),
+    ),
+    Index(
+        "ix_records_withheld_reasons",
+        "recording_session_pk",
+        text(REASON_BITS_SQL),
+        sqlite_where=text("inference_state = 'withheld' AND is_conflict = 0"),
+    ),
+)
+
+#: The windows of each session by the UTC hour of their receipt (the first 13 characters of ``received_at``): what a
+#: trend adds up instead of every window. Counted like the coverage of the session, without conflicting re-deliveries.
+#: The trigger ``tr_records_window_hours`` (revision 0005) adds a window in the statement that stores it, records are
+#: never changed, and a session is only ever deleted whole, with its hours: the counts always equal the records.
+window_hours = Table(
+    "window_hours",
+    metadata,
+    Column("recording_session_pk", Integer, ForeignKey("recording_sessions.id", ondelete="CASCADE"), primary_key=True),
+    Column("hour", String(13), primary_key=True),
+    Column("windows_valid", Integer, nullable=False),
+    Column("windows_withheld", Integer, nullable=False),
+    Column("windows_not_ready", Integer, nullable=False),
+    #: Valid windows with a positive smoothed alert.
+    Column("windows_positive", Integer, nullable=False),
+    CheckConstraint("windows_positive BETWEEN 0 AND windows_valid", name="windows_positive"),
+    CheckConstraint("windows_withheld >= 0 AND windows_not_ready >= 0", name="windows"),
+    sqlite_with_rowid=False,
 )
 
 gaps = Table(
@@ -418,4 +461,4 @@ idempotency_records = Table(
 )
 
 #: The schema revision this code writes (Alembic head).
-SCHEMA_REVISION: Final = "0004_session_history"
+SCHEMA_REVISION: Final = "0005_session_analytics"

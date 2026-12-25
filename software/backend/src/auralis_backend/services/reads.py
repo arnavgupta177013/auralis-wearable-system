@@ -32,12 +32,14 @@ class ReadFailedError(Exception):
 
 class OwnedReads:
     """``on_abandoned`` receives the failure (or None) of every read that ran to its end after its caller had been
-    cancelled: nobody else will look at it. ``on_ended`` is called whenever a read is no longer held."""
+    cancelled: nobody else will look at it. ``on_ended`` is called whenever a read is no longer held, after the callback
+    that was given with the read."""
 
     def __init__(self, on_abandoned: Callable[[BaseException | None], None], on_ended: Callable[[], None]) -> None:
         self._on_abandoned, self._on_ended = on_abandoned, on_ended
         #: The submitted reads whose worker has not finished, and whether the caller is gone.
         self._held: dict[concurrent.futures.Future[_Outcome], bool] = {}
+        self._then: dict[concurrent.futures.Future[_Outcome], Callable[[], None]] = {}
 
     def __len__(self) -> int:
         return len(self._held)
@@ -47,9 +49,10 @@ class OwnedReads:
         """How many of the held reads have no caller any more."""
         return sum(self._held.values())
 
-    async def run(self, fn: Callable[[], T]) -> T:
+    async def run(self, fn: Callable[[], T], then: Callable[[], None] | None = None) -> T:
         """Run ``fn`` on a worker thread. A cancellation of the caller propagates at once and leaves a read that is
-        already running to its end. Raises ``ReadFailedError`` if ``fn`` does."""
+        already running to its end. Raises ``ReadFailedError`` if ``fn`` does. ``then`` is called exactly once, when the
+        read is no longer held: what the worker uses is free again only then."""
         loop = asyncio.get_running_loop()
         work: concurrent.futures.Future[_Outcome] = concurrent.futures.Future()
 
@@ -66,6 +69,8 @@ class OwnedReads:
                 loop.call_soon_threadsafe(self._ended, work)
 
         self._held[work] = False
+        if then is not None:
+            self._then[work] = then
         work.add_done_callback(ended)
         try:
             loop.run_in_executor(None, contextvars.copy_context().run, run)
@@ -91,6 +96,8 @@ class OwnedReads:
     def _ended(self, work: concurrent.futures.Future[_Outcome]) -> None:
         if self._held.pop(work):
             self._observe(work)
+        if (then := self._then.pop(work, None)) is not None:
+            then()
         self._on_ended()
 
     def _observe(self, work: concurrent.futures.Future[_Outcome]) -> None:

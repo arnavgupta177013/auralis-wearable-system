@@ -128,7 +128,7 @@
     },
     {
       "code": "consent_required",
-      "emitted_by_this_release": false,
+      "emitted_by_this_release": true,
       "http_status": 403,
       "retryable": false
     },
@@ -170,6 +170,12 @@
     },
     {
       "code": "annotation_storage_limit_reached",
+      "emitted_by_this_release": true,
+      "http_status": 409,
+      "retryable": false
+    },
+    {
+      "code": "analytics_episode_limit_reached",
       "emitted_by_this_release": true,
       "http_status": 409,
       "retryable": false

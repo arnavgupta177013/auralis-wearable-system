@@ -11,9 +11,11 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, urlencode
 
 from fastapi.testclient import TestClient
 
+from _analytics import Consent
 from _auth import BROWSER, request_code
 from _devices import KEY, AdvertisingTransport, bearer, enrol, scan
 from _sessions import NOTE, Recorder, history_client, recording
@@ -41,7 +43,16 @@ QUERY: dict[str, dict[str, str]] = {
     "list_session_events": {"kind": "button", **_PAGE},
     "list_session_gaps": _PAGE,
     "list_session_annotations": _PAGE,
+    "get_trends": {
+        "device_id": "dev_" + "0" * 24,
+        "from": "2026-12-01T00:00:00Z",
+        "to": "2026-12-02T00:00:00Z",
+        "bucket": "hour",
+        "origin": "simulated",
+    },
 }
+#: The declared parameters without which an operation cannot succeed.
+REQUIRED: dict[str, tuple[str, ...]] = {"get_trends": ("device_id", "from", "to")}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -50,6 +61,8 @@ class Call:
     path: str
     headers: dict[str, str]
     json: Any = None
+    #: Required query parameters, sent with every query that does not name them itself.
+    required: dict[str, str] = dataclasses.field(default_factory=dict)
 
 
 class World:
@@ -83,7 +96,8 @@ class World:
         headers = dict(BROWSER) if operation in BROWSER_OPERATIONS else bearer(self.session)
         if operation in ("register_device", "revoke_device", "create_session_annotation"):
             headers["Idempotency-Key"] = KEY
-        return Call(policy.method, path, headers, body)
+        required = {name: QUERY[operation][name] for name in REQUIRED.get(operation, ())}
+        return Call(policy.method, path, headers, body, required)
 
     def _code(self) -> str:
         assert request_code(self.c, "Third browser").status_code == 202
@@ -91,6 +105,9 @@ class World:
         return code
 
     def send(self, call: Call, query: str | None = None) -> Any:
+        named = {name for name, _ in parse_qsl(query or "", keep_blank_values=True)}
+        if missing := {name: value for name, value in call.required.items() if name not in named}:
+            query = "&".join(filter(None, (query, urlencode(missing))))
         url = call.path if query is None else f"{call.path}?{query}"
         return self.c.request(call.method, url, headers=call.headers, json=call.json)
 
@@ -113,7 +130,7 @@ class World:
             "transport": (self.transport.scans, self.transport.connects),
             "discovery": (scan_state.scanning, [x.candidate_id for x in scan_state.candidates]),
             "workers": sorted(r.devices.gateway.workers),
-            "counted": (r.devices.counters.snapshot(), r.sessions.counters.snapshot()),
+            "counted": (r.devices.counters.snapshot(), r.sessions.counters.snapshot(), r.analytics.counters.snapshot()),
         }
 
 
@@ -126,7 +143,7 @@ def world(tmp_path: Path, prepare: Callable[[World], None] | None = None) -> Ite
     transport = AdvertisingTransport()
     transport.add("syn-1")
     transport.add("syn-2")
-    with history_client(tmp_path, transport) as c:
+    with history_client(tmp_path, transport, analytics_consent=Consent()) as c:
         w = World(c, transport, device_id, session_id)
         if prepare is not None:
             prepare(w)

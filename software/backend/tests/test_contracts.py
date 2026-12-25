@@ -41,6 +41,26 @@ def test_generation_is_deterministic():
     assert documents() == DOCS
 
 
+def test_the_generator_writes_what_differs_and_removes_what_is_stale(tmp_path):
+    assert write_contracts(tmp_path) == sorted(DOCS)
+    assert write_contracts(tmp_path, check=True) == []
+    changed, missing = tmp_path / "schemas/TrendBucket.schema.json", tmp_path / "openapi/implemented-v1.json"
+    stale = tmp_path / "schemas/Removed.schema.json"
+    changed.write_text("{}", encoding="utf-8")
+    missing.unlink()
+    stale.write_text("{}", encoding="utf-8")
+    differing = {p.relative_to(tmp_path).as_posix() for p in (changed, missing, stale)}
+
+    assert set(write_contracts(tmp_path, check=True)) == differing
+    assert changed.read_text(encoding="utf-8") == "{}"
+    assert stale.exists()
+    assert not missing.exists()
+
+    assert set(write_contracts(tmp_path)) == differing
+    written = {p.relative_to(tmp_path).as_posix(): p.read_text(encoding="utf-8") for p in tmp_path.rglob("*.*")}
+    assert written == DOCS
+
+
 # --------------------------------------------------------------------------------------- implemented vs planned
 def test_implemented_document_contains_only_the_served_operations():
     doc = load("openapi/implemented-v1.json")
@@ -73,6 +93,8 @@ def test_implemented_document_contains_only_the_served_operations():
         "/api/v1/sessions/{session_id}/events",
         "/api/v1/sessions/{session_id}/gaps",
         "/api/v1/sessions/{session_id}/annotations",
+        "/api/v1/sessions/{session_id}/analytics",
+        "/api/v1/analytics/trends",
     }
     assert doc["x-implementation-status"] == "implemented"
     assert set(doc["components"]["securitySchemes"]) == {"localBearer", "refreshCookie"}
@@ -88,7 +110,7 @@ def test_implemented_document_contains_only_the_served_operations():
 def test_every_planned_operation_is_marked_and_scoped():
     doc = load("openapi/planned-v1.json")
     ops = [(p, m, o) for p, d in doc["paths"].items() for m, o in d.items()]
-    assert len(ops) == 21
+    assert len(ops) == 19
     for path, method, o in ops:
         assert path.startswith("/api/v1/"), path
         assert o["x-implementation-status"] == "planned", o["operationId"]
@@ -106,12 +128,12 @@ def test_planned_operations_are_not_served():
     served = create_app(Settings(environment="test"))
     served_paths = {c.path for c in iter_route_contexts(served.routes)}
     planned_paths = {c.path for c in iter_route_contexts(build_planned_app().routes) if "/api/" in (c.path or "")}
-    assert len(planned_paths) == 19
+    assert len(planned_paths) == 17
     assert "/health/ready" in served_paths
     assert not served_paths & planned_paths
     with auth_client() as c:
         session = enrol(c)
-        for p in ("/api/v1/analytics/trends", "/api/v1/sync/status", "/api/v1/ws", "/api/v1/exports"):
+        for p in ("/api/v1/preferences", "/api/v1/sync/status", "/api/v1/ws", "/api/v1/exports"):
             assert c.get(p).status_code == 401
             assert c.get(p, headers=bearer(session)).status_code == 404
 

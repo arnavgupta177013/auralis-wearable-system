@@ -31,7 +31,8 @@ Every operation needs `Authorization: Bearer <access credential>`.
 Rate limits per client: reads 20 per second with a burst of 40, writes 2 per second with a burst of 4. `429` carries
 `Retry-After` in seconds.
 
-Not served in this release: session analytics and trends, export, deletion, live push (WebSocket) and synchronisation.
+Session analytics and trends have their own guide: [frontend-analytics-integration.md](frontend-analytics-integration.md).
+Not served in this release: export, deletion, live push (WebSocket) and synchronisation.
 `GET /api/v1/features` reports `sessions.history`, `sessions.gaps` and `sessions.annotations` as `available` when the
 encrypted store is open; read it at start-up instead of hard-coding what exists.
 

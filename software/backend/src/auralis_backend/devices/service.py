@@ -503,11 +503,12 @@ class DeviceService:
         )
 
     # ------------------------------------------------------------------------------------------ features
-    def features(self) -> list[FeatureAvailability]:
+    def features(self, *, analytics_consent: bool = False) -> list[FeatureAvailability]:
         facts = DeploymentFacts(
             storage_enabled=self.storage_enabled,
             store_open=self.store is not None and self.store.is_open and self.ingestion is not None,
             transport="simulated" if self.transport is not None else "none",
+            analytics_consent=analytics_consent,
         )
         return [FeatureAvailability(feature=f.feature, status=f.status, detail=f.detail) for f in feature_matrix(facts)]
 

@@ -271,8 +271,8 @@ class SessionService:
     def in_flight(self) -> int:
         return self._in_flight
 
-    @contextlib.asynccontextmanager
-    async def _operation(self) -> AsyncIterator[tuple[SessionRepository, TelemetryStore, IngestionService]]:
+    def require_available(self) -> tuple[SessionRepository, TelemetryStore, IngestionService]:
+        """What an operation works with. Refuses while the service stops and without an open store."""
         if self._closed:
             self.counters.add("operations_refused_stopping")
             raise HistoryUnavailableError("stopping")
@@ -280,10 +280,15 @@ class SessionService:
             raise HistoryUnavailableError("storage_disabled")
         if self.repo is None or self.ingestion is None or self.store is None or not self.store.is_open:
             raise HistoryUnavailableError("storage_unavailable")
+        return self.repo, self.store, self.ingestion
+
+    @contextlib.asynccontextmanager
+    async def _operation(self) -> AsyncIterator[tuple[SessionRepository, TelemetryStore, IngestionService]]:
+        bound = self.require_available()
         self._in_flight += 1
         self._idle.clear()
         try:
-            yield self.repo, self.store, self.ingestion
+            yield bound
         finally:
             self._in_flight -= 1
             self._settle()
@@ -293,11 +298,11 @@ class SessionService:
             self._idle.set()
 
     # -------------------------------------------------------------------------------------------- helpers
-    async def _read(self, fn: Callable[[], T]) -> T:
+    async def _read(self, fn: Callable[[], T], then: Callable[[], None] | None = None) -> T:
         """Run ``fn`` on a worker thread, owned until the worker has finished (``services/reads.py``): ``stop`` waits
         for it even if the caller is cancelled. Only inside ``_operation``, which has marked the service as busy."""
         try:
-            return await self._reads.run(fn)
+            return await self._reads.run(fn, then)
         except ReadFailedError as e:
             if isinstance(e.failure, SessionHistoryError):
                 raise e.failure from None
@@ -334,6 +339,46 @@ class SessionService:
             )
             raise SessionNotFoundError("session_not_found")
         return session
+
+    # ---------------------------------------------------------------------- reads of other parts of the backend
+    async def read_snapshot(
+        self,
+        query: Callable[[Connection], T],
+        render: Callable[[T], bytes],
+        ended: Callable[[], None] | None = None,
+    ) -> bytes:
+        """Run ``query`` inside one snapshot and ``render`` its result after the snapshot has ended, both on one worker
+        thread. It is a read of this service in every respect: refused while it stops, owned until the worker has
+        finished, waited for by ``stop``. The session analytics (``analytics/service.py``) read through it.
+
+        ``ended`` is called exactly once: when the worker has finished, however that is and whoever still waits for it,
+        or at once if none was asked for."""
+        submitted = False
+        try:
+            async with self._operation() as (repo, _, _):
+
+                def read() -> bytes:
+                    with repo.snapshot() as conn:
+                        result = query(conn)
+                    return render(result)
+
+                submitted = True
+                return await self._read(read, ended)
+        finally:
+            if ended is not None and not submitted:
+                ended()
+
+    def visible_session(self, conn: Connection, principal: Principal, session_id: str, operation_id: str) -> SessionRef:
+        """``_find`` for a query of ``read_snapshot``."""
+        return self._find(self._repository(), conn, principal, session_id, operation_id)
+
+    def stored_session(self, conn: Connection, pk: int) -> SessionRow:
+        return self._repository().session(conn, pk)
+
+    def _repository(self) -> SessionRepository:
+        if self.repo is None:  # pragma: no cover - read_snapshot has checked it
+            raise HistoryUnavailableError("storage_unavailable")
+        return self.repo
 
     # ------------------------------------------------------------------------------------------- sessions
     async def list_sessions(self, principal: Principal, query: SessionQuery, cursor: str | None, limit: int) -> bytes:

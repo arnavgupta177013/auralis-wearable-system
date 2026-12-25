@@ -20,6 +20,7 @@ from typing import Annotated, Any, Final
 
 from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response, status
 
+from ..analytics.service import AnalyticsService
 from ..auth.policy import Principal
 from ..contracts.api_models import ErrorCode, ErrorResponse, Page, PageInfo
 from ..contracts.device_models import (
@@ -165,7 +166,8 @@ async def list_feature_availability(
 ) -> list[FeatureAvailability]:
     """Computed from the running configuration (storage, transport) and the as-built hardware facts. A feature is
     ``available`` only when this process can serve it now."""
-    return _service(request).features()
+    analytics: AnalyticsService = request.app.state.runtime.analytics
+    return _service(request).features(analytics_consent=analytics.consent_state() == "granted")
 
 
 # ----------------------------------------------------------------------------------------------- discovery

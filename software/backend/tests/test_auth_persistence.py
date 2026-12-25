@@ -198,6 +198,10 @@ def test_the_previous_schema_is_exactly_the_first_revision(tmp_path):
         "ix_gaps_recording_session_pk",
         "ix_records_inference_state",
         "ix_records_status_time",
+        "ix_records_window_outcome",
+        "ix_records_withheld_reasons",
+        "window_hours",
+        "tr_records_window_hours",
     }
     extended = {"devices", "recording_sessions", "deletion_audit"}
     assert set(head) - set(fresh) == {r for r in head if r[1] in added | extended}

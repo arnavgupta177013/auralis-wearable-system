@@ -543,17 +543,25 @@ def test_backups_are_encrypted_verified_and_rotated(root):
 
 
 def test_a_damaged_copy_fails_verification(root, tmp_path):
+    """Wherever the damage is: in the first page or a page of the schema, which already opening the copy reads, or
+    behind them, where only the integrity checks find it."""
     s = make_store(root)
     stream(s, 1)
     info = s.backup()
     damaged = tmp_path / "damaged.db"
-    data = bytearray(info.path.read_bytes())
-    data[-200] ^= 0xFF
-    damaged.write_bytes(bytes(data))
-    with pytest.raises(ST.StorageError) as e:
-        ST.verify_database_file(damaged, s._key)
-    assert e.value.code == "backup_verification_failed"
-    s.close()
+    whole = info.path.read_bytes()
+    page = 4096
+    assert len(whole) % page == 0
+    try:
+        for at in range(page // 2, len(whole), page):
+            data = bytearray(whole)
+            data[at] ^= 0xFF
+            damaged.write_bytes(bytes(data))
+            with pytest.raises(ST.StorageError) as e:
+                ST.verify_database_file(damaged, s._key)
+            assert e.value.code == "backup_verification_failed", at // page
+    finally:
+        s.close()
 
 
 def test_database_key_rotation_re_encrypts_and_keeps_backups_openable(root):

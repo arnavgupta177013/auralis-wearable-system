@@ -153,6 +153,8 @@ class OperationalEvent(StrEnum):
     SESSION_SERVICE_STOPPED = "session.service_stopped"
     ANNOTATION_CREATED = "annotation.created"
     ANNOTATION_REFUSED = "annotation.refused"
+    ANALYTICS_CONSENT_REQUIRED = "analytics.consent_required"
+    ANALYTICS_CONSENT_FAILED = "analytics.consent_failed"
 
 
 def _redact_value(key: str, value: Any) -> Any:

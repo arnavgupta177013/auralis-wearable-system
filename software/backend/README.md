@@ -20,8 +20,11 @@ contains:
 - **session history and annotations:** the session list and detail with coverage, stored inference windows, device
   status, events and gaps, and user annotations (eight operations), behind the same authentication; they need the
   encrypted store
-- the versioned application API contract; its analytics, synchronisation, consent, export, deletion, preference,
-  notification and simulator operations are designed but **not served**
+- **session analytics and trends:** a summary of a session with its coverage, alert episodes and limitations, and hourly
+  or daily trends (two operations), behind the same authentication. They need the local user's consent to analytics,
+  which this release cannot record, so under `serve` they **always answer 403 `consent_required`**
+- the versioned application API contract; its synchronisation, consent, export, deletion, preference, notification and
+  simulator operations are designed but **not served**
 
 It does not connect to a device: physical BLE discovery, pairing, connection and collection are refused in code in
 this release, so the gateway runs over synthetic transports only (tests, demonstration, benchmark), which are
@@ -37,9 +40,9 @@ answer, but a scan or a connection request is refused with `409 conflict`. No pa
 | REST contract | [application-api-contract.md](../../documentation/system-architecture/application-api-contract.md) |
 | real-time contract | [realtime-event-contract.md](../../documentation/system-architecture/realtime-event-contract.md) |
 | offline and sync | [offline-synchronization-architecture.md](../../documentation/system-architecture/offline-synchronization-architecture.md) |
-| frontend integration | [frontend-api-integration-matrix.md](../../documentation/system-architecture/frontend-api-integration-matrix.md), [frontend-authentication-integration.md](../../documentation/system-architecture/frontend-authentication-integration.md), [frontend-device-integration.md](../../documentation/system-architecture/frontend-device-integration.md), [frontend-session-integration.md](../../documentation/system-architecture/frontend-session-integration.md) |
+| frontend integration | [frontend-api-integration-matrix.md](../../documentation/system-architecture/frontend-api-integration-matrix.md), [frontend-authentication-integration.md](../../documentation/system-architecture/frontend-authentication-integration.md), [frontend-device-integration.md](../../documentation/system-architecture/frontend-device-integration.md), [frontend-session-integration.md](../../documentation/system-architecture/frontend-session-integration.md), [frontend-analytics-integration.md](../../documentation/system-architecture/frontend-analytics-integration.md) |
 | security | [backend-security-threat-model.md](../../documentation/system-architecture/backend-security-threat-model.md) |
-| verification | [backend-verification-strategy.md](../../documentation/system-architecture/backend-verification-strategy.md), test records: [foundation](../../documentation/system-architecture/test-evidence/backend-foundation-test-record.md), [gateway and persistence](../../documentation/system-architecture/test-evidence/gateway-persistence-test-record.md), [authentication and authorisation](../../documentation/system-architecture/test-evidence/authentication-authorization-test-record.md), [device management and live telemetry](../../documentation/system-architecture/test-evidence/device-management-telemetry-api-test-record.md), [session history and annotations](../../documentation/system-architecture/test-evidence/session-history-annotations-api-test-record.md), [query validation and device reads](../../documentation/system-architecture/test-evidence/api-consistency-device-reader-lifecycle-test-record.md) |
+| verification | [backend-verification-strategy.md](../../documentation/system-architecture/backend-verification-strategy.md), test records: [foundation](../../documentation/system-architecture/test-evidence/backend-foundation-test-record.md), [gateway and persistence](../../documentation/system-architecture/test-evidence/gateway-persistence-test-record.md), [authentication and authorisation](../../documentation/system-architecture/test-evidence/authentication-authorization-test-record.md), [device management and live telemetry](../../documentation/system-architecture/test-evidence/device-management-telemetry-api-test-record.md), [session history and annotations](../../documentation/system-architecture/test-evidence/session-history-annotations-api-test-record.md), [query validation and device reads](../../documentation/system-architecture/test-evidence/api-consistency-device-reader-lifecycle-test-record.md), [session analytics and trends](../../documentation/system-architecture/test-evidence/session-analytics-trends-test-record.md) |
 
 ## Environment
 
@@ -214,6 +217,20 @@ annotations together 64 MiB of charged storage; both refuse with 409. Annotation
 migration `0004` has no annotation account: adding an annotation answers 503 there, and the database must be created again.
 The client procedure is [frontend-session-integration.md](../../documentation/system-architecture/frontend-session-integration.md).
 
+### Session analytics and trends
+
+`GET /api/v1/sessions/{session_id}/analytics` and `GET /api/v1/analytics/trends` count what the device decided and the
+gateway stored; no answer is stored. Trends count live-device records unless `origin` names another origin. A session
+with more than 20 000 alert episodes has no summary (409), and one summary is computed at a time. Migration
+`0005_session_analytics` adds the number of windows in each hour of a session, kept by a trigger, and two indexes. It is
+applied with a backup at the first start, which takes longer the more history there is (measured for 30 days in the test
+record). Both operations need the encrypted store and the local user's consent to analytics. This release has no consent
+record, so they answer 403 `consent_required`; `/health/ready` says so (`session_analytics`, `consent_required`) and
+stays ready. Only code that builds the application itself can supply a consent (`create_app(analytics_consent=...)`), as
+the tests, the benchmarks and the demonstration do for synthetic records; there is no setting for it. The client
+procedure is
+[frontend-analytics-integration.md](../../documentation/system-architecture/frontend-analytics-integration.md).
+
 ### Synthetic demonstration and benchmark
 
 All of them use synthetic wearables only and a fresh temporary store (DPAPI with a tool-specific entropy); every output
@@ -228,8 +245,13 @@ connection-interval or power behaviour.
 .\.venv\Scripts\python.exe tools\device_api_benchmark.py --out device-bench.json  # device API performance
 .\.venv\Scripts\python.exe tools\session_api_demo.py                  # session history workflow on a loopback server
 .\.venv\Scripts\python.exe tools\session_api_benchmark.py --out session-bench.json  # session API performance
-.\.venv\Scripts\python.exe tools\session_workload_benchmark.py --populate --data DIR  # 30 days of synthetic history, about 45 min
+.\.venv\Scripts\python.exe tools\session_workload_benchmark.py --populate --data DIR  # 30 days of synthetic history, about an hour
 .\.venv\Scripts\python.exe tools\session_workload_benchmark.py --data DIR --out workload.json  # paced request mix, about 45 min
+.\.venv\Scripts\python.exe tools\session_workload_benchmark.py --populate --one-boot --data DIR2  # the same as one session
+.\.venv\Scripts\python.exe tools\session_analytics_demo.py                # analytics workflow with a synthetic consent
+.\.venv\Scripts\python.exe tools\session_analytics_benchmark.py --daily DIR --one-boot DIR2 --out analytics-bench.json
+.\.venv\Scripts\python.exe tools\summary_interference_benchmark.py --prepare --one-boot DIR2 --data DIR3  # adds fragmented sessions
+.\.venv\Scripts\python.exe tools\summary_interference_benchmark.py --data DIR3 --out interference.json  # long summaries beside everything else
 ```
 
 Keep benchmark reports out of the repository.

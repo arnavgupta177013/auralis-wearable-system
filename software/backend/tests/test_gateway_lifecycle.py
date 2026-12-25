@@ -24,19 +24,25 @@ from test_gateway import Rig, run, until
 ALL = ["read", "write", "admin"]
 
 
-def slow_disconnect(conn: Any, seconds: float, *, ignore_cancel: bool = False) -> asyncio.Event:
+def slow_disconnect(
+    conn: Any, seconds: float, *, ignore_cancel: bool = False, release: asyncio.Event | None = None
+) -> asyncio.Event:
     """Make ``conn.disconnect`` take ``seconds``; with ``ignore_cancel`` the first cancellation is swallowed (a
-    transport call that does not return when asked). Returns an event set when the disconnect has finished."""
+    transport call that does not return when asked). With ``release`` it lasts until that event is set, however slow the
+    computer is. Returns an event set when the disconnect has finished."""
     done = asyncio.Event()
     original = conn.disconnect
 
     async def disconnect() -> None:
+        async def last() -> None:
+            await (asyncio.sleep(seconds) if release is None else release.wait())
+
         try:
-            await asyncio.sleep(seconds)
+            await last()
         except asyncio.CancelledError:
             if not ignore_cancel:
                 raise
-            await asyncio.sleep(seconds)
+            await last()
         await original()
         done.set()
 
@@ -245,7 +251,8 @@ def test_a_revocation_whose_withdrawal_does_not_finish_is_recorded_and_reported(
         wait_state(c, s, dev, "streaming")
         devices = c.app.state.runtime.devices  # type: ignore[attr-defined]
         monkeypatch.setattr(devices.gateway, "config", replace(devices.gateway.config, transport_op_timeout_s=30.0))
-        done = on_loop(c, lambda: slow_disconnect(transport.active["syn-1"], 1.0, ignore_cancel=True))
+        release = asyncio.Event()
+        done = on_loop(c, lambda: slow_disconnect(transport.active["syn-1"], 0, ignore_cancel=True, release=release))
         with captured(caplog, logging.INFO):
             r = c.post(f"/api/v1/devices/{dev}/revocation", headers=bearer(s))
         assert r.status_code == 200
@@ -254,6 +261,7 @@ def test_a_revocation_whose_withdrawal_does_not_finish_is_recorded_and_reported(
         revoked = [m for m in caplog.records if m.getMessage() == "device.revoked"]
         assert revoked[-1].levelno == logging.WARNING
         assert devices.gateway.workers.get("syn-1") is not None  # still closing, still tracked
+        on_loop(c, release.set)
         wait_for(done.is_set, 10.0)
         wait_for(lambda: "syn-1" not in devices.gateway.workers)
         connects = transport.connects

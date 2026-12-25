@@ -142,7 +142,8 @@ def _app_with_test_routes() -> FastAPI:
     app = create_app(Settings(environment="test"))
 
     async def boom() -> None:
-        raise RuntimeError("logit=0.73 for participant S2")  # must never reach the response or the log
+        # Must never reach the response or the log. No time of day contains 88, so the log lines cannot by chance.
+        raise RuntimeError("logit=88.73 for participant S2")
 
     async def typed(n: int) -> dict[str, int]:
         return {"n": n}
@@ -156,13 +157,13 @@ def test_unhandled_exception_is_contained_without_leaking_its_message(capfd):
     with TestClient(_app_with_test_routes(), base_url="http://127.0.0.1", raise_server_exceptions=False) as c:
         r = c.get("/test/boom")
         body = assert_envelope(r, 500, ErrorCode.INTERNAL_ERROR)
-        assert "0.73" not in str(body)
+        assert "88.73" not in str(body)
         assert "participant" not in str(body)
         assert c.get("/health/live").status_code == 200
     logged = capfd.readouterr().err
     assert "app.unhandled_exception" in logged
     assert "RuntimeError" in logged
-    assert "0.73" not in logged
+    assert "88.73" not in logged
     assert "participant" not in logged
     assert "test_http_api.py:" in logged  # frame locations are kept
     assert "Users" not in logged  # no local directories

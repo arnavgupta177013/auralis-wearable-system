@@ -33,9 +33,7 @@ from ..domain.application import (
     Preferences,
     PrivacySummary,
     RetentionSettings,
-    SessionAnalytics,
     SyncState,
-    TrendBucket,
 )
 from ..domain.common import ContractModel, DeviceId, UtcTimestamp
 from ..domain.records import AdmittedRecord
@@ -204,25 +202,6 @@ def build_planned_app() -> FastAPI:  # noqa: PLR0915 - one declaration per plann
     # --- served elsewhere: identity, real-time tickets and authentication (api/auth.py); features, discovery,
     # onboarding, devices and the live snapshot (api/devices.py); recording sessions, their records and annotations
     # (api/sessions.py). See implemented-v1.json.
-
-    # --- analytics
-    async def get_session_analytics(session_id: SessionPath) -> SessionAnalytics:
-        """Coverage-aware session summary with denominators, alert episodes and limitations."""
-        _not_implemented()
-
-    async def get_trends(
-        device_id: Annotated[str, Query(pattern=r"^dev_[0-9a-z]{20,40}$")],
-        start: Annotated[UtcTimestamp, Query(alias="from")],
-        end: Annotated[UtcTimestamp, Query(alias="to")],
-        bucket: Annotated[Literal["hour", "day"], Query()] = "day",
-    ) -> list[TrendBucket]:
-        """Coverage-aware trend buckets (at most 366)."""
-        _not_implemented()
-
-    op("GET", "/sessions/{session_id}/analytics", get_session_analytics, tag="analytics", response=SessionAnalytics,
-       milestone=APPLICATION, errors=(404, 403))  # fmt: skip
-    op("GET", "/analytics/trends", get_trends, tag="analytics", response=list[TrendBucket], milestone=APPLICATION,
-       errors=(403,))  # fmt: skip
 
     # --- synchronisation
     async def get_sync_changes(

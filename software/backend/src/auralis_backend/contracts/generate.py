@@ -142,6 +142,7 @@ ERROR_STATUS: dict[ErrorCode, int] = {
     ErrorCode.SERVICE_UNAVAILABLE: 503,
     ErrorCode.ANNOTATION_SESSION_LIMIT_REACHED: 409,
     ErrorCode.ANNOTATION_STORAGE_LIMIT_REACHED: 409,
+    ErrorCode.ANALYTICS_EPISODE_LIMIT_REACHED: 409,
 }
 RETRYABLE = frozenset(
     {ErrorCode.NOT_READY, ErrorCode.RATE_LIMITED, ErrorCode.SERVICE_UNAVAILABLE, ErrorCode.EXPORT_NOT_READY}
@@ -162,11 +163,13 @@ def implemented_openapi() -> dict[str, Any]:
         "the local identity and real-time tickets (ADR-B11), the supported-feature matrix, device discovery, "
         "registration, management and revocation, connection requests, and per-device health, capabilities, "
         "compatibility and live snapshot, recording sessions with their stored inference, status, event and gap "
-        "records, and user annotations. Every operation under /api/ requires an access credential (localBearer) "
-        "unless it is marked otherwise; the public bootstrap and refresh operations require an allowed Origin and "
-        "X-Auralis-Request: 1 instead. Device and session operations also check the credential's device and "
-        "data-origin access (an inaccessible device or session is answered as unknown). No analytics, alert, export "
-        "or deletion operation is served; the rest of the application API is described in planned-v1.json."
+        "records, user annotations, session analytics and trends. Every operation under /api/ requires an access "
+        "credential (localBearer) unless it is marked otherwise; the public bootstrap and refresh operations require "
+        "an allowed Origin and X-Auralis-Request: 1 instead. Device and session operations also check the "
+        "credential's device and data-origin access (an inaccessible device or session is answered as unknown). "
+        "Session analytics and trends also need the local user's consent to analytics and answer 403 consent_required"
+        " without it; no operation of this release records that consent. No alert, export or deletion operation is "
+        "served; the rest of the application API is described in planned-v1.json."
     )
     doc.setdefault("components", {})["securitySchemes"] = {
         "localBearer": {

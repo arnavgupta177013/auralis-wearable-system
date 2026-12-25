@@ -310,9 +310,10 @@ class Stream:
         lag.start()
         order = sorted(self.peers.values())
         begin, cpu = time.perf_counter(), time.process_time()
-        total = int(seconds * DEVICES / STEP_S)
+        devices = len(order)
+        total = int(seconds * devices / STEP_S)
         for tick in range(total):
-            await asyncio.sleep(max(0.0, begin + tick * STEP_S / DEVICES - time.perf_counter()))
+            await asyncio.sleep(max(0.0, begin + tick * STEP_S / devices - time.perf_counter()))
             peer = order[tick % len(order)]
             emitted[(peer, self.b.transport.wearables[peer].next_inference_seq)] = time.perf_counter_ns()
             self.b.transport.emit(peer, 1)

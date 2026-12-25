@@ -1,7 +1,8 @@
-"""Application-level domain models (planned; backend-data-contracts.md, "Application records").
+"""Application-level domain models (backend-data-contracts.md, "Application records").
 
-None of these is produced by this release. They fix the shape of the planned application API so the frontend
-contract can be reviewed and generated now. Their rules follow the device contract:
+This release produces ``SessionAnalytics`` and ``TrendBucket`` (``analytics/``) and the records of a session's history.
+The others fix the shape of the planned application API so the frontend contract can be reviewed and generated now.
+Their rules follow the device contract:
 
 * a **recording session** is one boot of one device as observed by the gateway (``device_id``, ``boot_id``):
   device counters and the calibration state restart with every boot, so a boot is the unit inside which device
@@ -102,7 +103,11 @@ class AlertEpisode(ContractModel):
     interpretation: Literal["pattern_resembling_laboratory_stressor_response"] = (
         "pattern_resembling_laboratory_stressor_response"
     )
-    interrupted_by: Literal["none", "withheld_window", "data_gap", "session_end"]
+    interrupted_by: Literal["none", "withheld_window", "not_ready", "data_gap", "session_end"] = Field(
+        description="What directly follows the last window: none, a negative smoothed alert (the end was observed); "
+        "withheld_window or not_ready, a window without a decision; data_gap, a window that was never received; "
+        "session_end, nothing yet."
+    )
 
 
 class WithheldReasonCount(ContractModel):

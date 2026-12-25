@@ -10,9 +10,11 @@ from __future__ import annotations
 import hashlib
 import hmac
 import itertools
+import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from auralis_ble import protocol as P
 from sqlalchemy import Connection
@@ -182,8 +184,44 @@ UNDO_SESSION_HISTORY = (
 )
 
 
+#: What 0005_session_analytics added.
+UNDO_SESSION_ANALYTICS = (
+    "DROP TRIGGER tr_records_window_hours",
+    "DROP TABLE window_hours",
+    "DROP INDEX ix_records_window_outcome",
+    "DROP INDEX ix_records_withheld_reasons",
+    "UPDATE alembic_version SET version_num = '0004_session_history'",
+)
+
+
+def hours_counted_from_records(conn: Connection) -> list[tuple[Any, ...]]:
+    """What ``window_hours`` must hold, counted from the payloads of the stored windows without SQL arithmetic."""
+    hours: dict[tuple[int, str], list[int]] = {}
+    for pk, at, payload in conn.exec_driver_sql(
+        "SELECT recording_session_pk, received_at, payload_json FROM records "
+        "WHERE record_type = 'inference' AND is_conflict = 0"
+    ):
+        window = json.loads(payload)["window"]
+        counts = hours.setdefault((pk, at.partition(":")[0]), [0, 0, 0, 0])
+        counts[("valid", "withheld", "not_ready").index(window["inference"]["state"])] += 1
+        counts[3] += window["inference"]["state"] == "valid" and window["decision"]["smoothed_alert"]
+    return sorted((*key, *counts) for key, counts in hours.items())
+
+
+def stored_hours(conn: Connection) -> list[tuple[Any, ...]]:
+    columns = "recording_session_pk, hour, windows_valid, windows_withheld, windows_not_ready, windows_positive"
+    return [tuple(r) for r in conn.exec_driver_sql(f"SELECT {columns} FROM window_hours ORDER BY 1, 2")]  # noqa: S608
+
+
+def undo_session_analytics(conn: Connection) -> None:
+    """Turn a current database into what the release before session analytics wrote (0004), rows kept."""
+    for statement in UNDO_SESSION_ANALYTICS:
+        conn.exec_driver_sql(statement)
+
+
 def undo_session_history(conn: Connection) -> None:
     """Turn a current database into what the release before session history wrote (0003), rows kept."""
+    undo_session_analytics(conn)
     for statement in UNDO_SESSION_HISTORY:
         conn.exec_driver_sql(statement)
 

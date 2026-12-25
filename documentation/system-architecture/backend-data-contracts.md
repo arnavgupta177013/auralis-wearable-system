@@ -43,7 +43,7 @@
 | calibration state | `InferenceWindow.calibration`; `DeviceStatus.calibration`; calibration events | `telemetry.py`, `device_status.py`, `events.py` | implemented |
 | reliability events | `DeviceEvent` (8 payload kinds) | `events.py` | implemented |
 | user-generated events | `ButtonMarker` (device button); `UserAnnotation` (application) | `events.py` | implemented (annotations served 23 Dec 2026) |
-| alert state | `InferenceWindow.alert`, `DeviceStatus.alert`, `AlertStateChanged`, `AlertEpisode` | several | implemented / planned |
+| alert state | `InferenceWindow.alert`, `DeviceStatus.alert`, `AlertStateChanged`, `AlertEpisode` | several | implemented |
 | battery and power | `DeviceStatus.hardware.power`; `DeviceHealth.battery_mv_uncalibrated` | `device_status.py`, `application.py` | implemented / planned |
 | synchronisation state | `SyncState`, `SyncCursor` | `application.py`, `sessions.py` | planned API model |
 | data gaps | `DataGap`, `GapKind` | `sessions.py` | implemented |
@@ -221,15 +221,16 @@ counts from an expected total.
 ### 3.7 Application models (planned API; summary)
 
 `DeviceHealth` and `LiveSnapshot` are served since 21 Dec 2026 (application-api-contract.md section 1.2),
-`RecordingSession` with `Coverage` and `WindowCounts` since 23 Dec 2026 (section 1.3); the other models are planned.
+`RecordingSession` with `Coverage` and `WindowCounts` since 23 Dec 2026 (section 1.3), `SessionAnalytics` with
+`AlertEpisode`, and `TrendBucket`, since 24 Dec 2026 (section 1.4, only with consent); the other models are planned.
 
 | model | key fields and rules |
 |---|---|
 | `RecordingSession` | `session_id` (`ses_…`), one per device boot (`boot_id` + `boot_generation`); `origin`; `model_identity` (`D/stepc-1/f52d357a`); `protocol_version`; `local_utc_offset_minutes` (gateway host offset at the first record, null when unavailable; section 5); `coverage` |
 | `Coverage`, `WindowCounts` | `observed = valid + withheld + not_ready` (validated); `valid_fraction_of_observed` (null when nothing observed; **not** a share of wall-clock time); `expected_windows` null when the device time span is unknown; `missing_windows_reported`; `unobserved_ms` |
-| `SessionAnalytics` | `positive_smoothed_windows`, `positive_fraction_of_valid` (denominator: valid windows; null when none); `withheld_reasons` (only real reason names); `alert_episodes`; `calibration_outcomes`; `limitations` (plain-language) |
-| `AlertEpisode` | `kind = smoothed_model_alert`; `interpretation = pattern_resembling_laboratory_stressor_response`; never "stress attack" or "anxiety" |
-| `TrendBucket` | per hour/day; shares null when a bucket has no valid window |
+| `SessionAnalytics` | `positive_smoothed_windows`, `positive_fraction_of_valid` (denominator: valid windows; null when none); `withheld_reasons` (only real reason names; a window counts under each of its reasons, not ready windows are left out); `alert_episodes`; `calibration_outcomes`; `limitations` (plain-language) |
+| `AlertEpisode` | consecutive windows with a positive smoothed alert, never continued over a withheld, not ready or missing window; `interval` bounds the time from the end of the first to the end of the last window; `interrupted_by` says what directly follows the run: `none` (a negative window), `withheld_window`, `not_ready`, `data_gap` or `session_end` (application-api-contract.md section 1.4); at most one episode for each positive window, at most 20,000 in a summary; `kind = smoothed_model_alert`; `interpretation = pattern_resembling_laboratory_stressor_response`; never "stress attack" or "anxiety" |
+| `TrendBucket` | UTC hour or day by receipt time, records of the one origin that was asked for (`device_live` by default; the bucket does not repeat it), end excluded, cut at the requested range; shares null when a bucket has no valid window |
 | `DeviceHealth` | connection state, freshness, last seen, compatibility, latest status, `battery_mv_uncalibrated` |
 | `LiveSnapshot` | latest inference and status with separate freshness, the open gap if any |
 | `SyncState` | `device_history_recoverable = false` (constant), `gateway_persistence`, `last_change_cursor` |

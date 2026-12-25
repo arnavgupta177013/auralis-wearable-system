@@ -49,7 +49,7 @@ def _service(request: Request) -> SessionService:
     return service
 
 
-def _fail(e: SessionHistoryError) -> ApiError:
+def history_error(e: SessionHistoryError) -> ApiError:
     """The HTTP form of a refusal by the session service."""
     if isinstance(e, SessionNotFoundError):
         return ApiError(404, ErrorCode.SESSION_NOT_FOUND, "No such recording session.")
@@ -89,11 +89,11 @@ def _doc(description: str) -> dict[str, Any]:
     return {"model": ErrorResponse, "description": description}
 
 
-_COMMON: Final[dict[int | str, dict[str, Any]]] = {
+COMMON_RESPONSES: Final[dict[int | str, dict[str, Any]]] = {
     **ERRORS,
     503: _doc("service_unavailable (storage disabled, full or unavailable)"),
 }
-_NOT_FOUND: Final[dict[int | str, dict[str, Any]]] = {404: _doc("session_not_found")}
+NOT_FOUND_RESPONSES: Final[dict[int | str, dict[str, Any]]] = {404: _doc("session_not_found")}
 _PAGED: Final[dict[int | str, dict[str, Any]]] = {
     400: _doc("malformed_request, untrusted_host, cursor_invalid"),
     410: _doc("cursor_expired"),
@@ -105,7 +105,7 @@ _PAGED: Final[dict[int | str, dict[str, Any]]] = {
     operation_id="list_sessions",
     summary="Recording sessions (one per observed device boot), newest first",
     response_model=Page[RecordingSession],
-    responses={**_COMMON, **_PAGED},
+    responses={**COMMON_RESPONSES, **_PAGED},
     openapi_extra=openapi_extra("list_sessions"),
 )
 async def list_sessions(
@@ -137,7 +137,7 @@ async def list_sessions(
     try:
         body = await _service(request).list_sessions(principal, query, cursor, limit)
     except SessionHistoryError as e:
-        raise _fail(e) from None
+        raise history_error(e) from None
     return Response(body, media_type=_JSON)
 
 
@@ -146,7 +146,7 @@ async def list_sessions(
     operation_id="get_session",
     summary="One recording session with its coverage",
     response_model=RecordingSession,
-    responses={**_COMMON, **_NOT_FOUND},
+    responses={**COMMON_RESPONSES, **NOT_FOUND_RESPONSES},
     openapi_extra=openapi_extra("get_session"),
 )
 async def get_session(
@@ -161,7 +161,7 @@ async def get_session(
     try:
         return await _service(request).get_session(principal, session_id)
     except SessionHistoryError as e:
-        raise _fail(e) from None
+        raise history_error(e) from None
 
 
 @router.get(
@@ -169,7 +169,7 @@ async def get_session(
     operation_id="list_session_inferences",
     summary="Inference windows in device sequence order (features, score, decision, signal quality, validity)",
     response_model=Page[InferenceWindowRecord],
-    responses={**_COMMON, **_PAGED, **_NOT_FOUND},
+    responses={**COMMON_RESPONSES, **_PAGED, **NOT_FOUND_RESPONSES},
     openapi_extra=openapi_extra("list_session_inferences"),
 )
 async def list_session_inferences(
@@ -187,7 +187,7 @@ async def list_session_inferences(
     try:
         body = await _service(request).inferences(principal, session_id, state, cursor, limit)
     except SessionHistoryError as e:
-        raise _fail(e) from None
+        raise history_error(e) from None
     return Response(body, media_type=_JSON)
 
 
@@ -196,7 +196,7 @@ async def list_session_inferences(
     operation_id="list_session_status",
     summary="Device status records (reliability, calibration, sensors, alert manager, power)",
     response_model=Page[DeviceStatusRecord],
-    responses={**_COMMON, **_PAGED, **_NOT_FOUND},
+    responses={**COMMON_RESPONSES, **_PAGED, **NOT_FOUND_RESPONSES},
     openapi_extra=openapi_extra("list_session_status"),
 )
 async def list_session_status(
@@ -212,7 +212,7 @@ async def list_session_status(
     try:
         body = await _service(request).status(principal, session_id, cursor, limit)
     except SessionHistoryError as e:
-        raise _fail(e) from None
+        raise history_error(e) from None
     return Response(body, media_type=_JSON)
 
 
@@ -221,7 +221,7 @@ async def list_session_status(
     operation_id="list_session_events",
     summary="Device events (reliability, alert, faults, calibration, power interlock, button marker)",
     response_model=Page[DeviceEventRecord],
-    responses={**_COMMON, **_PAGED, **_NOT_FOUND},
+    responses={**COMMON_RESPONSES, **_PAGED, **NOT_FOUND_RESPONSES},
     openapi_extra=openapi_extra("list_session_events"),
 )
 async def list_session_events(
@@ -238,7 +238,7 @@ async def list_session_events(
     try:
         body = await _service(request).events(principal, session_id, kind, cursor, limit)
     except SessionHistoryError as e:
-        raise _fail(e) from None
+        raise history_error(e) from None
     return Response(body, media_type=_JSON)
 
 
@@ -247,7 +247,7 @@ async def list_session_events(
     operation_id="list_session_gaps",
     summary="Intervals and counts the gateway did not observe; never filled or interpolated",
     response_model=Page[DataGap],
-    responses={**_COMMON, **_PAGED, **_NOT_FOUND},
+    responses={**COMMON_RESPONSES, **_PAGED, **NOT_FOUND_RESPONSES},
     openapi_extra=openapi_extra("list_session_gaps"),
 )
 async def list_session_gaps(
@@ -263,7 +263,7 @@ async def list_session_gaps(
     try:
         body = await _service(request).gaps(principal, session_id, cursor, limit)
     except SessionHistoryError as e:
-        raise _fail(e) from None
+        raise history_error(e) from None
     return Response(body, media_type=_JSON)
 
 
@@ -272,7 +272,7 @@ async def list_session_gaps(
     operation_id="list_session_annotations",
     summary="User annotations of a session",
     response_model=Page[UserAnnotation],
-    responses={**_COMMON, **_PAGED, **_NOT_FOUND},
+    responses={**COMMON_RESPONSES, **_PAGED, **NOT_FOUND_RESPONSES},
     openapi_extra=openapi_extra("list_session_annotations"),
 )
 async def list_session_annotations(
@@ -288,7 +288,7 @@ async def list_session_annotations(
     try:
         body = await _service(request).annotations(principal, session_id, cursor, limit)
     except SessionHistoryError as e:
-        raise _fail(e) from None
+        raise history_error(e) from None
     return Response(body, media_type=_JSON)
 
 
@@ -299,8 +299,8 @@ async def list_session_annotations(
     status_code=status.HTTP_201_CREATED,
     response_model=UserAnnotation,
     responses={
-        **_COMMON,
-        **_NOT_FOUND,
+        **COMMON_RESPONSES,
+        **NOT_FOUND_RESPONSES,
         409: _doc("annotation_session_limit_reached, annotation_storage_limit_reached"),
         422: _doc("request_validation_failed, idempotency_key_reused"),
     },
@@ -323,7 +323,7 @@ async def create_session_annotation(
     try:
         outcome = await _service(request).create_annotation(principal, session_id, body, idempotency_key)
     except SessionHistoryError as e:
-        raise _fail(e) from None
+        raise history_error(e) from None
     response.status_code = outcome.status_code
     response.headers["Location"] = f"{PREFIX}/sessions/{session_id}/annotations"
     return outcome.annotation

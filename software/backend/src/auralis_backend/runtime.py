@@ -2,7 +2,7 @@
 
 ``AppRuntime`` is created by the application factory, stored on ``app.state.runtime`` and handed to route handlers
 through ``get_runtime``. Services (telemetry storage and ingestion, authentication, device management with its gateway,
-session history) live here, so routes never construct services or reach module globals.
+session history, analytics) live here, so routes never construct services or reach module globals.
 """
 
 from __future__ import annotations
@@ -15,6 +15,8 @@ from auralis_ble import __version__ as BLE_CLIENT_VERSION
 from auralis_ble import protocol as P
 from fastapi import Request
 
+from .analytics.consent import AnalyticsConsent
+from .analytics.service import AnalyticsService
 from .auth.repository import ANCHOR_NAME, CredentialAnchor
 from .auth.service import AuthService, ConsoleSink
 from .ble.compatibility import (
@@ -38,8 +40,8 @@ EXPECTED_BLE_CLIENT_VERSION: Final = "1.3.0"
 
 #: Components planned for later milestones: listed, never reported ready.
 PLANNED_COMPONENTS: Final = {
-    "application_api": "planned: analytics, alert, export and deletion operations (authentication, identity, real-time "
-    "ticket, device management, live snapshot, session history and annotation operations are served)",
+    "application_api": "planned: alert, export and deletion operations (authentication, identity, real-time ticket, "
+    "device management, live snapshot, session history, annotation, session analytics and trend operations are served)",
     "realtime_events": "planned: the WebSocket stream (ticket admission is implemented; the stream is not served)",
     "simulator": "planned: simulator and frontend handoff milestone",
 }
@@ -67,6 +69,7 @@ class AppRuntime:
     auth: AuthService
     devices: DeviceService
     sessions: SessionService
+    analytics: AnalyticsService
     #: Key protector for the store (None: the operating system's, DPAPI). Tests substitute failing protectors.
     key_protector: KeyProtector | None = None
     started_monotonic: float = field(default_factory=time.monotonic)
@@ -86,9 +89,11 @@ class AppRuntime:
         transport: BleTransport | None = None,
         gateway_config: GatewayConfig | None = None,
         gate_limits: GateLimits | None = None,
+        analytics_consent: AnalyticsConsent | None = None,
     ) -> AppRuntime:
         """``transport`` is the BLE transport of the device gateway. The production entry point passes none (physical
-        collection is not authorised); tests and the synthetic demonstration inject a simulated transport."""
+        collection is not authorised); tests and the synthetic demonstration inject a simulated transport.
+        ``analytics_consent`` answers for the local user's consent to analytics; without it there is none."""
         reg = ComponentRegistry()
         reg.set("configuration", ComponentStatus.READY, required=True, detail="validated at start-up")
         problems = ble_policy_self_check()
@@ -105,6 +110,7 @@ class AppRuntime:
             reg.set(name, ComponentStatus.NOT_IMPLEMENTED, required=False, detail=detail)
         telemetry = TelemetryServices.create(settings)
         telemetry.report(reg)
+        sessions = SessionService(storage_enabled=settings.storage_enabled)
         runtime = cls(
             settings=settings,
             components=reg,
@@ -118,7 +124,8 @@ class AppRuntime:
                 gateway_config=gateway_config,
                 gate_limits=gate_limits,
             ),
-            sessions=SessionService(storage_enabled=settings.storage_enabled),
+            sessions=sessions,
+            analytics=AnalyticsService(sessions, analytics_consent),
             key_protector=key_protector,
         )
         runtime.refresh_components()
@@ -160,6 +167,8 @@ class AppRuntime:
         self.components.set("device_management", ComponentStatus(status), required=False, detail=detail, state=state)
         status, detail, state = self.sessions.readiness()
         self.components.set("session_history", ComponentStatus(status), required=False, detail=detail, state=state)
+        status, detail, state = self.analytics.readiness()
+        self.components.set("session_analytics", ComponentStatus(status), required=False, detail=detail, state=state)
         ready, detail, state = self.auth.readiness()
         self.components.set(
             "authentication",

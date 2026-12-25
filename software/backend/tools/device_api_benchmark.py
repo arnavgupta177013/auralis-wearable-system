@@ -298,7 +298,11 @@ def require_permanent_startup_objects() -> None:
 
 @contextlib.asynccontextmanager
 async def application(
-    root: Path, transport: AdvertisingTransport, *, limits: dict[Any, Limit] | None = None
+    root: Path,
+    transport: AdvertisingTransport,
+    *,
+    limits: dict[Any, Limit] | None = None,
+    analytics_consent: Any = None,
 ) -> AsyncIterator[Bench]:
     """The application with its lifespan on this event loop, and an in-process client."""
     console = Console()
@@ -312,6 +316,7 @@ async def application(
         enrolment_console=console,
         auth=auth,
         transport=transport,
+        analytics_consent=analytics_consent,
         dedicated_process=True,  # as serve
     )
     async with (

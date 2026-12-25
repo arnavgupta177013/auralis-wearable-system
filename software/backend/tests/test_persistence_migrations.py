@@ -3,12 +3,15 @@ failed migration leaves the database unchanged, and a schema from a newer releas
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import inspect, text
+from sqlalchemy.schema import CreateIndex
 
 from auralis_backend.persistence import migrate
 from auralis_backend.persistence.engine import writer_engine
@@ -31,10 +34,32 @@ def test_head_is_the_schema_revision_the_code_writes():
         "0001_initial",
         "0002_authentication",
         "0003_device_management",
+        "0004_session_history",
         SCHEMA_REVISION,
     }
 
 
+def _index_ddl(statement: str) -> str:
+    return re.sub(r"\s+", " ", statement).strip()
+
+
+def test_every_index_is_the_one_the_metadata_describes(engine):
+    """Read from the stored DDL: the comparison below cannot see an index on an expression."""
+    migrate.upgrade_to_head(engine)
+    with engine.connect() as conn:
+        rows = conn.exec_driver_sql("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL")
+        stored = {name: _index_ddl(sql) for name, sql in rows}
+        described = {
+            str(i.name): _index_ddl(str(CreateIndex(i).compile(conn)))
+            for t in metadata.sorted_tables
+            for i in t.indexes
+        }
+    assert stored == described
+
+
+# SQLAlchemy and Alembic say so for each of the two indexes on an expression; the test above compares them.
+@pytest.mark.filterwarnings("ignore:Skipped unsupported reflection of expression-based index:sqlalchemy.exc.SAWarning")
+@pytest.mark.filterwarnings("ignore:autogenerate skipping metadata-specified expression-based index:UserWarning")
 def test_migrated_database_equals_the_metadata(engine):
     assert migrate.pending(engine) == (None, SCHEMA_REVISION)
     migrate.upgrade_to_head(engine)
