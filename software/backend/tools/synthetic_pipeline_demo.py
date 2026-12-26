@@ -38,6 +38,7 @@ from sqlalchemy.exc import OperationalError  # noqa: E402
 from _synthetic import ScriptedTransport, SyntheticWearable  # noqa: E402
 from _wire import Info  # noqa: E402
 from auralis_backend.ble.reconnect import ReconnectPolicy  # noqa: E402
+from auralis_backend.domain.application import ConsentPurpose  # noqa: E402
 from auralis_backend.domain.common import DataOrigin  # noqa: E402
 from auralis_backend.domain.sessions import ConnectionState, GapKind  # noqa: E402
 from auralis_backend.gateway.service import GatewayConfig, GatewayService  # noqa: E402
@@ -87,6 +88,7 @@ class Pipeline:
     async def start(self, **gateway: Any) -> None:
         self.store = TelemetryStore(StorageConfig(self.root, min_free_bytes=64 * 1024 * 1024), self.protector)
         self.report = await asyncio.to_thread(self.store.open)
+        self.store.change_consent(ConsentPurpose.LOCAL_STORAGE, "granted")  # the synthetic user's
         self.ing = IngestionService(self.store, IngestionConfig(flush_interval_s=0.02, recovery_interval_s=0.2))
         self.ing.start()
         cfg: dict[str, Any] = {"tick_interval_s": 0.05, "reconnect": FAST_RECONNECT, "connect_timeout_s": 1.0}

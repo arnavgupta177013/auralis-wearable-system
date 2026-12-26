@@ -3,13 +3,13 @@
 | item | value |
 |---|---|
 | audience | the frontend developer of the companion application (browser client) |
-| status | served since 24 Dec 2026, **but refused in every real deployment until consent management is served** (section 2); verified with synthetic recordings and a synthetic consent only |
+| status | served since 24 Dec 2026, usable since 25 Dec 2026 when the local user consents (section 2); verified with synthetic recordings and the consent of a synthetic user only |
 | contract | `software/backend/contracts/openapi/implemented-v1.json` (served operations); schemas `SessionAnalytics` and `TrendBucket` in `contracts/schemas/`; [application-api-contract.md](application-api-contract.md) section 1.4 |
-| prerequisites | [frontend-authentication-integration.md](frontend-authentication-integration.md) (enrolment, access credential, refresh); [frontend-session-integration.md](frontend-session-integration.md) (sessions, coverage, paging) |
+| prerequisites | [frontend-authentication-integration.md](frontend-authentication-integration.md) (enrolment, access credential, refresh); [frontend-session-integration.md](frontend-session-integration.md) (sessions, coverage, paging); [frontend-privacy-consent-integration.md](frontend-privacy-consent-integration.md) (asking for consent) |
 | what the frontend owns | charts, wording, local time display, showing missing data as missing |
 | what the backend owns | every count, share, episode and bucket. The frontend never derives them from single windows and never recomputes a decision |
 
-The JSON examples are answers of the real application to a synthetic history with a synthetic consent. An automated test
+The JSON examples are answers of the real application to a synthetic history, with the consent of a synthetic user. An automated test
 validates them against the generated schemas and compares them with the application's answers to the same history. The
 records behind them carry the origins `device_live` and `simulated` as labels only; nothing was measured.
 
@@ -57,18 +57,19 @@ Signing in is not consent. Until the local user has consented to analytics, both
 }
 ```
 
-**This release stores no consent and serves no operation that records one** (`grant_consent`, `list_consents` and
-`withdraw_consent` are planned). A real installation therefore answers `403 consent_required` to every request, whatever is
-stored. Build the screens against the examples or a mock, behind a switch, and ship the refused state:
+The user gives this consent with `grant_consent` for the purpose `analytics`, and can withdraw it at any time. How to ask,
+which text to show and how to keep the state true is in
+[frontend-privacy-consent-integration.md](frontend-privacy-consent-integration.md). A new installation refuses until then, and
+so does one after a restored backup or a changed notice. For the analytics screens:
 
 * Read `GET /api/v1/features` at start-up. `analytics.session_summary` and `analytics.trends` are `available` only when both the
   encrypted store and the consent are there; otherwise `requires_backend` with the reason in `detail`.
-* Show "Analytics need your consent, which this version cannot record yet", not an error, and **no chart**. Do not offer a
-  consent button that leads nowhere, and never keep a consent of your own in the browser: the backend would not know it.
+* Show "Analytics need your consent" with a way to the question, not an error, and **no chart**. Never keep a consent of
+  your own in the browser: the backend decides at every request.
 * Do not repeat the request in a loop (`retryable` is `false`). The rest of the application works without consent.
 * `403` has two codes. `consent_required` is this state; `forbidden` means that the credential lacks the scope `read`.
-* Once consent can be withdrawn, the next request is refused, and one in progress is refused as well. Remove what is on the
-  screen and in memory when `consent_required` arrives.
+* After a withdrawal the next request is refused, and one in progress is refused as well, also if the user agrees again
+  before it ends: send it again. Remove what is on the screen and in memory when `consent_required` arrives.
 
 ## 3. A session summary
 

@@ -35,6 +35,7 @@ def test_head_is_the_schema_revision_the_code_writes():
         "0002_authentication",
         "0003_device_management",
         "0004_session_history",
+        "0005_session_analytics",
         SCHEMA_REVISION,
     }
 

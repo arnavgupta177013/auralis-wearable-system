@@ -164,7 +164,8 @@ def test_the_previous_schema_is_exactly_the_first_revision(tmp_path):
     """The downgrade helper reproduces the previous release's schema exactly (compared with a database migrated to
     0001 only), so the migration test starts from a faithful copy; 0002 only adds its own objects, and 0003 adds
     its own table and index and three nullable columns of ``devices``, and 0004 its own tables, triggers, indexes and
-    columns of ``recording_sessions`` and ``deletion_audit``."""
+    columns of ``recording_sessions`` and ``deletion_audit``, and 0005 and 0006 their own tables, trigger, indexes and
+    two more columns of ``recording_sessions``."""
 
     populate(tmp_path)
     downgraded = downgrade_to_previous_schema(tmp_path)
@@ -202,6 +203,11 @@ def test_the_previous_schema_is_exactly_the_first_revision(tmp_path):
         "ix_records_withheld_reasons",
         "window_hours",
         "tr_records_window_hours",
+        "consent_records",
+        "privacy_events",
+        "ix_privacy_events_topic_id",
+        "retention_settings",
+        "ix_records_conflict_of",
     }
     extended = {"devices", "recording_sessions", "deletion_audit"}
     assert set(head) - set(fresh) == {r for r in head if r[1] in added | extended}

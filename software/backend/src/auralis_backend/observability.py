@@ -104,6 +104,7 @@ class OperationalEvent(StrEnum):
     PERSIST_FAILED = "persist.failed"
     PERSIST_RECOVERED = "persist.recovered"
     PERSIST_CARRY_DISCARDED = "persist.carry_discarded"
+    RECORDING_REFUSED = "recording.refused"
     STORAGE_OPENED = "storage.opened"
     STORAGE_OPEN_FAILED = "storage.open_failed"
     STORAGE_RECOVERY_REQUIRED = "storage.recovery_required"
@@ -155,6 +156,15 @@ class OperationalEvent(StrEnum):
     ANNOTATION_REFUSED = "annotation.refused"
     ANALYTICS_CONSENT_REQUIRED = "analytics.consent_required"
     ANALYTICS_CONSENT_FAILED = "analytics.consent_failed"
+    PRIVACY_CONSENT_CHANGED = "privacy.consent_changed"
+    PRIVACY_CHANGE_REFUSED = "privacy.change_refused"
+    PRIVACY_PERSISTENCE_FAILED = "privacy.persistence_failed"
+    PRIVACY_WITHDRAWAL_UNPROTECTED = "privacy.withdrawal_unprotected"
+    PRIVACY_RETENTION_REPLACED = "privacy.retention_replaced"
+    PRIVACY_SERVICE_STOPPED = "privacy.service_stopped"
+    RETENTION_APPLIED = "retention.applied"
+    RETENTION_FAILED = "retention.failed"
+    RETENTION_SKIPPED = "retention.skipped"
 
 
 def _redact_value(key: str, value: Any) -> Any:

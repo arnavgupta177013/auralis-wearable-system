@@ -1,9 +1,8 @@
-"""Consent and access of the analytics operations. This release has no consent record and no operation that creates
-one: without an authority that says ``granted`` both operations answer 403 ``consent_required``, whatever is stored."""
+"""Consent and access of the analytics operations: without the recorded consent of the user both answer 403
+``consent_required``, whatever is stored. The operations that record it are tested in test_privacy_api.py."""
 
 from __future__ import annotations
 
-import inspect
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
@@ -12,16 +11,13 @@ from typing import Any
 import pytest
 from sqlalchemy import event
 
-from _analytics import ANALYTICS, TRENDS, Consent, analytics_client, play, summary, trends
+from _analytics import ANALYTICS, TRENDS, analytics_client, play, summary, trends
 from _auth import Clocks, Console, auth_client, auth_settings, bearer, make_service
-from _devices import PROTECTOR, device_client, enrol, headers, restrict
+from _devices import PROTECTOR, decide, device_client, enrol, headers, restrict
 from _sessions import Recorder, get, history_client, recording, refusal
-from auralis_backend import __main__ as cli
-from auralis_backend.analytics.consent import NoRecordedConsent
-from auralis_backend.app import create_app
 from auralis_backend.auth.policy import ResourceAccess
+from auralis_backend.domain.application import ConsentPurpose
 from auralis_backend.domain.common import DataOrigin
-from auralis_backend.settings import Settings
 
 CONSENT = (403, "consent_required")
 NOT_FOUND = (404, "session_not_found")
@@ -50,7 +46,7 @@ def without_correlation(r: Any) -> Any:
 # ------------------------------------------------------------------------------------------ without consent
 def test_an_application_as_it_is_served_refuses_analytics_and_nothing_else(one):
     tmp_path, sid, dev = one
-    with history_client(tmp_path) as c:  # no authority is injected, as in ``serve``
+    with history_client(tmp_path) as c:  # the user has not been asked
         s = enrol(c)
         for r in both(c, s, sid, dev):
             assert refusal(r) == CONSENT
@@ -66,11 +62,13 @@ def test_an_application_as_it_is_served_refuses_analytics_and_nothing_else(one):
         assert c.get("/health/ready").status_code == 200
 
 
-@pytest.mark.parametrize("answer", ["withdrawn", "not_asked", "GRANTED", "", None, True, 1])
-def test_anything_but_granted_refuses(one, answer):
+@pytest.mark.parametrize("asked", [False, True])
+def test_neither_silence_nor_a_withdrawal_is_consent(one, asked):
     tmp_path, sid, dev = one
-    with analytics_client(tmp_path, Consent(answer)) as c:
+    with history_client(tmp_path, consents=("local_storage", "export")) as c:
         s = enrol(c)
+        if asked:
+            decide(c, "analytics", "withdrawn")
         assert [refusal(r) for r in both(c, s, sid, dev)] == [CONSENT] * 2
         assert c.app.state.runtime.analytics.counters.get("consent_refusals") == 2
 
@@ -78,7 +76,7 @@ def test_anything_but_granted_refuses(one, answer):
 @pytest.mark.parametrize("origin", ["device_live", "device_synthetic", "simulated"])
 def test_records_that_are_not_live_need_consent_too(one, monkeypatch, origin):
     tmp_path, _sid, dev = one
-    with analytics_client(tmp_path, Consent("withdrawn")) as c:
+    with history_client(tmp_path) as c:
         s, read = enrol(c), []
         service = c.app.state.runtime.sessions
         real = service.read_snapshot
@@ -87,18 +85,24 @@ def test_records_that_are_not_live_need_consent_too(one, monkeypatch, origin):
         assert read == []  # and nothing is read to find that out
 
 
-def test_an_authority_that_fails_refuses_without_detail(one):
+def test_a_consent_that_cannot_be_established_refuses_without_detail(one):
     tmp_path, sid, dev = one
-    with analytics_client(tmp_path, Consent(RuntimeError("consent store at C:\\secret"))) as c:
+    with analytics_client(tmp_path) as c:
         s = enrol(c)
+        c.app.state.runtime.telemetry.store.consent.unsettle(ConsentPurpose.ANALYTICS)
         for r in both(c, s, sid, dev):
             assert refusal(r) == (503, "service_unavailable")
-            assert "secret" not in r.text
+            assert "consent" not in r.text
+        assert c.app.state.runtime.analytics.counters.get("consent_failures") == 2
+        features = {f["feature"]: f["status"] for f in c.get("/api/v1/features", headers=headers(s)).json()}
+        assert features["analytics.trends"] == "requires_backend"
+        part = {x["name"]: x for x in c.get("/health/ready").json()["components"]}["session_analytics"]
+        assert (part["status"], part["state"]) == ("not_ready", "consent_unavailable")
 
 
 def test_a_refusal_for_consent_says_nothing_about_what_is_stored(one, monkeypatch):
     tmp_path, sid, dev = one
-    with analytics_client(tmp_path, Consent("withdrawn")) as c:
+    with history_client(tmp_path) as c:
         s = enrol(c)
         store = c.app.state.runtime.telemetry.store
 
@@ -113,28 +117,26 @@ def test_a_refusal_for_consent_says_nothing_about_what_is_stored(one, monkeypatc
 
 def test_a_withdrawal_takes_effect_at_the_next_request_and_a_grant_restores_access(one):
     tmp_path, sid, dev = one
-    consent = Consent()
-    with analytics_client(tmp_path, consent) as c:
+    with analytics_client(tmp_path) as c:
         s = enrol(c)
         assert [r.status_code for r in both(c, s, sid, dev)] == [200, 200]
-        consent.value = "withdrawn"
+        decide(c, "analytics", "withdrawn")
         assert [refusal(r) for r in both(c, s, sid, dev)] == [CONSENT] * 2
-        consent.value = "granted"
+        decide(c, "analytics", "granted")
         assert [r.status_code for r in both(c, s, sid, dev)] == [200, 200]
 
 
 @pytest.mark.parametrize("operation", [0, 1])
 def test_a_withdrawal_while_the_summary_is_computed_withholds_it(one, monkeypatch, operation):
     tmp_path, sid, dev = one
-    consent = Consent()
-    with analytics_client(tmp_path, consent) as c:
+    with analytics_client(tmp_path) as c:
         s = enrol(c)
-        repo = c.app.state.runtime.analytics.repo
+        repo, store = c.app.state.runtime.analytics.repo, c.app.state.runtime.telemetry.store
         for name in ("gaps", "windows_in"):
             real = getattr(repo, name)
 
             def withdraw(*a: Any, _real: Any = real, **k: Any) -> Any:
-                consent.value = "withdrawn"
+                store.consent.withdrawing(ConsentPurpose.ANALYTICS)  # what a withdrawal does first, on the loop
                 return _real(*a, **k)
 
             monkeypatch.setattr(repo, name, withdraw)
@@ -143,20 +145,10 @@ def test_a_withdrawal_while_the_summary_is_computed_withholds_it(one, monkeypatc
         assert set(r.json()) == {"error"}
 
 
-def test_consent_can_only_be_injected_in_code(monkeypatch):
-    assert NoRecordedConsent().status() == "not_asked"
-    assert not [name for name in Settings.model_fields if "consent" in name]
-    assert "consent" not in inspect.getsource(cli)
-    for key in ("AURALIS_ANALYTICS_CONSENT", "AURALIS_CONSENT", "ANALYTICS_CONSENT"):
-        monkeypatch.setenv(key, "granted")
-    app = create_app(Settings(environment="test"))
-    assert isinstance(app.state.runtime.analytics.consent, NoRecordedConsent)
-
-
 # --------------------------------------------------------------------------------------- order of the refusals
 def test_credential_scope_query_and_consent_are_decided_in_this_order(one):
     tmp_path, sid, dev = one
-    with analytics_client(tmp_path, Consent("withdrawn")) as c:
+    with history_client(tmp_path) as c:
         writer = headers(enrol(c, scopes=["write", "export"]))
         reader = headers(enrol(c, scopes=["read"]))
         for path in (ANALYTICS.format(sid), TRENDS):
@@ -206,8 +198,8 @@ def clocked_client(tmp_path: Any, clocks: Clocks) -> Iterator[Any]:
         console=console,
         service=make_service(clocks, console),
         key_protector=PROTECTOR,
-        analytics_consent=Consent(),
     ) as c:
+        decide(c, "analytics", "granted")
         yield c
 
 
@@ -259,7 +251,7 @@ def test_the_read_rate_limit_applies(one):
 
 # --------------------------------------------------------------------------------------------- availability
 def test_without_the_store_analytics_are_unavailable_and_say_so():
-    with device_client(None, analytics_consent=Consent()) as c:
+    with device_client(None) as c:
         s = enrol(c)
         for r in both(c, s, UNKNOWN_SESSION, UNKNOWN_DEVICE):
             assert refusal(r) == (503, "service_unavailable")

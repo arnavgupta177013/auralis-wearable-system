@@ -158,6 +158,12 @@ recording_sessions = Table(
     #: Earliest and latest window end on the unwrapped device clock; null before the first window.
     Column("first_window_ms", Integer, nullable=True),
     Column("last_window_ms", Integer, nullable=True),
+    #: Records of every type stored for the session, conflicting re-deliveries included (the privacy summary adds them
+    #: up). Added by 0006_consent_privacy, like the column after it.
+    Column("stored_records", Integer, nullable=False, server_default=text("0")),
+    #: When the session expired (``persistence/retention.py``); null for every session that exists for a reader. The
+    #: rest of a marked session is being erased, and no query may return anything of it (``KEPT``).
+    Column("expiring_at", String(40), nullable=True),
     UniqueConstraint("device_pk", "boot_id", "boot_generation"),
     CheckConstraint(f"origin IN {_ORIGINS}", name="origin"),
     CheckConstraint("state IN ('active', 'idle', 'closed')", name="state"),
@@ -252,7 +258,13 @@ records = Table(
         text(REASON_BITS_SQL),
         sqlite_where=text("inference_state = 'withheld' AND is_conflict = 0"),
     ),
+    # The foreign key ``conflict_of``: without an index SQLite reads every record for each one it deletes. Added by
+    # 0006_consent_privacy.
+    Index(None, "conflict_of", sqlite_where=text("conflict_of IS NOT NULL")),
 )
+
+#: Restricts a query on ``recording_sessions`` to the sessions that exist for a reader: not expired ones.
+KEPT: Final = recording_sessions.c.expiring_at.is_(None)
 
 #: The windows of each session by the UTC hour of their receipt (the first 13 characters of ``received_at``): what a
 #: trend adds up instead of every window. Counted like the coverage of the session, without conflicting re-deliveries.
@@ -460,5 +472,53 @@ idempotency_records = Table(
     Index(None, "expires_at"),
 )
 
+#: The consent of the local user for each purpose (``persistence/consent.py``). One row per purpose at most; no row
+#: means never asked. It names no client, token or device.
+consent_records = Table(
+    "consent_records",
+    metadata,
+    Column("subject", String(32), primary_key=True),
+    Column("purpose", String(24), primary_key=True),
+    Column("status", String(12), nullable=False),
+    #: The version of the notice the user agreed to; null unless granted.
+    Column("policy_version", String(32), nullable=True),
+    Column("changed_at", String(40), nullable=False),
+    #: Raised by every change, never lowered: tells a grant from one that followed a withdrawal.
+    Column("revision", Integer, nullable=False),
+    CheckConstraint("purpose IN ('local_storage', 'analytics', 'export')", name="purpose"),
+    CheckConstraint("status IN ('granted', 'withdrawn', 'not_asked')", name="status"),
+    CheckConstraint("(status = 'granted') = (policy_version IS NOT NULL)", name="policy_version"),
+    CheckConstraint("revision >= 1", name="revision"),
+)
+
+#: What actually changed in the consents and the retention setting, the newest changes of each topic only
+#: (``persistence/consent.py``, ``AUDIT_LIMIT``). No client, credential, address or measurement.
+privacy_events = Table(
+    "privacy_events",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("at", String(40), nullable=False),
+    Column("subject", String(32), nullable=False),
+    #: A purpose, or ``retention``.
+    Column("topic", String(24), nullable=False),
+    Column("change", String(32), nullable=False),
+    #: The version of the notice, or the new setting.
+    Column("detail", String(64), nullable=True),
+    Index(None, "topic", "id"),
+)
+
+#: The retention setting: one row, written by revision 0006 with the defaults (recordings are kept).
+retention_settings = Table(
+    "retention_settings",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("records_days", Integer, nullable=True),
+    Column("logs_days", Integer, nullable=False),
+    Column("changed_at", String(40), nullable=True),
+    CheckConstraint("id = 1", name="single_row"),
+    CheckConstraint("records_days IS NULL OR records_days BETWEEN 1 AND 3650", name="records_days"),
+    CheckConstraint("logs_days BETWEEN 1 AND 90", name="logs_days"),
+)
+
 #: The schema revision this code writes (Alembic head).
-SCHEMA_REVISION: Final = "0005_session_analytics"
+SCHEMA_REVISION: Final = "0006_consent_privacy"

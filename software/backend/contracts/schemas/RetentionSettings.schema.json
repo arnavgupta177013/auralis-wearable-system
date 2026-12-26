@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "logs_days": {
+      "description": "Operational log retention.",
+      "maximum": 90,
+      "minimum": 1,
+      "title": "Logs Days",
+      "type": "integer"
+    },
+    "records_days": {
+      "anyOf": [
+        {
+          "maximum": 3650,
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Delete device records older than this; null keeps.",
+      "title": "Records Days"
+    }
+  },
+  "required": [
+    "records_days",
+    "logs_days"
+  ],
+  "title": "RetentionSettings",
+  "type": "object"
+}

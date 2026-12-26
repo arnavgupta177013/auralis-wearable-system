@@ -48,6 +48,7 @@ import httpx2 as httpx  # noqa: E402
 
 from _devices import AdvertisingTransport  # noqa: E402
 from _sessions import T0, Recorder  # noqa: E402
+from auralis_backend.domain.application import ConsentPurpose  # noqa: E402
 from auralis_backend.domain.records import InferenceWindowRecord  # noqa: E402
 from auralis_backend.persistence.store import StorageConfig, TelemetryStore  # noqa: E402
 from auralis_backend.security.keys import DpapiProtector  # noqa: E402
@@ -109,6 +110,7 @@ def populate(root: Path, name: str) -> dict[str, Any]:
     devices, sessions, windows, long = DATASETS[name]
     store = TelemetryStore(StorageConfig(root), DpapiProtector(entropy=ENTROPY))
     store.open()
+    store.change_consent(ConsentPurpose.LOCAL_STORAGE, "granted")  # the synthetic user's
     t0 = time.perf_counter()
     longest = ""
     try:

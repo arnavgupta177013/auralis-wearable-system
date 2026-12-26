@@ -9,10 +9,9 @@ history that is written first: windows made up from golden protocol vectors, tak
 the origin ``device_live``, the one a trend counts unless another is named, and a second device has ``simulated``
 records. Both are labels of the simulated link, and nothing in the history was measured.
 
-The application runs twice. First as ``serve`` starts it: it has no consent to analytics, so both operations refuse.
-Then with a synthetic consent authority, handed to ``create_app`` in code, which is granted and later withdrawn. No
-setting, route or flag does the same. The second run therefore shows what the operations compute, not something a user
-of this release can reach.
+The application runs twice on that history. In the first run the synthetic user has not consented to analytics, so both
+operations refuse. In the second the consent is given, and later withdrawn, through the authenticated operations, as an
+application does it for its user (``privacy_api_demo.py`` shows those in full).
 
 Each check is listed with its observed value and was worked out by hand from the pattern of the history; the exit
 status is 0 only if all pass. Credentials are never printed, and the logs of both runs are searched for them.
@@ -34,8 +33,9 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 
-from _analytics import Consent, guide_history
+from _analytics import guide_history
 from _devices import AdvertisingTransport
+from auralis_backend.domain.application import ConsentPurpose
 from auralis_backend.persistence.store import StorageConfig, TelemetryStore
 from auralis_backend.security.keys import DpapiProtector
 from device_api_demo import API, ENTROPY, EVIDENCE_LABEL, Console, Driver, Secrets, Step, served
@@ -49,6 +49,7 @@ def write_history(root: Path) -> dict[str, str]:
     store = TelemetryStore(StorageConfig(root), DpapiProtector(entropy=ENTROPY))
     store.open()
     try:
+        store.change_consent(ConsentPurpose.LOCAL_STORAGE, "granted")  # the synthetic user's
         ids: dict[str, str] = guide_history(store)
         return ids
     finally:
@@ -71,13 +72,13 @@ def counts(buckets: list[dict[str, Any]]) -> list[list[Any]]:
     ]
 
 
-async def as_served(root: Path, ids: dict[str, str], secrets: Secrets, log: io.StringIO) -> list[Step]:
+async def without_consent(root: Path, ids: dict[str, str], secrets: Secrets, log: io.StringIO) -> list[Step]:
     console, steps = Console(), []
     async with served(root, AdvertisingTransport(), console, log) as (client, _):
         d = Driver(client, secrets)
         await d.enrol(console, "Demo viewer", ["read"])
         client.cookies.clear()
-        s = Step("1 as served", "no consent is recorded: both operations refuse, the history stays readable")
+        s = Step("1 without consent", "none was given: both operations refuse, the history stays readable")
         summary = await d.get(f"/sessions/{ids['session']}/analytics")
         trend = await d.get(TRENDS, params=span(ids["device"], "2026-12-01T00:00:00", "2026-12-05T00:00:00", "day"))
         s.check("get_session_analytics", answer(summary), answer(summary) == CONSENT)
@@ -95,12 +96,13 @@ async def as_served(root: Path, ids: dict[str, str], secrets: Secrets, log: io.S
 async def with_consent(  # noqa: PLR0915 - one workflow, in the order a frontend follows it
     root: Path, ids: dict[str, str], secrets: Secrets, log: io.StringIO
 ) -> tuple[list[Step], dict[str, Any]]:
-    console, steps, consent = Console(), [], Consent()
-    async with served(root, AdvertisingTransport(), console, log, analytics_consent=consent) as (client, app):
+    console, steps = Console(), []
+    async with served(root, AdvertisingTransport(), console, log) as (client, app):
         d, writer = Driver(client, secrets), Driver(client, secrets)
         await d.enrol(console, "Demo viewer", ["read"])
         await writer.enrol(console, "Demo writer", ["write"])
         client.cookies.clear()
+        await writer.decide("analytics")
         tables = ("records", "gaps", "recording_sessions", "change_log")
         before = {t: stored(app, t) for t in tables}
 
@@ -183,7 +185,7 @@ async def with_consent(  # noqa: PLR0915 - one workflow, in the order a frontend
         steps.append(s)
 
         s = Step("8 withdrawal", "the next request is refused, and nothing derived was stored")
-        consent.value = "withdrawn"
+        await writer.decide("analytics", withdraw=True)
         r = await d.get(f"/sessions/{ids['session']}/analytics")
         s.check("get_session_analytics", answer(r), answer(r) == CONSENT)
         after = {t: stored(app, t) for t in tables}
@@ -207,7 +209,7 @@ async def demo(root: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     secrets, log = Secrets(), io.StringIO()
     store = root / "store"
     ids = write_history(store)
-    steps = await as_served(store, ids, secrets, log)
+    steps = await without_consent(store, ids, secrets, log)
     more, examples = await with_consent(store, ids, secrets, log)
     steps += more
     text = log.getvalue()
@@ -221,7 +223,7 @@ async def demo(root: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     steps.append(s)
     report = {
         "evidence": EVIDENCE_LABEL,
-        "consent": "synthetic, injected in code; the application as served refuses both operations",
+        "consent": "of a synthetic user, given and withdrawn through the authenticated operations",
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "steps": [{"step": x.name, "what": x.what, "passed": x.passed, "checks": x.checks} for x in steps],
         "passed": all(x.passed for x in steps),

@@ -313,6 +313,8 @@ def test_a_replay_is_answered_after_the_access_checks(one, monkeypatch):
         with monkeypatch.context() as m:
             restrict(c, m, ResourceAccess(devices=frozenset()))
             assert refusal(annotate(c, s, sid, KEY)) == (404, "session_not_found")
+            # Nor does the refusal of a reused key tell a client without access that there is a note.
+            assert refusal(annotate(c, s, sid, KEY, text="another text")) == (404, "session_not_found")
         assert annotate(c, s, sid, KEY).status_code == 201  # access returned: the record is still there
         assert c.post("/api/v1/auth/session/logout", headers=BROWSER).status_code in (200, 204)
         assert annotate(c, s, sid, KEY).status_code == 401

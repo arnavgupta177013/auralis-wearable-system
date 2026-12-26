@@ -49,6 +49,7 @@ from sqlalchemy import text  # noqa: E402
 from _harness import Clock  # noqa: E402
 from _store import SIM, Session, batch  # noqa: E402
 from auralis_backend.ble.compatibility import TransportKind  # noqa: E402
+from auralis_backend.domain.application import ConsentPurpose  # noqa: E402
 from auralis_backend.persistence.store import StorageConfig, TelemetryStore  # noqa: E402
 from auralis_backend.security.keys import DpapiProtector  # noqa: E402
 
@@ -64,6 +65,7 @@ def open_store(root: Path) -> TelemetryStore:
         StorageConfig(root, min_free_bytes=256 * 2**20), DpapiProtector(entropy=b"auralis-backend/crash-soak/v1")
     )
     store.open()
+    store.change_consent(ConsentPurpose.LOCAL_STORAGE, "granted")  # the synthetic user's
     return store
 
 

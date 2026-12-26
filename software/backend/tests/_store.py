@@ -24,6 +24,7 @@ from _harness import Clock, new_harness
 from auralis_backend.ble.compatibility import CompatibilityPolicy, TransportKind
 from auralis_backend.ble.gate import GateResult
 from auralis_backend.ble.mapping import to_device_info
+from auralis_backend.domain.application import ConsentPurpose
 from auralis_backend.domain.common import DataOrigin
 from auralis_backend.persistence.batches import ConnectionEvent, DeviceRef, IngestEnvelope, WriteBatch
 from auralis_backend.persistence.store import StorageConfig, TelemetryStore
@@ -64,13 +65,19 @@ class FakeProtector:
         return bytes(a ^ b for a, b in zip(body, self._stream(len(body)), strict=True))
 
 
-def make_store(directory: Path, protector: FakeProtector | None = None, **config: object) -> TelemetryStore:
+def make_store(
+    directory: Path, protector: FakeProtector | None = None, *, consent: bool = True, **config: object
+) -> TelemetryStore:
+    """An open store. ``consent``: the synthetic user has consented to local storage, through the same call the
+    application makes; without it the store refuses every record."""
     store = TelemetryStore(
         StorageConfig(directory, **config),  # type: ignore[arg-type]
         protector or FakeProtector(),
         clock=Clock(datetime(2026, 12, 1, 12, 0, tzinfo=UTC)),
     )
     store.open()
+    if consent:
+        store.change_consent(ConsentPurpose.LOCAL_STORAGE, "granted")
     return store
 
 
@@ -194,6 +201,18 @@ UNDO_SESSION_ANALYTICS = (
 )
 
 
+#: What 0006_consent_privacy added.
+UNDO_CONSENT_PRIVACY = (
+    "DROP TABLE consent_records",
+    "DROP TABLE privacy_events",
+    "DROP TABLE retention_settings",
+    "DROP INDEX ix_records_conflict_of",
+    "ALTER TABLE recording_sessions DROP COLUMN expiring_at",
+    "ALTER TABLE recording_sessions DROP COLUMN stored_records",
+    "UPDATE alembic_version SET version_num = '0005_session_analytics'",
+)
+
+
 def hours_counted_from_records(conn: Connection) -> list[tuple[Any, ...]]:
     """What ``window_hours`` must hold, counted from the payloads of the stored windows without SQL arithmetic."""
     hours: dict[tuple[int, str], list[int]] = {}
@@ -213,8 +232,15 @@ def stored_hours(conn: Connection) -> list[tuple[Any, ...]]:
     return [tuple(r) for r in conn.exec_driver_sql(f"SELECT {columns} FROM window_hours ORDER BY 1, 2")]  # noqa: S608
 
 
+def undo_consent_privacy(conn: Connection) -> None:
+    """Turn a current database into what the release before consent and retention wrote (0005), rows kept."""
+    for statement in UNDO_CONSENT_PRIVACY:
+        conn.exec_driver_sql(statement)
+
+
 def undo_session_analytics(conn: Connection) -> None:
     """Turn a current database into what the release before session analytics wrote (0004), rows kept."""
+    undo_consent_privacy(conn)
     for statement in UNDO_SESSION_ANALYTICS:
         conn.exec_driver_sql(statement)
 

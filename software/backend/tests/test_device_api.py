@@ -959,14 +959,14 @@ def test_a_device_that_later_declares_an_incompatible_configuration(tmp_path, tr
         devices._last_manual.clear()
         gateway = devices.gateway
 
-        async def refuse(peer_ref, code="device_limit_reached"):
+        async def refuse(peer_ref, code="device_limit_reached", **_):
             raise GatewayRefusedError(code, "refused")
 
         monkeypatch.setattr(gateway, "add_device", refuse)
         r = c.post(f"/api/v1/devices/{dev}/connection-attempts", headers=bearer(s))
         assert (r.status_code, code(r)) == (409, "conflict")
 
-        async def revoked(peer_ref):
+        async def revoked(peer_ref, **_):
             raise GatewayRefusedError("device_revoked", "revoked meanwhile")
 
         monkeypatch.setattr(gateway, "add_device", revoked)  # a revocation committed by another request meanwhile

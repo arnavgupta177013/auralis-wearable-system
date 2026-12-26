@@ -21,9 +21,11 @@ contains:
   status, events and gaps, and user annotations (eight operations), behind the same authentication; they need the
   encrypted store
 - **session analytics and trends:** a summary of a session with its coverage, alert episodes and limitations, and hourly
-  or daily trends (two operations), behind the same authentication. They need the local user's consent to analytics,
-  which this release cannot record, so under `serve` they **always answer 403 `consent_required`**
-- the versioned application API contract; its synchronisation, consent, export, deletion, preference, notification and
+  or daily trends (two operations), behind the same authentication. They need the local user's consent to analytics
+- **consent, privacy and retention:** the user's decision for local storage, analytics and export, each on its own; a
+  summary of what the gateway holds; how long recordings are kept (five operations). **Nothing is recorded without the
+  consent to local storage**, and nothing is deleted unless the user sets a limit
+- the versioned application API contract; its synchronisation, export, deletion, preference, notification and
   simulator operations are designed but **not served**
 
 It does not connect to a device: physical BLE discovery, pairing, connection and collection are refused in code in
@@ -40,9 +42,9 @@ answer, but a scan or a connection request is refused with `409 conflict`. No pa
 | REST contract | [application-api-contract.md](../../documentation/system-architecture/application-api-contract.md) |
 | real-time contract | [realtime-event-contract.md](../../documentation/system-architecture/realtime-event-contract.md) |
 | offline and sync | [offline-synchronization-architecture.md](../../documentation/system-architecture/offline-synchronization-architecture.md) |
-| frontend integration | [frontend-api-integration-matrix.md](../../documentation/system-architecture/frontend-api-integration-matrix.md), [frontend-authentication-integration.md](../../documentation/system-architecture/frontend-authentication-integration.md), [frontend-device-integration.md](../../documentation/system-architecture/frontend-device-integration.md), [frontend-session-integration.md](../../documentation/system-architecture/frontend-session-integration.md), [frontend-analytics-integration.md](../../documentation/system-architecture/frontend-analytics-integration.md) |
+| frontend integration | [frontend-api-integration-matrix.md](../../documentation/system-architecture/frontend-api-integration-matrix.md), [frontend-authentication-integration.md](../../documentation/system-architecture/frontend-authentication-integration.md), [frontend-device-integration.md](../../documentation/system-architecture/frontend-device-integration.md), [frontend-session-integration.md](../../documentation/system-architecture/frontend-session-integration.md), [frontend-analytics-integration.md](../../documentation/system-architecture/frontend-analytics-integration.md), [frontend-privacy-consent-integration.md](../../documentation/system-architecture/frontend-privacy-consent-integration.md) |
 | security | [backend-security-threat-model.md](../../documentation/system-architecture/backend-security-threat-model.md) |
-| verification | [backend-verification-strategy.md](../../documentation/system-architecture/backend-verification-strategy.md), test records: [foundation](../../documentation/system-architecture/test-evidence/backend-foundation-test-record.md), [gateway and persistence](../../documentation/system-architecture/test-evidence/gateway-persistence-test-record.md), [authentication and authorisation](../../documentation/system-architecture/test-evidence/authentication-authorization-test-record.md), [device management and live telemetry](../../documentation/system-architecture/test-evidence/device-management-telemetry-api-test-record.md), [session history and annotations](../../documentation/system-architecture/test-evidence/session-history-annotations-api-test-record.md), [query validation and device reads](../../documentation/system-architecture/test-evidence/api-consistency-device-reader-lifecycle-test-record.md), [session analytics and trends](../../documentation/system-architecture/test-evidence/session-analytics-trends-test-record.md) |
+| verification | [backend-verification-strategy.md](../../documentation/system-architecture/backend-verification-strategy.md), test records: [foundation](../../documentation/system-architecture/test-evidence/backend-foundation-test-record.md), [gateway and persistence](../../documentation/system-architecture/test-evidence/gateway-persistence-test-record.md), [authentication and authorisation](../../documentation/system-architecture/test-evidence/authentication-authorization-test-record.md), [device management and live telemetry](../../documentation/system-architecture/test-evidence/device-management-telemetry-api-test-record.md), [session history and annotations](../../documentation/system-architecture/test-evidence/session-history-annotations-api-test-record.md), [query validation and device reads](../../documentation/system-architecture/test-evidence/api-consistency-device-reader-lifecycle-test-record.md), [session analytics and trends](../../documentation/system-architecture/test-evidence/session-analytics-trends-test-record.md), [consent, privacy and retention](../../documentation/system-architecture/test-evidence/consent-privacy-retention-test-record.md) |
 
 ## Environment
 
@@ -119,7 +121,8 @@ $env:AURALIS_BACKEND_STORAGE_DIR = "D:\auralis-store"
 
 - **Files.** `gateway.db` (+ `-wal`, `-shm`): the SQLCipher-encrypted database. `keys\key-ring.json`: the keys,
   each wrapped by DPAPI for the current Windows user. `backups\`: encrypted backups and their manifests.
-  `gateway.lock`: one process at a time.
+  `gateway.lock`: one process at a time. `consent-withdrawals.json` exists only while a withdrawal of consent is not
+  in the database yet.
 - **Keys.** Generated on first use; never in settings, the environment, arguments, logs or the database. They are
   bound to the Windows user profile: **losing the profile or the key ring makes the data unrecoverable** (there is
   no escrow). On other platforms the store refuses to open.
@@ -138,14 +141,16 @@ error and exit 1; invalid configuration exits 2):
 .\.venv\Scripts\python.exe -m auralis_backend storage-restore --backup backup-20261201T120000000000Z-abcdef
 ```
 
-Retention deletes whole recording sessions without an open connection; existing backups keep them until they
+`storage-retention` deletes whole recording sessions without an open connection, once, whatever limit the user has set
+in the application (that one is applied every hour while the server runs, see below); existing backups keep them until they
 rotate out. Restore verifies the backup, re-encrypts it with the active key, expires every synchronisation cursor
 and keeps the replaced database with its journal files in a directory of its own (`replaced/<time>`; a second
 restore in the same instant gets `<time>-2`). Nothing displaced is ever overwritten or deleted. A restore never
 restores permission to connect a device: at the next start every registered device that is not revoked needs
 reauthorisation (connection requests answer 409 until the device is registered again, which keeps its identifier and
 history; the device reads `reauthorisation_required: true` meanwhile), revoked devices stay revoked and every
-`Idempotency-Key` record is dropped.
+`Idempotency-Key` record is dropped. It never restores a consent either: every grant has to be given again
+(`consents_to_renew` counts them), and the retention limit has to be set again.
 
 - **Interrupted restore.** The restore records its progress in `restore-intent.json` before it moves any file. If it
   is interrupted (crash, power loss), the store refuses to open (`restore_incomplete`) and `storage-status` reports
@@ -158,9 +163,9 @@ history; the device reads `reauthorisation_required: true` meanwhile), revoked d
   sequence gap.
 - **Capacity.** `storage_max_database_bytes` counts `gateway.db` with its `-wal`, `-shm` and `-journal` files.
   Backups, the key ring and `replaced/` are not counted. When writes stop, records are counted as
-  lost and become a gap once writes resume. Nothing is deleted automatically: free space, or run
-  `storage-retention`. `storage-status` shows the headroom (`capacity`: database bytes and limit, free disk space and
-  minimum, backup bytes); readiness gives no early warning before the limit.
+  lost and become a gap once writes resume. Nothing is ever deleted to make room (the scheduled
+  retention deletes by age alone, and only with a limit the user has set): free space, or run `storage-retention`. `storage-status` shows the headroom
+  (`capacity`: database bytes and limit, free disk space and minimum, backup bytes); readiness gives no early warning before the limit.
 - **Incomplete backups.** A backup interrupted by a crash or a full disk leaves files that are never listed or
   restored. The next backup removes `*.partial` files. `storage-status` lists any other leftovers in
   `incomplete_backups`; remove them by hand with the server stopped.
@@ -211,7 +216,7 @@ The session operations (`/api/v1/sessions/...`) read what the gateway stored; no
 need the encrypted store (migration `0004_session_history`, applied with a backup at the first start) and answer 503
 without it. A session is one device boot. Lists page with cursors (24 hours); without `origin` only live-device sessions
 are listed. Annotations take an `Idempotency-Key` like registrations, are stored exactly as sent, cannot be changed or
-deleted singly and are deleted with their session (`storage-retention`). A session takes at most 1 000 annotations, and all
+deleted singly and are deleted with their session (retention). A new one needs the consent to local storage. A session takes at most 1 000 annotations, and all
 annotations together 64 MiB of charged storage; both refuse with 409. Annotations also stop 1/32 of
 `storage_max_database_bytes` before telemetry does. A development database created with an earlier, unreleased form of
 migration `0004` has no annotation account: adding an annotation answers 503 there, and the database must be created again.
@@ -224,12 +229,36 @@ gateway stored; no answer is stored. Trends count live-device records unless `or
 with more than 20 000 alert episodes has no summary (409), and one summary is computed at a time. Migration
 `0005_session_analytics` adds the number of windows in each hour of a session, kept by a trigger, and two indexes. It is
 applied with a backup at the first start, which takes longer the more history there is (measured for 30 days in the test
-record). Both operations need the encrypted store and the local user's consent to analytics. This release has no consent
-record, so they answer 403 `consent_required`; `/health/ready` says so (`session_analytics`, `consent_required`) and
-stays ready. Only code that builds the application itself can supply a consent (`create_app(analytics_consent=...)`), as
-the tests, the benchmarks and the demonstration do for synthetic records; there is no setting for it. The client
+record). Both operations need the encrypted store and the local user's consent to analytics; without it they answer 403
+`consent_required`, and `/health/ready` says so (`session_analytics`, `consent_required`) and stays ready. The client
 procedure is
 [frontend-analytics-integration.md](../../documentation/system-architecture/frontend-analytics-integration.md).
+
+### Consent, privacy and retention
+
+`/api/v1/consents` and `/api/v1/privacy` keep the user's decisions in the encrypted store (migration
+`0006_consent_privacy`, applied with a backup at the first start). An upgraded store starts without any consent: until the
+user gives the consent to local storage, no device is connected and no annotation is stored; the existing history stays
+readable. No setting, environment variable or argument supplies a consent.
+
+- **Notices.** The text and version for each purpose are in `contracts\catalogue\consent-notices.json`, generated from
+  `domain/notices.py`. A changed text needs a new version (a test pins them), and a new version ends earlier grants. The
+  texts are drafts until the project owner approves them.
+- **Withdrawal** closes the connections and stops recording at once; stored recordings stay. If it cannot be stored,
+  nothing is processed all the same while the server runs, and it is retried every minute and at the stop.
+  `/health/ready` reports `privacy_management` with `withdrawal_pending` if `consent-withdrawals.json` in the storage
+  directory keeps it across a restart, or with `withdrawal_unprotected` if that could not be written either (free disk
+  space before the server is stopped: a restart would undo the withdrawal). Do not delete or edit that file; the server
+  removes it. If it is not exactly what the server wrote, every consent ends at the next start and has to be given again; if
+  it cannot be read, the store does not open (`withdrawals_unavailable`): close the program that uses it and start again. A
+  `503` does not say whether a decision is in force: read `list_consents`, and never repeat a decision automatically.
+- **Retention.** Default: keep everything. With a limit, an hourly job deletes whole sessions whose last record is older,
+  in small steps, and logs `retention.applied` with counts only. The database file does not shrink; to compact it, run
+  `storage-retention` with the same number of days with the server stopped. `logs_days` is stored without effect:
+  this backend writes to standard error, and whoever starts it decides how long that is kept.
+
+The client procedure is
+[frontend-privacy-consent-integration.md](../../documentation/system-architecture/frontend-privacy-consent-integration.md).
 
 ### Synthetic demonstration and benchmark
 
@@ -248,7 +277,9 @@ connection-interval or power behaviour.
 .\.venv\Scripts\python.exe tools\session_workload_benchmark.py --populate --data DIR  # 30 days of synthetic history, about an hour
 .\.venv\Scripts\python.exe tools\session_workload_benchmark.py --data DIR --out workload.json  # paced request mix, about 45 min
 .\.venv\Scripts\python.exe tools\session_workload_benchmark.py --populate --one-boot --data DIR2  # the same as one session
-.\.venv\Scripts\python.exe tools\session_analytics_demo.py                # analytics workflow with a synthetic consent
+.\.venv\Scripts\python.exe tools\session_analytics_demo.py                # analytics workflow with the consent of a synthetic user
+.\.venv\Scripts\python.exe tools\privacy_api_demo.py                      # consent, privacy and retention workflow
+.\.venv\Scripts\python.exe tools\privacy_api_benchmark.py --daily DIR --out privacy-bench.json  # needs the 30 daily sessions
 .\.venv\Scripts\python.exe tools\session_analytics_benchmark.py --daily DIR --one-boot DIR2 --out analytics-bench.json
 .\.venv\Scripts\python.exe tools\summary_interference_benchmark.py --prepare --one-boot DIR2 --data DIR3  # adds fragmented sessions
 .\.venv\Scripts\python.exe tools\summary_interference_benchmark.py --data DIR3 --out interference.json  # long summaries beside everything else

@@ -48,7 +48,7 @@
 | synchronisation state | `SyncState`, `SyncCursor` | `application.py`, `sessions.py` | planned API model |
 | data gaps | `DataGap`, `GapKind` | `sessions.py` | implemented |
 | provenance | `RecordProvenance`, `DataOrigin` | `sessions.py`, `common.py` | implemented |
-| consent and privacy preferences | `ConsentRecord`, `RetentionSettings`, `PrivacySummary` | `application.py` | planned API model |
+| consent and privacy preferences | `ConsentRecord`, `RetentionSettings`, `PrivacySummary`; request `ConsentChange` | `application.py`, `contracts/privacy_models.py`; the notices in `notices.py` | implemented (served 25 Dec 2026) |
 | notification preferences | `NotificationPreferences`, `Preferences`, `AppNotification` | `application.py` | planned API model |
 | export metadata | `ExportJob` | `application.py` | planned API model |
 | link diagnostics, session start, command response | `LinkDiagnostics`, `BleSessionStart`, `CommandResponse` | `sessions.py`, `records.py` | implemented |
@@ -222,7 +222,8 @@ counts from an expected total.
 
 `DeviceHealth` and `LiveSnapshot` are served since 21 Dec 2026 (application-api-contract.md section 1.2),
 `RecordingSession` with `Coverage` and `WindowCounts` since 23 Dec 2026 (section 1.3), `SessionAnalytics` with
-`AlertEpisode`, and `TrendBucket`, since 24 Dec 2026 (section 1.4, only with consent); the other models are planned.
+`AlertEpisode`, and `TrendBucket`, since 24 Dec 2026 (section 1.4, only with consent), `ConsentRecord`, `RetentionSettings`
+and `PrivacySummary` since 25 Dec 2026 (section 1.5); the other models are planned.
 
 | model | key fields and rules |
 |---|---|
@@ -235,7 +236,9 @@ counts from an expected total.
 | `LiveSnapshot` | latest inference and status with separate freshness, the open gap if any |
 | `SyncState` | `device_history_recoverable = false` (constant), `gateway_persistence`, `last_change_cursor` |
 | `Preferences` | notification and display preferences; `revision` as the ETag for `If-Match` |
-| `ConsentRecord`, `RetentionSettings`, `PrivacySummary` | purposes `local_storage`, `analytics`, `export`; retention days or keep-all; `encryption_at_rest` states the actual protection |
+| `ConsentRecord` | one for each purpose (`local_storage`, `analytics`, `export`); `status` `not_asked`, `granted` or `withdrawn`, only `granted` permits; `policy_version` is the version of the notice **in force**, in every state; `changed_at` null: never decided. `not_asked` with a time: a grant that a new notice or a restore ended |
+| `RetentionSettings` | `records_days` 1-3650, or null: keep; `logs_days` 1-90, stored only (no managed log file). Whole JSON numbers only |
+| `PrivacySummary` | counts of what the active store holds, as far as the principal may see it (application-api-contract.md section 1.5); not backups. `encryption_at_rest` states the actual protection |
 | `ExportJob`, `DeletionRequest` | scope, origins, state, manifest; deletion requires `confirm: true` |
 | `AppNotification` | `severity` only `info` or `attention` (no "alarm" or "emergency" level) |
 

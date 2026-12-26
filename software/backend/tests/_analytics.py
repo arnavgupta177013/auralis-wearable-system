@@ -1,13 +1,13 @@
-"""Helpers for the session analytics and trend tests: recordings described by a pattern, and a consent authority that
-the tests control.
+"""Helpers for the session analytics and trend tests: recordings described by a pattern, and applications whose
+synthetic user has consented to analytics.
 
 A pattern has one letter per device window: ``P`` valid with a positive smoothed alert, ``N`` valid with a negative
 one, ``W`` withheld, ``R`` not ready, ``x`` produced by the device but never received. ``w`` is a withheld window with
 two reasons; ``p`` and ``n`` are valid windows whose own decision (positive, negative) differs from the smoothed one.
 Everything is synthetic: golden protocol vectors with patched fields, in encrypted temporary stores.
 
-``Consent`` stands for a consent record that does not exist in this release. It is synthetic too: it can only be handed
-to ``create_app`` in code, and the store it opens access to holds synthetic windows only.
+``analytics_client`` records the consent in the store, as ``grant_consent`` does. ``Consent`` is an authority for the
+tests of the service without an application: ``create_app`` accepts none.
 """
 
 from __future__ import annotations
@@ -41,16 +41,16 @@ CALIBRATION_KIND = P.EVENT_NAMES.index("calibration")
 
 
 class Consent:
-    """A synthetic consent authority. ``asked`` counts the decisions."""
+    """An authority whose answer the test sets. ``asked`` counts the questions."""
 
     def __init__(self, status: Any = "granted") -> None:
         self.value, self.asked = status, 0
 
-    def status(self) -> Any:
+    def grant(self) -> int | None:
         self.asked += 1
         if isinstance(self.value, Exception):
             raise self.value
-        return self.value
+        return 1 if self.value == "granted" else None
 
 
 def window_body(letter: str, seq: int, end_ms: int, reasons: int | None = None) -> bytes:
@@ -122,9 +122,9 @@ def guide_history(store: TelemetryStore) -> dict[str, str]:
 
 
 @contextmanager
-def analytics_client(tmp_path: Path | None, consent: Any = None, **kw: Any) -> Iterator[TestClient]:
-    """An application whose consent authority the test controls (default: granted)."""
-    with history_client(tmp_path, analytics_consent=consent or Consent(), **kw) as c:
+def analytics_client(tmp_path: Path | None, **kw: Any) -> Iterator[TestClient]:
+    """An application whose synthetic user has consented to local storage and analytics (``decide`` changes that)."""
+    with history_client(tmp_path, **{"consents": ("local_storage", "analytics"), **kw}) as c:
         yield c
 
 

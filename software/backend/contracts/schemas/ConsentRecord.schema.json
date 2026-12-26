@@ -27,7 +27,7 @@
       "title": "Changed At"
     },
     "policy_version": {
-      "description": "Version of the notice the user saw.",
+      "description": "Version in force of the notice for this purpose: shown to the user, and granted.",
       "maxLength": 32,
       "title": "Policy Version",
       "type": "string"

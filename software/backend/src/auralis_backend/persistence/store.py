@@ -39,20 +39,21 @@ import os
 import re
 import secrets
 import shutil
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Final
 
-from sqlalchemy import Connection, Engine, Row, delete, func, insert, select, text, update
+from sqlalchemy import Connection, Engine, Row, delete, func, insert, not_, or_, select, text, update
 from sqlalchemy.exc import DBAPIError
 
 from ..ble.compatibility import TransportKind
 from ..ble.gate import BootSnapshot
 from ..ble.mapping import device_age_ms
+from ..domain.application import ConsentPurpose
 from ..domain.common import DataOrigin
 from ..domain.identity import DeviceInfo
 from ..domain.records import (
@@ -71,12 +72,15 @@ from ..security.paths import (
     check_storage_dir,
     is_link_or_reparse_point,
 )
-from . import migrate
+from . import migrate, retention
+from . import withdrawals as outstanding
 from .batches import BatchOutcome, CommittedRecord, ConnectionEvent, DeviceRef, IngestEnvelope, WriteBatch
+from .consent import ConsentRegister, ConsentState, Decision, decide, end_grants, read_consents
 from .engine import DRIVER_ERRORS, KEY_REJECTED, StorageOpenError, open_encrypted, reader_engine, writer_engine
 from .identity import content_digest
 from .lock import StorageLockedError, StoreLock
 from .schema import (
+    KEPT,
     boots,
     change_log,
     connections,
@@ -134,6 +138,12 @@ COUNTERS: Final = (
 )
 
 
+#: The first bytes of an SQLite database that is not encrypted.
+PLAINTEXT_HEADER: Final = b"SQLite format 3\x00"
+
+#: Rows one transaction of the manual retention erases of a session the scheduled job had marked.
+ERASE_ROWS: Final = 500
+
 #: Why sessions were deleted (recorded in the deletion audit; the schema checks the same set).
 DELETION_REASONS: Final = frozenset({"retention", "deletion_request"})
 
@@ -162,6 +172,15 @@ class RecoveryRequiredError(StorageError):
 
 #: The share of ``max_database_bytes`` that only telemetry may still use (``check_optional_capacity``).
 OPTIONAL_WRITE_RESERVE: Final = 32
+
+
+#: Close cause of a connection ended by the withdrawal of the consent to local storage.
+CONSENT_WITHDRAWN: Final = "storage_consent_withdrawn"
+
+
+class StorageConsentError(RuntimeError):
+    """The batch or annotation was made without the consent to local storage that is in force now. Nothing of it was
+    stored, and nothing is wrong with the store: this is not a ``StorageError``, and repeating it cannot succeed."""
 
 
 class CapacityExceededError(StorageError):
@@ -251,6 +270,10 @@ class TelemetryStore:
         self._writer: Engine | None = None
         self._reader: Engine | None = None
         self._snapshots = SnapshotGate()
+        #: What the user has consented to, as committed. Empty (nothing permitted) while the store is not open.
+        self.consent = ConsentRegister()
+        #: What the user has withdrawn and the database does not hold yet.
+        self.withdrawals = outstanding.OutstandingWithdrawals(config.directory / outstanding.FILE_NAME)
 
     # ---------------------------------------------------------------------------------------- paths
     @property
@@ -273,11 +296,7 @@ class TelemetryStore:
         self, state: StorageState, code: str, detail: str, exc: type[StorageError] = StorageError
     ) -> StorageError:
         self.state, self.state_code = state, code
-        self._dispose()
-        self._forget_keys()
-        if self._lock is not None:
-            self._lock.release()
-            self._lock = None
+        self._release()
         return exc(code, detail)
 
     def open(self) -> OpenReport:
@@ -286,6 +305,7 @@ class TelemetryStore:
             check_storage_dir(self.config.directory)
             check_file(self.db_path)
             check_file(self.config.directory / RESTORE_INTENT)
+            check_file(self.withdrawals.path)
         except UnsafeStoragePathError as e:
             raise self._fail(StorageState.UNAVAILABLE, e.code, str(e)) from None
         self._lock = StoreLock(self.config.directory / LOCK_NAME)
@@ -375,6 +395,7 @@ class TelemetryStore:
             migrate.upgrade_to_head(self._writer)
         report.created = current is None
         self._check_integrity()
+        withdrawn, certain = self._withdrawn_beside()
         with self._tx() as conn:
             now = iso(self._clock())
             meta = self._metadata(conn)
@@ -392,6 +413,7 @@ class TelemetryStore:
                 self._event(conn, "migration_applied", f"{report.migrated_from} -> {head}")
             if report.rotation_completed:
                 self._event(conn, "key_rotation_completed_at_open", "a pending database key was promoted")
+            self._complete_withdrawals(conn, withdrawn, now)  # first: they end what was being recorded
             report.unclean_shutdown = meta.get("clean_shutdown") != "true"
             dangling = self._open_connections(conn)
             cause = "gateway_unclean_shutdown" if report.unclean_shutdown else "gateway_restart"
@@ -405,6 +427,7 @@ class TelemetryStore:
             conn.execute(update(recording_sessions).where(recording_sessions.c.state == "active").values(state="idle"))
             report.connections_closed_at_recovery = len(dangling)
             self._apply_device_trust_reset(conn, meta, now)
+            consents = self._establish_consents(conn, now, DEVICE_TRUST_RESET in meta, not certain)
             if report.unclean_shutdown:
                 self._event(
                     conn,
@@ -414,6 +437,49 @@ class TelemetryStore:
                 self._count(conn, "recoveries", 1)
             self._set_meta(conn, "clean_shutdown", "false")
         self._reader, self._snapshots = reader_engine(self.db_path, self._key), SnapshotGate()
+        self.consent.load(consents.values())
+        self.withdrawals.settle_all()
+
+    def _establish_consents(
+        self, conn: Connection, now: str, restored: bool, unreadable: bool
+    ) -> dict[ConsentPurpose, ConsentState]:
+        """The consents this process starts with, after those that no longer hold were ended."""
+        if unreadable:
+            self._event(conn, "withdrawals_unreadable", "every consent must be asked again")
+        if ended := end_grants(conn, now, restored=restored or unreadable):
+            self._event(conn, "consent_ended", f"{ended} consent(s) must be asked again")
+        if restored:
+            retention.clear_limit(conn, now)
+        return read_consents(conn)
+
+    def _withdrawn_beside(self) -> tuple[dict[ConsentPurpose, int], bool]:
+        """The withdrawals an earlier process could not store (``persistence/withdrawals.py``), and whether it is
+        certain that there were no others."""
+        try:
+            return self.withdrawals.load()
+        except (OSError, UnsafeStoragePathError):
+            raise self._fail(
+                StorageState.UNAVAILABLE,
+                "withdrawals_unavailable",
+                "the withdrawals kept beside the database cannot be read now",
+            ) from None
+
+    def _complete_withdrawals(self, conn: Connection, entries: dict[ConsentPurpose, int], now: str) -> None:
+        missing = outstanding.apply(conn, entries, now)
+        if missing:
+            self._event(conn, "withdrawal_completed", f"{len(missing)} withdrawal(s) stored late")
+        if ConsentPurpose.LOCAL_STORAGE in missing:
+            self._end_recording(conn, now)
+
+    @staticmethod
+    def _end_recording(conn: Connection, now: str) -> None:
+        """The user withdrew the consent to local storage: that is why the open connections end."""
+        conn.execute(
+            update(connections)
+            .where(connections.c.closed_at.is_(None))
+            .values(closed_at=now, close_cause=CONSENT_WITHDRAWN)
+        )
+        conn.execute(update(recording_sessions).where(recording_sessions.c.state == "active").values(state="idle"))
 
     def _apply_device_trust_reset(self, conn: Connection, meta: dict[str, str], now: str) -> None:
         """After a restore (``DEVICE_TRUST_RESET`` recorded in the restored copy, applied here once the copy has its
@@ -587,13 +653,15 @@ class TelemetryStore:
 
     def close(self) -> None:
         """Mark a clean shutdown, checkpoint the WAL into the database and release the store. Refused
-        (``readers_active``, nothing changed but that no read can begin) while a read snapshot is open."""
+        (``readers_active``, nothing changed but that no read can begin) while a read snapshot is open. A withdrawal
+        that is still missing is stored first: what ended with it was not interrupted by the shutdown."""
         if self.stop_reading():
             raise StorageError("readers_active", "a read is still using the store")
         if self._writer is not None and self.state in (StorageState.HEALTHY, StorageState.DEGRADED):
             try:
                 with self._tx() as conn:
                     now = iso(self._clock())
+                    self._complete_withdrawals(conn, self.withdrawals.outstanding(), now)
                     # A connection still open here never had its end committed (the gateway closes its
                     # connections before ingestion drains; a drain that timed out drops what was queued): its tail
                     # is uncertain, which is recorded, never hidden behind a clean close.
@@ -608,15 +676,21 @@ class TelemetryStore:
                         update(recording_sessions).where(recording_sessions.c.state == "active").values(state="idle")
                     )
                     self._set_meta(conn, "clean_shutdown", "true")
+                self.withdrawals.settle_all()
                 self._outside_transaction("PRAGMA wal_checkpoint(TRUNCATE)")
             except Exception:  # noqa: BLE001 - closing must release the lock whatever happened
                 self.state_code = "close_incomplete"
+        self._release()
+        self.state = StorageState.CLOSED
+
+    def _release(self) -> None:
+        """The store is not used any more: nothing is permitted, and another process may open it."""
+        self.consent.clear()
         self._dispose()
         self._forget_keys()
         if self._lock is not None:
             self._lock.release()
             self._lock = None
-        self.state = StorageState.CLOSED
 
     def _dispose(self) -> None:
         for e in (self._reader, self._writer):
@@ -713,6 +787,12 @@ class TelemetryStore:
     def database_bytes(self) -> int:
         return sum(p.stat().st_size for p in (self.db_path, *self._sidecars()) if p.exists())
 
+    def encrypted_on_disk(self) -> bool:
+        """What the file itself shows: a plaintext database begins with a fixed text, an encrypted one with its salt."""
+        with self.db_path.open("rb") as f:
+            head = f.read(len(PLAINTEXT_HEADER))
+        return len(head) == len(PLAINTEXT_HEADER) and head != PLAINTEXT_HEADER
+
     def capacity(self) -> dict[str, int]:
         """The figures the capacity check compares (the database with its WAL and journal files; free disk space),
         and the size of the backups, which the limit does not include: for operators to see the remaining headroom."""
@@ -745,6 +825,7 @@ class TelemetryStore:
     def ensure_device(self, transport_kind: TransportKind, peer_ref: str) -> DeviceRegistration:
         """The device registered for this transport peer (created on first use) and its persisted gate history."""
         with self._tx() as conn:
+            grant = storage_grant(conn)
             row = conn.execute(
                 select(devices).where(devices.c.transport_kind == transport_kind.value, devices.c.peer_ref == peer_ref)
             ).one_or_none()
@@ -758,13 +839,13 @@ class TelemetryStore:
                         registered_at=iso(self._clock()),
                     )
                 ).inserted_primary_key
-                return DeviceRegistration(DeviceRef(_pk(pk), device_id, transport_kind), None, [])
+                return DeviceRegistration(DeviceRef(_pk(pk), device_id, transport_kind, grant), None, [])
             history = conn.execute(select(boots).where(boots.c.device_pk == row.id).order_by(boots.c.touched_seq)).all()
             identity = (
                 None if row.last_identity_json is None else DeviceInfo.model_validate_json(row.last_identity_json)
             )
             return DeviceRegistration(
-                DeviceRef(row.id, row.device_id, transport_kind),
+                DeviceRef(row.id, row.device_id, transport_kind, grant),
                 identity,
                 [
                     BootSnapshot(
@@ -779,15 +860,19 @@ class TelemetryStore:
     # --------------------------------------------------------------------------------------- writing
     def write_batch(self, batch: WriteBatch) -> BatchOutcome:
         """Apply one batch in one transaction. A batch already committed (same ``batch_id``) changes nothing and
-        reports what its commit stored, so a retry after a commit whose acknowledgement was lost is harmless."""
+        reports what its commit stored, so a retry after a commit whose acknowledgement was lost is harmless.
+
+        Every envelope must have been recorded under the consent to local storage that is in force in this very
+        transaction (``DeviceRef.storage_grant``); otherwise nothing of the batch is stored (``StorageConsentError``).
+        Whoever queued the batch before a withdrawal therefore cannot have it written after the withdrawal, nor after
+        one that began and is not stored (``permitted_storage_grant``)."""
         out = BatchOutcome(batch.batch_id)
         with self._tx() as conn:
-            done = conn.execute(select(ingest_batches).where(ingest_batches.c.batch_id == batch.batch_id)).one_or_none()
-            if done is not None:
-                out.already_committed = True
-                out.inserted, out.duplicates = done.records_inserted, done.duplicates
-                out.conflicts, out.gaps_inserted = done.conflicts, done.gaps_inserted
-                return out
+            if (done := _committed(conn, batch.batch_id)) is not None:
+                return done
+            grant = self.permitted_storage_grant(conn)
+            if grant is None or any(env.device.storage_grant != grant for env in batch.envelopes):
+                raise StorageConsentError("no consent to local storage is in force for this batch")
             for env in batch.envelopes:
                 _EnvelopeWriter(self, conn, env, out).apply()
             conn.execute(
@@ -809,6 +894,93 @@ class TelemetryStore:
             ):
                 self._count(conn, name, n)
         return out
+
+    def committed_batch(self, batch_id: str) -> BatchOutcome | None:
+        """What the commit of this batch stored, or None if it did not take place (writer thread)."""
+        with self._require_writer().connect() as conn:
+            return _committed(conn, batch_id)
+
+    # ------------------------------------------------------------------------------- consent, retention
+    def permitted_storage_grant(self, conn: Connection) -> int | None:
+        """The revision of the consent under which this transaction may store what a device sent or the user wrote, or
+        None. Both the row and the register are asked: from the moment a withdrawal begins (``withdrawing``) the row
+        alone permits nothing, also when the withdrawal could not be stored. A transaction that has asked already is
+        completed; the writer runs one job at a time, so the withdrawal is stored, or fails, after it."""
+        grant = storage_grant(conn)
+        return grant if self.consent.permits(ConsentPurpose.LOCAL_STORAGE, grant) else None
+
+    def protect_withdrawal(self, purpose: ConsentPurpose) -> bool:
+        """Keep a withdrawal that has begun beside the database until the database holds it
+        (``persistence/withdrawals.py``). Any thread: it does not wait for the writer. Whether a restart now keeps the
+        withdrawal. It covers one change after the last that was published, which is the most that can have been
+        committed without anybody knowing."""
+        revision = self.consent.last_revision(purpose) + 1
+        return self.withdrawals.add(purpose, revision, lambda: not self.consent.settled(purpose))
+
+    def change_consent(self, purpose: ConsentPurpose, decision: Decision) -> ConsentState:
+        """Record the user's decision and publish what is committed (writer thread). Withdrawing the consent to local
+        storage also ends what is being recorded, in the same transaction: the open connections are closed with that
+        cause and their sessions become ``idle``; stored records stay.
+
+        A withdrawal is kept beside the database before it is written, and until it is (``protect_withdrawal``).
+
+        If the transaction reports a failure, nothing is permitted until the row was read back: a commit whose result
+        was lost did take place. Otherwise the failure is raised. The register then says what is stored after a failed
+        grant, and nothing after a failed withdrawal: the stored grant must not be used against the user's decision."""
+        least = 0
+        if decision == "granted":
+            least = self.withdrawals.above(purpose)
+        else:
+            self.consent.withdrawing(purpose)
+            if not self.withdrawals.protected(purpose) and not self.protect_withdrawal(purpose):
+                log_event(_log, OperationalEvent.PRIVACY_WITHDRAWAL_UNPROTECTED, logging.WARNING, purpose=purpose.value)
+        try:
+            with self._tx() as conn:
+                now = iso(self._clock())
+                state, changed = decide(conn, purpose, decision, now, least)
+                if changed and purpose is ConsentPurpose.LOCAL_STORAGE and decision == "withdrawn":
+                    self._end_recording(conn, now)
+        except Exception:
+            self.consent.unsettle(purpose)
+            state = self.stored_consent(purpose)
+            if not (state.in_force if decision == "granted" else state.status == decision):
+                if decision == "granted":
+                    self.consent.publish(state)
+                raise
+        self.consent.publish(state)
+        self.withdrawals.settle(purpose)
+        return state
+
+    def stored_consent(self, purpose: ConsentPurpose) -> ConsentState:
+        """What the database holds now (writer thread)."""
+        with self._require_writer().connect() as conn:
+            return read_consents(conn)[purpose]
+
+    def refresh_consent(self, purposes: Iterable[ConsentPurpose] = ConsentPurpose) -> None:
+        """Publish what the database holds now (writer thread)."""
+        for purpose in purposes:
+            self.consent.publish(self.stored_consent(purpose))
+
+    def distrust(self, conn: Connection) -> None:
+        """This database may be older than decisions made since: treat it like a restored one, in the caller's
+        transaction (``refresh_consent`` after its commit)."""
+        now = iso(self._clock())
+        end_grants(conn, now, restored=True)
+        retention.clear_limit(conn, now)
+
+    @staticmethod
+    def retention_settings(conn: Connection) -> retention.StoredRetention:
+        return retention.read_settings(conn)
+
+    def replace_retention(self, records_days: int | None, logs_days: int) -> retention.StoredRetention:
+        """Store the setting (writer thread). It deletes nothing itself: the scheduled job applies it."""
+        with self._tx() as conn:
+            return retention.replace_settings(conn, records_days, logs_days, iso(self._clock()))
+
+    def retention_step(self, now: datetime, *, limit: int) -> retention.RetentionStep:
+        """One bounded transaction of the stored retention (writer thread; ``persistence/retention.py``)."""
+        with self._tx() as conn:
+            return retention.step(conn, lambda days: iso(now - timedelta(days=days)), iso(self._clock()), limit)
 
     # --------------------------------------------------------------------------------------- reading
     def reader(self) -> StoreReader:
@@ -983,24 +1155,9 @@ class TelemetryStore:
                 counts["annotations"] += conn.execute(
                     user_annotations.delete().where(user_annotations.c.recording_session_pk == s.id)
                 ).rowcount
-                floor = conn.execute(
-                    select(func.max(change_log.c.change_seq)).where(change_log.c.session_id == sid)
-                ).scalar_one_or_none()
+                retention.leave_feed(conn, s, now)
                 conn.execute(change_log.delete().where(change_log.c.session_id == sid))
                 conn.execute(recording_sessions.delete().where(recording_sessions.c.id == s.id))
-                conn.execute(
-                    insert(change_log).values(
-                        device_pk=s.device_pk,
-                        origin=s.origin,
-                        kind="tombstone",
-                        entity_ref=sid,
-                        session_id=None,
-                        committed_at=now,
-                    )
-                )
-                if floor is not None:
-                    current = int(self._metadata(conn).get("feed_floor", "0"))
-                    self._set_meta(conn, "feed_floor", str(max(current, int(floor))))
                 counts["sessions"] += 1
             conn.execute(
                 insert(deletion_audit).values(
@@ -1018,7 +1175,15 @@ class TelemetryStore:
     def apply_retention(self, older_than: datetime) -> dict[str, int]:
         """Delete recording sessions whose last record is older than ``older_than`` (whole sessions only). A session
         with an open connection (``active``) is never deleted; an ``idle`` one is: its device may never return, and
-        if it does, its records start a new session row (boot history is kept, so reconstruction is unaffected)."""
+        if it does, its records start a new session row (boot history is kept, so reconstruction is unaffected).
+
+        This is the manual command for a stopped gateway, with a limit of its own; the stored setting is applied by the
+        scheduled job (``retention_step``). What that job had begun to erase is finished first."""
+        with self._require_writer().connect() as conn:
+            expiring = conn.execute(select(func.count()).select_from(recording_sessions).where(not_(KEPT))).scalar_one()
+        while expiring:
+            with self._tx() as conn:
+                expiring -= retention.erase_marked(conn, ERASE_ROWS).erased is not None
         with self._require_writer().connect() as conn:
             ids = [
                 r[0]
@@ -1030,6 +1195,22 @@ class TelemetryStore:
                 )
             ]
         return self.delete_sessions(ids, reason="retention")
+
+
+def _committed(conn: Connection, batch_id: str) -> BatchOutcome | None:
+    done = conn.execute(select(ingest_batches).where(ingest_batches.c.batch_id == batch_id)).one_or_none()
+    if done is None:
+        return None
+    out = BatchOutcome(batch_id, already_committed=True)
+    out.inserted, out.duplicates = done.records_inserted, done.duplicates
+    out.conflicts, out.gaps_inserted = done.conflicts, done.gaps_inserted
+    return out
+
+
+def storage_grant(conn: Connection) -> int | None:
+    """The revision of the consent to local storage in force in this transaction, or None."""
+    state = read_consents(conn)[ConsentPurpose.LOCAL_STORAGE]
+    return state.revision if state.in_force else None
 
 
 def _pk(key: Row[Any] | None) -> int:
@@ -1224,7 +1405,8 @@ class _EnvelopeWriter:
         digest = content_digest(rec)
         dev = self.env.device.device_pk
         same_key = self.conn.execute(
-            select(records.c.id, records.c.content_digest)
+            select(records.c.id, records.c.content_digest, KEPT.label("kept"))
+            .join(recording_sessions, recording_sessions.c.id == records.c.recording_session_pk)
             .where(records.c.device_pk == dev, records.c.record_key == p.record_key)
             .order_by(records.c.id)
         ).all()
@@ -1233,7 +1415,8 @@ class _EnvelopeWriter:
             return
         if isinstance(rec, SessionStartRecord):
             self._unaccounted_loss(sess, rec)
-        conflict_of = same_key[0].id if same_key else None
+        # A row of an expired session is about to be erased, and would take a record that refers to it along.
+        conflict_of = next((r.id for r in same_key if r.kept), None)
         unwrapped, wraps, last_ms = self._unwrap(sess, p.device_built_ms)
         seq: int | None = None
         state: str | None = None
@@ -1271,6 +1454,7 @@ class _EnvelopeWriter:
             "last_received_at": max(sess.last_received_at, iso(p.received_at)),
             "last_device_ms": last_ms,
             "device_ms_wraps": wraps,
+            "stored_records": sess.stored_records + 1,
         }
         if isinstance(rec, InferenceWindowRecord) and conflict_of is None:
             values |= self._window_totals(sess, rec, unwrapped)
@@ -1610,6 +1794,10 @@ class StoreReader:
                 change_log.c.change_seq > after,
                 change_log.c.change_seq <= up_to,
                 change_log.c.origin.in_(self._origins(origins)),
+                or_(
+                    change_log.c.session_id.is_(None),
+                    change_log.c.session_id.not_in(select(recording_sessions.c.session_id).where(not_(KEPT))),
+                ),
             )
             .order_by(change_log.c.change_seq)
             .limit(limit)
@@ -1635,7 +1823,7 @@ class StoreReader:
         q = (
             select(recording_sessions, devices.c.device_id)
             .join(devices, devices.c.id == recording_sessions.c.device_pk)
-            .where(devices.c.device_id == device_id, recording_sessions.c.origin.in_(self._origins(origins)))
+            .where(devices.c.device_id == device_id, recording_sessions.c.origin.in_(self._origins(origins)), KEPT)
             .order_by(recording_sessions.c.first_received_at, recording_sessions.c.id)
         )
         with self.snapshot() as conn:
@@ -1658,6 +1846,7 @@ class StoreReader:
                 recording_sessions.c.session_id == session_id,
                 records.c.origin.in_(self._origins(origins)),
                 records.c.id > after_id,
+                KEPT,
             )
             .order_by(records.c.id)
             .limit(limit)
@@ -1674,6 +1863,7 @@ class StoreReader:
             .where(
                 recording_sessions.c.session_id == session_id,
                 recording_sessions.c.origin.in_(self._origins(origins)),
+                KEPT,
             )
             .order_by(gaps.c.id)
         )
@@ -1703,7 +1893,8 @@ class StoreReader:
     def record_counts(self, *, origins: frozenset[DataOrigin], device_id: str | None = None) -> dict[str, int]:
         q = (
             select(records.c.record_type, func.count())
-            .where(records.c.origin.in_(self._origins(origins)))
+            .join(recording_sessions, recording_sessions.c.id == records.c.recording_session_pk)
+            .where(records.c.origin.in_(self._origins(origins)), KEPT)
             .group_by(records.c.record_type)
         )
         if device_id is not None:
@@ -1830,7 +2021,7 @@ def restore_backup(
             p.unlink(missing_ok=True)
         shutil.copyfile(source, staging)
         try:
-            revoked = _prepare_restored_copy(staging, backup_key, active, f"restored {name}", clock)
+            revoked, consents = _prepare_restored_copy(staging, backup_key, active, f"restored {name}", clock)
         except DRIVER_ERRORS:
             raise StorageError("restore_failed", "the restored copy could not be prepared") from None
         verify_database_file(staging, active)
@@ -1845,6 +2036,7 @@ def restore_backup(
             "schema_revision": manifest.get("schema_revision"),
             "replaced": replaced,
             "credential_clients_revoked": revoked,
+            "consents_to_renew": consents,
         }
     finally:
         lock.release()
@@ -1907,9 +2099,10 @@ CREDENTIAL_TIME_FORMAT: Final = "%Y-%m-%dT%H:%M:%S.%fZ"
 
 def _prepare_restored_copy(
     staging: Path, backup_key: SecretKey, active: SecretKey, detail: str, clock: Callable[[], datetime]
-) -> int:
+) -> tuple[int, int]:
     """Re-encrypt the copy with the active key if needed, expire every cursor, revoke every application client and
-    record the restore, in one transaction. Returns the number of clients revoked."""
+    record the restore, in one transaction. Returns the number of clients revoked, and of the consents that end when the
+    copy is next opened (``persistence/consent.py``)."""
     conn = open_encrypted(staging, backup_key)
     try:
         if backup_key.key_id != active.key_id:
@@ -1918,19 +2111,27 @@ def _prepare_restored_copy(
         conn.execute("UPDATE storage_metadata SET value = ? WHERE name = 'cursor_epoch'", (str(secrets.randbits(32)),))
         conn.execute("UPDATE storage_metadata SET value = 'true' WHERE name = 'clean_shutdown'")
         revoked = _revoke_restored_clients(conn, clock())
+        consents = _restored_grants(conn)
         # Device trust is reset when the copy is next opened, after its schema is current (an older backup may have
         # no column to mark): the marker travels inside the restored copy, so it is applied exactly once, with it.
         conn.execute("DELETE FROM storage_metadata WHERE name = ?", (DEVICE_TRUST_RESET,))
         conn.execute("INSERT INTO storage_metadata (name, value) VALUES (?, ?)", (DEVICE_TRUST_RESET, iso(clock())))
         conn.execute(
             "INSERT INTO storage_events (at, kind, detail) VALUES (?, 'backup_restored', ?)",
-            (iso(clock()), f"{detail}; {revoked} application client(s) revoked"),
+            (iso(clock()), f"{detail}; {revoked} application client(s) revoked, {consents} consent(s) to renew"),
         )
         conn.execute("COMMIT")
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     finally:
         conn.close()
-    return revoked
+    return revoked, consents
+
+
+def _restored_grants(conn: Any) -> int:
+    """The grants a restored copy holds (none before the schema that stores them)."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'consent_records'").fetchone():
+        return 0
+    return int(conn.execute("SELECT count(*) FROM consent_records WHERE status = 'granted'").fetchone()[0])
 
 
 def _revoke_restored_clients(conn: Any, now: datetime) -> int:

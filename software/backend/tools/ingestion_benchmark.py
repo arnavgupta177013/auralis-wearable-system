@@ -81,6 +81,7 @@ sys.path.insert(0, str(BACKEND / "tests"))  # the synthetic wearable is test sup
 from sqlalchemy.exc import OperationalError  # noqa: E402
 
 from _synthetic import ScriptedTransport, SyntheticWearable  # noqa: E402
+from auralis_backend.domain.application import ConsentPurpose  # noqa: E402
 from auralis_backend.domain.common import DataOrigin  # noqa: E402
 from auralis_backend.domain.records import InferenceWindowRecord  # noqa: E402
 from auralis_backend.domain.sessions import ConnectionState  # noqa: E402
@@ -191,6 +192,7 @@ class Rig:
         protector = DpapiProtector(entropy=b"auralis-backend/benchmark/v1")
         self.store = TelemetryStore(StorageConfig(self.root, min_free_bytes=256 * 2**20), protector)
         await asyncio.to_thread(self.store.open)
+        self.store.change_consent(ConsentPurpose.LOCAL_STORAGE, "granted")  # the synthetic user's
         self.ing = IngestionService(self.store, IngestionConfig())
         self.ing.start()
         # Seeded jitter.

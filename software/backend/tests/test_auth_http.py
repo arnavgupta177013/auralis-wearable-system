@@ -601,11 +601,11 @@ def test_a_planned_operation_cannot_be_served_unmarked():
     r = APIRouter()
 
     @r.get(
-        "/api/v1/privacy",
-        operation_id="get_privacy_summary",
-        dependencies=[Depends(SEC.authorized("get_privacy_summary"))],
+        "/api/v1/preferences",
+        operation_id="get_preferences",
+        dependencies=[Depends(SEC.authorized("get_preferences"))],
     )
-    async def privacy() -> list:
+    async def preferences() -> list:
         return []
 
     with pytest.raises(SEC.RouteSecurityError, match="marked planned"):

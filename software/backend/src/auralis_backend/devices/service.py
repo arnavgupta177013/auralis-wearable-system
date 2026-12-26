@@ -54,7 +54,7 @@ from ..contracts.device_models import (
     DiscoveryState,
     FeatureAvailability,
 )
-from ..domain.application import DeviceHealth, LiveSnapshot
+from ..domain.application import ConsentPurpose, DeviceHealth, LiveSnapshot
 from ..domain.common import DataOrigin, Freshness
 from ..domain.device_status import DeviceStatus
 from ..domain.identity import DeviceInfo, RegisteredDevice
@@ -65,6 +65,7 @@ from ..gateway.transport import BleTransport
 from ..ingestion.metrics import Counters
 from ..ingestion.service import IngestionService
 from ..observability import OperationalEvent, log_event
+from ..persistence.consent import Admission, ConsentUnavailableError
 from ..persistence.devices import (
     DeviceAlreadyRegisteredError,
     DeviceRepository,
@@ -152,6 +153,10 @@ class AssessmentMissingError(DeviceError):
 
 class RegistryUnavailableError(DeviceError):
     """The registry cannot be used (storage disabled, the store not open, a failed write, or stopping)."""
+
+
+class StorageConsentRequiredError(DeviceError):
+    """The user has not consented to local storage, so nothing the device sends could be stored."""
 
 
 class IdempotencyKeyReusedError(DeviceError):
@@ -503,11 +508,18 @@ class DeviceService:
         )
 
     # ------------------------------------------------------------------------------------------ features
+    def _storage_consent(self) -> bool:
+        try:
+            return self.store is not None and self.store.consent.grant(ConsentPurpose.LOCAL_STORAGE) is not None
+        except ConsentUnavailableError:
+            return False
+
     def features(self, *, analytics_consent: bool = False) -> list[FeatureAvailability]:
         facts = DeploymentFacts(
             storage_enabled=self.storage_enabled,
             store_open=self.store is not None and self.store.is_open and self.ingestion is not None,
             transport="simulated" if self.transport is not None else "none",
+            storage_consent=self._storage_consent(),
             analytics_consent=analytics_consent,
         )
         return [FeatureAvailability(feature=f.feature, status=f.status, detail=f.detail) for f in feature_matrix(facts)]
@@ -610,6 +622,7 @@ class DeviceService:
                 self.counters.add("registrations_refused")
                 raise RegistrationForbiddenError("restricted_principal")
             repo, _ = self._registry()
+            admitted = self._storage_admission()  # for the first connection: the registration itself needs no consent
             digest = request_digest("register_device", {}, {"candidate_id": candidate_id, "display_name": display_name})
 
             async def execute(idem: IdempotencyWrite | None) -> Outcome:
@@ -646,7 +659,7 @@ class DeviceService:
                 # The first connection starts after the commit; its outcome is the device's connection state,
                 # never part of the registration (a failure to start is logged and leaves the device disconnected).
                 async with self._device_locks.hold(row.device_id):
-                    await self._start_worker(row, initial=True)
+                    await self._start_worker(row, admitted, initial=True)
                 return Outcome(201, await self.view(row))
 
             return await self._idempotent(principal, "register_device", key, digest, execute=execute, status_code=201)
@@ -742,7 +755,7 @@ class DeviceService:
         self.counters.add("withdrawals_unfinished")
         return False
 
-    async def _start_worker(self, row: DeviceRow, *, initial: bool = False) -> ConnectionAttempt:
+    async def _start_worker(self, row: DeviceRow, admitted: Admission, *, initial: bool = False) -> ConnectionAttempt:
         """Ask the gateway to manage the device (caller holds the device lock). Refusals are returned as a
         not-accepted attempt with the reason; the gateway checks the store's revocation state itself."""
         if self.gateway is None:
@@ -753,7 +766,7 @@ class DeviceService:
         if worker is not None and worker.finished_reason is not None:
             await self.gateway.remove_device(row.peer_ref)  # an ended worker: nothing left to stop
         try:
-            worker = await self.gateway.add_device(row.peer_ref)
+            worker = await self.gateway.add_device(row.peer_ref, admitted=admitted)
         except GatewayRefusedError as e:
             if not initial:
                 raise
@@ -764,6 +777,7 @@ class DeviceService:
 
     async def request_connection(self, principal: Principal, device_id: str) -> ConnectionAttempt:
         async with self._operation():
+            admitted = self._storage_admission()
             row = await self._visible(principal, device_id, "request_connection")
             repo, _ = self._registry()
             self.counters.add("connection_requests")
@@ -778,6 +792,7 @@ class DeviceService:
                 if self.gateway is None:
                     self._refused_connection("transport_unavailable")
                     raise DeviceConflictError("transport_unavailable")
+                self._require_storage_consent(admitted)
                 worker = self._worker(current)
                 if worker is not None and worker.finished_reason is None:
                     state: ConnectionState = worker.link.state
@@ -787,15 +802,38 @@ class DeviceService:
                 if last is not None and self._mono() - last < MANUAL_CONNECT_COOLDOWN_S:
                     return self._deferred(current, self.connection_state(current), "cooldown")
                 try:
-                    attempt = await self._start_worker(current)
+                    attempt = await self._start_worker(current, admitted)
                 except GatewayRefusedError as e:
                     self._refused_connection(e.code)
                     if e.code == "device_revoked":
                         raise DeviceRevokedError("device_revoked") from None
+                    if e.code == "storage_consent_required":  # withdrawn while the gateway read the registration
+                        raise StorageConsentRequiredError(e.code) from None
                     raise DeviceConflictError(e.code) from None
             self.counters.add("connection_requests_accepted")
             log_event(_log, OperationalEvent.DEVICE_CONNECTION_REQUESTED, device_id=row.device_id, accepted=True)
             return attempt
+
+    def _storage_admission(self) -> Admission:
+        """The consent to local storage an operation begins under: taken before the operation waits for anything."""
+        if self.store is None:
+            return Admission(None, known=False)
+        return self.store.consent.admit(ConsentPurpose.LOCAL_STORAGE)
+
+    def _require_storage_consent(self, admitted: Admission) -> None:
+        """Connecting is recording: under the consent the request was admitted under, if it is still in force. The
+        gateway asks again at the moment it starts the connection."""
+        if self.store is None:  # pragma: no cover - the registry was used just before
+            raise RegistryUnavailableError("storage_unavailable")
+        try:
+            grant = admitted.required()
+            consented = grant is not None and self.store.consent.grant(ConsentPurpose.LOCAL_STORAGE) == grant
+        except ConsentUnavailableError:
+            self._refused_connection("consent_unavailable")
+            raise RegistryUnavailableError("consent_unavailable") from None
+        if not consented:
+            self._refused_connection("storage_consent_required")
+            raise StorageConsentRequiredError("storage_consent_required")
 
     def _refused_connection(self, reason: str) -> None:
         self.counters.add("connection_requests_refused")

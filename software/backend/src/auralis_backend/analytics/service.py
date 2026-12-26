@@ -6,8 +6,9 @@ store counts in the statement that stores a window and deletes with its session 
 
 Order of the decisions. The credential, its scope, the rate limit and the query were decided by the route. Here comes
 consent (``consent.py``), before anything is read, so a refusal for consent is the same whatever is stored; then the
-session's device and origin, as for every operation on a session. Consent is asked again when the result is ready: a
-withdrawal while it was computed withholds it.
+session's device and origin, as for every operation on a session. Consent is asked again when the result is ready: it
+must still be the grant the work began under, so a withdrawal while it was computed withholds it, even if the user has
+consented again since.
 
 Reads belong to ``SessionService``: one function on a worker thread in one snapshot, owned until its worker has finished
 even if the request is cancelled, refused while the application stops and waited for by its shutdown.
@@ -43,9 +44,15 @@ from ..domain.common import DataOrigin, TimeEstimate
 from ..ingestion.metrics import Counters
 from ..observability import OperationalEvent, log_event
 from ..persistence.analytics import AnalyticsRepository, BucketCounts
-from ..sessions.service import HistoryUnavailableError, SessionHistoryError, SessionService, session_view
+from ..sessions.service import (
+    ConsentRequiredError,
+    HistoryUnavailableError,
+    SessionHistoryError,
+    SessionService,
+    session_view,
+)
 from . import rules
-from .consent import GRANTED, AnalyticsConsent, NoRecordedConsent
+from .consent import AnalyticsConsent, StoredConsent
 from .rules import MAX_EPISODES, Run, TooManyEpisodesError
 
 _log = logging.getLogger("auralis_backend.analytics")
@@ -75,10 +82,6 @@ ANALYTICS_COUNTERS: Final = (
     "episode_limit_refusals",
     "summaries_refused_busy",
 )
-
-
-class ConsentRequiredError(SessionHistoryError):
-    """The local user has not consented to analytics, or has withdrawn the consent."""
 
 
 class EpisodeLimitError(SessionHistoryError):
@@ -113,7 +116,7 @@ class Summary:
 class AnalyticsService:
     def __init__(self, sessions: SessionService, consent: AnalyticsConsent | None = None) -> None:
         self.sessions = sessions
-        self.consent: AnalyticsConsent = NoRecordedConsent() if consent is None else consent
+        self.consent: AnalyticsConsent = StoredConsent(sessions) if consent is None else consent
         self.repo = AnalyticsRepository()
         self.counters = Counters(ANALYTICS_COUNTERS)
         self._turns = asyncio.Semaphore(MAX_SUMMARIES)
@@ -123,17 +126,20 @@ class AnalyticsService:
     def consent_state(self) -> Literal["granted", "consent_required", "consent_unavailable"]:
         """Whether analytics are permitted now. An authority that fails permits nothing."""
         try:
-            return "granted" if self.consent.status() == GRANTED else "consent_required"
+            return "granted" if self.consent.grant() is not None else "consent_required"
         except Exception:  # noqa: BLE001 - whatever it is, it is not consent
             return "consent_unavailable"
 
-    def _require_consent(self, principal: Principal, operation_id: str) -> None:
-        state = self.consent_state()
-        if state == "consent_unavailable":
+    def _require_consent(self, principal: Principal, operation_id: str, begun: int | None = None) -> int:
+        """The grant in force; refused without one, or when it is not the one the work has ``begun`` under."""
+        try:
+            grant = self.consent.grant()
+        except Exception:  # noqa: BLE001 - whatever it is, it is not consent
+            self.sessions.require_available()  # the usual cause: there is no open store to ask
             self.counters.add("consent_failures")
             log_event(_log, OperationalEvent.ANALYTICS_CONSENT_FAILED, logging.ERROR, operation=operation_id)
-            raise HistoryUnavailableError(state)
-        if state != "granted":
+            raise HistoryUnavailableError("consent_unavailable") from None
+        if grant is None or (begun is not None and grant != begun):
             self.counters.add("consent_refusals")
             log_event(
                 _log,
@@ -142,7 +148,8 @@ class AnalyticsService:
                 client=principal.client_id,
                 status=403,
             )
-            raise ConsentRequiredError(state)
+            raise ConsentRequiredError("analytics_consent_required")
+        return grant
 
     def readiness(self) -> tuple[str, str, str]:
         """(component status, detail, state) for ``/health/ready``. Never required."""
@@ -153,21 +160,21 @@ class AnalyticsService:
         if consent == "consent_unavailable":
             return "not_ready", "the consent to analytics cannot be established", consent
         if consent == "consent_required":
-            return "not_ready", "served, but refused: no consent to analytics is recorded", consent
+            return "not_ready", "served, but refused: the user has not consented to analytics", consent
         return "ready", "session analytics and trends available", "ready"
 
     # ------------------------------------------------------------------------------------------- summaries
     async def session_summary(self, principal: Principal, session_id: str) -> bytes:
         """The analytics of one session, as JSON."""
         op = "get_session_analytics"
-        self._require_consent(principal, op)
+        begun = self._require_consent(principal, op)
         gone = Event()
 
         def query(conn: Connection) -> Summary:
             session = self.sessions.visible_session(conn, principal, session_id, op)
             return self._summarise(conn, session.pk, gone)
 
-        await self._take_turn(principal, op)
+        await self._take_turn(principal, op, begun)
         try:
             body = await self.sessions.read_snapshot(query, _write, ended=self._turns.release)
         except asyncio.CancelledError:
@@ -176,11 +183,11 @@ class AnalyticsService:
         except EpisodeLimitError:
             self.counters.add("episode_limit_refusals")
             raise
-        self._require_consent(principal, op)
+        self._require_consent(principal, op, begun)
         self.counters.add("session_summaries")
         return body
 
-    async def _take_turn(self, principal: Principal, op: str) -> None:
+    async def _take_turn(self, principal: Principal, op: str, begun: int) -> None:
         """Wait, in order of arrival, until this summary may be computed. Whoever returns from here has a turn, which
         ``read_snapshot`` gives back when the worker has ended."""
         self.sessions.require_available()
@@ -196,7 +203,7 @@ class AnalyticsService:
         finally:
             self._waiting -= 1
         try:
-            self._require_consent(principal, op)  # it may have been withdrawn meanwhile
+            self._require_consent(principal, op, begun)  # it may have been withdrawn meanwhile
         except SessionHistoryError:
             self._turns.release()
             raise
@@ -261,7 +268,7 @@ class AnalyticsService:
         """The buckets of a range, as JSON, of the records of one origin; origins are never added up. A device or an
         origin the principal may not see yields what an unknown device yields: empty buckets."""
         op = "get_trends"
-        self._require_consent(principal, op)
+        begun = self._require_consent(principal, op)
         intervals = rules.trend_buckets(query.start, query.end, query.bucket)
 
         def count(conn: Connection) -> list[BucketCounts]:
@@ -273,7 +280,7 @@ class AnalyticsService:
             return _TREND.dump_json([_bucket(i, n) for i, n in zip(intervals, counts, strict=True)])
 
         body = await self.sessions.read_snapshot(count, render)
-        self._require_consent(principal, op)
+        self._require_consent(principal, op, begun)
         self.counters.add("trend_queries")
         return body
 

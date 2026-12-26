@@ -25,6 +25,9 @@ runs to its end. ``SessionService`` accounts for the worker, not for the caller:
 did not finish, and the store stays open under a read that is left (``persistence/snapshots.py``). A read that has not
 started when its request is cancelled never runs.
 
+Consent. Reading what is stored needs none beyond the one it was stored under. A new annotation is stored data like a
+recording and needs the consent to local storage, in force when it is asked for and still when its transaction runs.
+
 Annotations are written once and never changed. Their text is personal data: never logged, counted by content or put
 in an idempotency record.
 """
@@ -48,7 +51,7 @@ from ..auth.policy import Principal
 from ..contracts.api_models import Page, PageInfo
 from ..contracts.session_models import AnnotationCreate
 from ..devices import cursor as keyset
-from ..domain.application import Coverage, RecordingSession, WindowCounts
+from ..domain.application import ConsentPurpose, Coverage, RecordingSession, WindowCounts
 from ..domain.common import DataOrigin
 from ..domain.events import UserAnnotation
 from ..domain.records import DeviceEventRecord, DeviceStatusRecord, InferenceWindowRecord
@@ -56,6 +59,7 @@ from ..domain.sessions import DataGap
 from ..ingestion.metrics import Counters
 from ..ingestion.service import IngestionService
 from ..observability import OperationalEvent, log_event
+from ..persistence.consent import Admission, ConsentUnavailableError
 from ..persistence.devices import IdempotencyWrite, SortKey
 from ..persistence.sessions import (
     AnnotationLimitError,
@@ -66,7 +70,7 @@ from ..persistence.sessions import (
     SessionRepository,
     SessionRow,
 )
-from ..persistence.store import CapacityExceededError, TelemetryStore, new_id
+from ..persistence.store import CapacityExceededError, StorageConsentError, TelemetryStore, new_id
 from ..services.idempotency import IDEMPOTENCY_WINDOW, ScopedLocks, key_digest, owned_write, request_digest
 from ..services.reads import OwnedReads, ReadFailedError
 
@@ -84,6 +88,7 @@ SESSION_COUNTERS: Final = (
     "access_refusals",
     "annotations_created",
     "annotations_refused_capacity",
+    "annotations_refused_consent",
     "annotations_refused_session_limit",
     "annotations_refused_storage_limit",
     "idempotency_replays",
@@ -116,6 +121,10 @@ class SessionNotFoundError(SessionHistoryError):
 
 class HistoryUnavailableError(SessionHistoryError):
     """The history cannot be used (storage disabled, not open, full, a failed read or write, or stopping)."""
+
+
+class ConsentRequiredError(SessionHistoryError):
+    """The local user has not consented to what the operation would do, or has withdrawn the consent."""
 
 
 class AnnotationKeyReusedError(SessionHistoryError):
@@ -545,20 +554,24 @@ class SessionService:
     ) -> AnnotationOutcome:
         """Add an annotation. With a key, once per (client, operation, key): a repeat within the window answers the
         first status and the stored annotation, after the same access checks as a first request; the same key with
-        another session or content is refused. Neither a replay nor that refusal needs room for a new annotation, so
-        both are answered when a limit is reached; a request refused by a limit leaves no record, so its key can be
-        used again. Requests of one scope are serialised, and the record is written in
-        the annotation's transaction, so concurrent repeats and a lost response produce one annotation."""
+        another session or content is refused. Neither a replay nor that refusal needs room for a new annotation or the
+        consent to store one, so both are answered when a limit is reached and after a withdrawal; a request that is
+        refused leaves no record, so its key can be used again. Requests of one scope are serialised, and the record is
+        written in the annotation's transaction, so concurrent repeats and a lost response produce one annotation."""
         op = "create_session_annotation"
-        async with self._operation() as (repo, _, ingestion):
+        async with self._operation() as (repo, store, ingestion):
+            # A new annotation is stored under the consent in force now, or not at all: one that the user gives while
+            # this request waits is for later requests.
+            admitted = store.consent.admit(ConsentPurpose.LOCAL_STORAGE)
+            bound = (repo, store, ingestion, admitted)
 
             def visible() -> SessionRef:
                 with repo.snapshot() as conn:
                     return self._find(repo, conn, principal, session_id, op)
 
-            session = await self._read(visible)
+            await self._read(visible)
             if key is None:
-                return AnnotationOutcome(201, await self._store(repo, ingestion, session_id, body, None))
+                return AnnotationOutcome(201, await self._store(bound, session_id, body, None))
             kd = key_digest(key)
             digest = request_digest(op, {"session_id": session_id}, body.model_dump(mode="json"))
             async with self._idem_locks.hold((principal.client_id, op, kd)):
@@ -566,35 +579,52 @@ class SessionService:
                 rec = await self._read(lambda: repo.idempotency(principal.client_id, op, kd, now))
                 if rec is None:
                     write = IdempotencyWrite(principal.client_id, op, kd, digest, 201, now + IDEMPOTENCY_WINDOW)
-                    return AnnotationOutcome(201, await self._store(repo, ingestion, session_id, body, write))
+                    return AnnotationOutcome(201, await self._store(bound, session_id, body, write))
                 if rec.request_digest != digest:
                     self.counters.add("idempotency_conflicts")
                     log_event(_log, OperationalEvent.IDEMPOTENCY_KEY_REUSED, operation=op)
                     raise AnnotationKeyReusedError("idempotency_key_reused")
 
-                def stored() -> UserAnnotation | None:
-                    with repo.snapshot() as conn:
-                        return repo.annotation(conn, session, rec.resource_id)
+                def stored() -> UserAnnotation:
+                    with repo.snapshot() as conn:  # the session may have been deleted since the access check
+                        session = self._find(repo, conn, principal, session_id, op)
+                        annotation = repo.annotation(conn, session, rec.resource_id)
+                    if annotation is None:  # a note goes with its session; nothing is answered for one that is gone
+                        raise SessionNotFoundError("session_not_found")
+                    return annotation
 
                 annotation = await self._read(stored)
-                if annotation is None:  # deleted with its session since the access check
-                    raise SessionNotFoundError("session_not_found")
                 self.counters.add("idempotency_replays")
                 log_event(_log, OperationalEvent.IDEMPOTENCY_REPLAYED, operation=op)
                 return AnnotationOutcome(rec.status_code, annotation)
 
+    def _without_consent(self) -> ConsentRequiredError:
+        self.counters.add("annotations_refused_consent")
+        log_event(_log, OperationalEvent.ANNOTATION_REFUSED, reason="storage_consent_required")
+        return ConsentRequiredError("storage_consent_required")
+
     async def _store(
         self,
-        repo: SessionRepository,
-        ingestion: IngestionService,
+        bound: tuple[SessionRepository, TelemetryStore, IngestionService, Admission],
         session_id: str,
         body: AnnotationCreate,
         idem: IdempotencyWrite | None,
     ) -> UserAnnotation:
+        repo, store, ingestion, admitted = bound
+        expected = (AnnotationLimitError, CapacityExceededError, StorageConsentError)
+
         def on_cancelled(failure: BaseException | None) -> None:
             self.counters.add("writes_completed_after_cancellation")
-            if failure is not None and not isinstance(failure, AnnotationLimitError | CapacityExceededError):
+            if failure is not None and not isinstance(failure, expected):
                 self._failed("cancelled", logging.WARNING)
+
+        try:
+            grant = admitted.required()
+            in_force = store.consent.grant(ConsentPurpose.LOCAL_STORAGE)
+        except ConsentUnavailableError:
+            raise HistoryUnavailableError("consent_unavailable") from None
+        if grant is None or in_force != grant:
+            raise self._without_consent()
 
         annotation = UserAnnotation(
             annotation_id=new_id("ann"),
@@ -607,8 +637,10 @@ class SessionService:
         try:
             async with self._annotation_turn:
                 stored = await owned_write(
-                    ingestion, on_cancelled, repo.create_annotation, session_id, annotation, idem
+                    ingestion, on_cancelled, repo.create_annotation, session_id, annotation, idem, grant
                 )
+        except StorageConsentError:  # withdrawn since: what is asked of the writer later is decided by its transaction
+            raise self._without_consent() from None
         except AnnotationLimitError as e:
             which = "session" if e.code == "annotation_session_limit_reached" else "storage"
             self.counters.add(f"annotations_refused_{which}_limit")

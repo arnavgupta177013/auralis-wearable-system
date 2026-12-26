@@ -4,7 +4,7 @@
 
 The histories are those of ``session_workload_benchmark.py --populate``: ``DIR`` of 30 daily sessions and, written with
 ``--one-boot``, one session of 30 days (518,400 windows). Each section runs in a fresh process, one after the other, on
-a copy of its history. The application is the real one in one process, with a synthetic consent authority and without
+a copy of its history. The application is the real one in one process, with the consent of a synthetic user and without
 rate limits; the time of a request includes everything but the socket.
 
 * ``operations``: each operation alone, by one reader. *First* is the first request for a session after the application
@@ -42,9 +42,10 @@ TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS.parent / "tests"))  # the synthetic recordings are test support, not part of the package
 
-from _analytics import Consent, play  # noqa: E402
+from _analytics import play  # noqa: E402
 from _devices import AdvertisingTransport  # noqa: E402
 from _sessions import Recorder  # noqa: E402
+from auralis_backend.domain.application import ConsentPurpose  # noqa: E402
 from auralis_backend.persistence.store import StorageConfig, TelemetryStore  # noqa: E402
 from auralis_backend.security.keys import DpapiProtector  # noqa: E402
 from device_api_benchmark import (  # noqa: E402
@@ -123,7 +124,7 @@ async def first_requests(calls: list[Call]) -> dict[str, Any]:
 
 
 async def operations(root: Path, dataset: dict[str, Any]) -> dict[str, Any]:
-    async with application(root, AdvertisingTransport(), analytics_consent=Consent()) as b:
+    async with application(root, AdvertisingTransport(), consents=("local_storage", "analytics")) as b:
         await b.enrol(["read"])
         h, res = History(b, dataset), Resources()
         out: dict[str, Any] = {
@@ -170,7 +171,7 @@ async def readers(h: History, n: int) -> dict[str, Any]:
 
 
 async def concurrent(root: Path, dataset: dict[str, Any]) -> dict[str, Any]:
-    async with application(root, AdvertisingTransport(), analytics_consent=Consent()) as b:
+    async with application(root, AdvertisingTransport(), consents=("local_storage", "analytics")) as b:
         await b.enrol(["read"])
         h, res = History(b, dataset), Resources()
         await readers(h, 1)  # warm-up
@@ -180,7 +181,7 @@ async def concurrent(root: Path, dataset: dict[str, Any]) -> dict[str, Any]:
 async def ingestion(root: Path, dataset: dict[str, Any], seconds: float) -> dict[str, Any]:
     transport = AdvertisingTransport()
     wearables(transport, 1)
-    async with application(root, transport, analytics_consent=Consent()) as b:
+    async with application(root, transport, consents=("local_storage", "analytics")) as b:
         await b.enrol(["read", "write", "admin"])
         await register_all(b, 1)
         await wait_for(lambda: len(streaming(b)) >= 1, timeout=60)
@@ -207,7 +208,7 @@ async def ingestion(root: Path, dataset: dict[str, Any], seconds: float) -> dict
 
 
 async def one_boot(root: Path, dataset: dict[str, Any]) -> dict[str, Any]:
-    async with application(root, AdvertisingTransport(), analytics_consent=Consent()) as b:
+    async with application(root, AdvertisingTransport(), consents=("local_storage", "analytics")) as b:
         await b.enrol(["read"])
         h, res = History(b, dataset), Resources()
         out = {"session 30 days, first": await first_requests([h.summary()])}
@@ -233,6 +234,7 @@ def indexes(root: Path, commits: int) -> dict[str, Any]:
         recorders = {}
         for k, store in stores.items():
             store.open()
+            store.change_consent(ConsentPurpose.LOCAL_STORAGE, "granted")  # the synthetic user's
             if k == "without":
                 with store._require_writer().begin() as conn:
                     for what in added:
@@ -342,7 +344,7 @@ def main(argv: list[str] | None = None) -> int:
     met = all(v["met"] for r in runs for v in r["verdicts"].values())
     report = {
         "evidence": EVIDENCE_LABEL,
-        "consent": "synthetic, injected in code",
+        "consent": "of a synthetic user, given through the application",
         "environment": environment(),
         "thresholds": THRESHOLDS,
         "runs": runs,

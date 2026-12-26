@@ -94,11 +94,17 @@ flowchart LR
 | `security/keys.py` | key ring: DPAPI-protected 256-bit keys per purpose (`database`, `cursor`), rotation, fail-closed loading | Windows DPAPI (ctypes) |
 | `security/paths.py` | storage location checks: absolute, local, not a link or junction, not inside a source checkout | - |
 | `persistence/engine.py` | SQLCipher connections (raw key, encryption proof, pragmas) and SQLAlchemy engines | `sqlcipher3`, SQLAlchemy |
-| `persistence/schema.py`, `migrations/`, `migrate.py` | tables, constraints, indexes; static Alembic revisions (`0001_initial`, `0002_authentication`, `0003_device_management`, `0004_session_history`, `0005_session_analytics`); forward-only upgrade | SQLAlchemy, Alembic |
+| `persistence/schema.py`, `migrations/`, `migrate.py` | tables, constraints, indexes; static Alembic revisions (`0001_initial`, `0002_authentication`, `0003_device_management`, `0004_session_history`, `0005_session_analytics`, `0006_consent_privacy`); forward-only upgrade | SQLAlchemy, Alembic |
+| `api/privacy.py`, `contracts/privacy_models.py` | the five consent, privacy and retention operations | privacy, auth |
+| `privacy/service.py` | the order of a change of consent (blocked in memory, stored by the writer, answered), withdrawals that could not be stored yet, the privacy summary, the retention setting, readiness | sessions, devices, persistence |
+| `privacy/retention.py` | the scheduled retention job: bounded steps on the writer thread, rests, the clock check | persistence, ingestion (writer) |
+| `domain/notices.py` | the notice in force for each purpose: its version and text, published as `contracts/catalogue/consent-notices.json` | - |
+| `persistence/withdrawals.py` | withdrawals the database has not taken, kept in a file beside it until it has | `security/paths.py` |
+| `persistence/consent.py`, `persistence/privacy.py`, `persistence/retention.py` | the consent rows, their audit and the in-memory register that enforcement asks; the counts of the summary; the setting and the expiry of whole sessions in steps | schema |
 | `persistence/store.py`, `batches.py`, `identity.py`, `lock.py` | the store: fail-closed opening, atomic batches, record identity and conflicts, sessions and gaps, backups, rotation, retention, restore | engine, schema, security |
 | `ingestion/` | bounded queue, batching, single writer thread, retries, loss accounting, committed-record bus, counters | persistence |
 | `gateway/transport.py`, `gateway/bleak_adapter.py`, `gateway/service.py` | transport interface; bleak adapter (lazy import); device workers through `DeviceLink` into ingestion | ble, ingestion |
-| `analytics/` | session analytics and trends: `rules.py` (shares, episodes, buckets as functions of values), `consent.py` (who answers for the consent to analytics; without an authority, nobody has consented), `service.py` (the order of the decisions, one snapshot per answer through the session service) | sessions, persistence |
+| `analytics/` | session analytics and trends: `rules.py` (shares, episodes, buckets as functions of values), `consent.py` (the stored consent as the authority that analytics ask; without the store, nobody has consented), `service.py` (the order of the decisions, one snapshot per answer through the session service) | sessions, persistence |
 | `persistence/analytics.py` | the queries of both, on the hour counts and two indexes; no table of answers | schema |
 | `sync/feed.py` | internal change-feed reader: signed, scoped, expiring cursors (no endpoint) | persistence |
 | `services/telemetry.py` | opens and closes store, writer and feed with the application; truthful readiness | persistence, ingestion, sync |
@@ -112,9 +118,9 @@ implemented ones, never the reverse.
 | module | milestone | purpose |
 |---|---|---|
 | `transport/simulated.py` | simulator and frontend handoff | deterministic scenarios ([frontend-api-integration-matrix.md](frontend-api-integration-matrix.md) section 4) |
-| `services/` (application) | application API | preferences, notifications, privacy with the consent record that analytics need |
+| `services/` (application) | application API | preferences, notifications |
 | physical transport authorisation | a later milestone with physical verification | `PHYSICAL_COLLECTION_AUTHORISED` is a code constant (`False`), not a setting |
-| synchronisation, consent, export and deletion routes; `realtime/` | application API | serve the remaining published contracts |
+| synchronisation, export and deletion routes; `realtime/` | application API | serve the remaining published contracts |
 | adversarial verification of `auth/` | security and adversarial verification | attack the implemented authentication ([backend-security-threat-model.md](backend-security-threat-model.md)) |
 
 ## 2. Request path (implemented)
@@ -156,8 +162,8 @@ is the client procedure; [application-api-contract.md](application-api-contract.
 | concurrency | one asyncio lock around every state change; each change runs shielded so a cancelled request cannot leave memory and store apart; revocation is applied in memory before the store (effective even if the store write fails) |
 | revocation not recorded | an administrative revocation whose transaction fails stays pending: it is applied again inside every later credential transaction (refresh, enrolment, logout, cleanup) until one commits, and only then counted as recorded; readiness `revocation_pending` (not ready); the anchor is put one revision ahead (`hold_ahead`) so that a restart revokes every client, and the next transaction raises the stored revision to it. A transaction acknowledges only the pending revocations it carried; while another is outstanding (it failed after that transaction began), the transaction first writes the anchor above its own commit, so recording one never removes the protection of another, also when the process ends right after the commit. Readiness states the protection the anchor actually gives. A failed logout, reuse check or expiry changes nothing and answers 503 |
 | restore and rollback | `storage-restore` revokes every client of the restored copy (`state_rollback`) and raises its revision in the transaction that prepares the copy, before the swap (telemetry untouched; the result reports `credential_clients_revoked`). A store revision older than the anchor revokes every client at start. A failed anchor write is retried with every later credential transaction (readiness `anchor_stale`, `auth-status` `anchor_behind`) |
-| lifecycle | `start` resets memory and begins a new run (epoch); `stop(timeout)` refuses new operations (`stopping`, 503), waits for the running ones up to the shutdown deadline, records pending revocations, retries the anchor, clears memory and returns what did not finish; an operation that outlives its run changes nothing. The application stops the supervisor's tasks, then device management (21 Dec 2026), then authentication, then telemetry, so the writer serves authentication until it has drained. One application object runs once; `serve` restarts by starting a new process |
-| authorisation | `OPERATION_POLICIES`: 50 operations (19 planned and 31 served since 24 Dec 2026; 21 and 29 on 23 Dec 2026; 29 and 21 on 21 Dec 2026; 42 and 8 on 20 Dec 2026), each with authentication, scope, rate class and resource guards; `verify_routes` stops the start if a route has no entry, a planned entry, a different method or path, or lacks its dependency |
+| lifecycle | `start` resets memory and begins a new run (epoch); `stop(timeout)` refuses new operations (`stopping`, 503), waits for the running ones up to the shutdown deadline, records pending revocations, retries the anchor, clears memory and returns what did not finish; an operation that outlives its run changes nothing. The application stops the supervisor's tasks, then consent and privacy (25 Dec 2026, while the gateway still runs and can close its connections), then the session history, then device management (21 Dec 2026), then authentication, then telemetry, so the writer serves authentication until it has drained. One application object runs once; `serve` restarts by starting a new process |
+| authorisation | `OPERATION_POLICIES`: 50 operations (14 planned and 36 served since 25 Dec 2026; 19 and 31 on 24 Dec 2026; 21 and 29 on 23 Dec 2026; 29 and 21 on 21 Dec 2026; 42 and 8 on 20 Dec 2026), each with authentication, scope, rate class and resource guards; `verify_routes` stops the start if a route has no entry, a planned entry, a different method or path, or lacks its dependency |
 | bounds | 16 clients, 8 access credentials per client, 64 tickets, 4 enrolment codes; 8 192 refresh generations per client, every digest of a living family kept (reuse detected over its whole life; at most 16 x 8 192 = 131 072 digest rows in active families); an ended family keeps only its last digest; ended clients are deleted 7 days after they ended, and how many exist is bounded by the enrolment-code rate (3 per minute): at most about 30 262, so at most about 161 334 digest rows and 30 278 client rows in all (about 41 MiB written densely; the file keeps its largest size until a `VACUUM`); at most 16 pending revocations; rate-limit key tables bounded; a cleanup task every 60 s drops expired memory, marks clients past their lifetime expired and deletes clients 7 days after they ended, with their last digest |
 | events | `auth.*` operational events with client identifiers, a non-secret code reference, reasons and counts only (section 5.1) |
 | readiness | required component `authentication`; `state` volatile, persistent or anchor_stale (ready); revocation_pending, persistence_failed, storage_unavailable, credential_state_invalid, initializing, stopping or stopped (not ready). The wearable plays no part in it |
@@ -326,7 +332,9 @@ environment value.
   faults and gaps; `ERROR` unhandled exceptions and task failures. `DEBUG` adds nothing sensitive.
 - **Retention and rotation:** the backend writes to standard error and does not manage files. When a file sink is
   added, it will rotate at 10 MiB × 5 files and keep at most 14 days (provisional). Logs are covered by the
-  deletion request (section 6.8) only through that retention window. Recorded as a limitation.
+  deletion request (section 6.8) only through that retention window. Recorded as a limitation. `logs_days` of the retention
+  setting (25 Dec 2026) is stored for such a sink and has no effect until there is one: how long standard error is kept is
+  decided by whoever starts the backend.
 
 Events defined in `OperationalEvent`. The gateway, ingestion, store and feed now log the events marked *yes*.
 The per-record gate outcomes (protocol errors, rejected records, sequence gaps, pre-admission overflow) are
@@ -391,12 +399,13 @@ synthetic and simulated data only. Threats and residual risks:
 | record identity, conflicts, late records (6.2) | implemented as designed; one `records` table holds every record type |
 | one writer, atomic batches, crash recovery, integrity checks (6.4) | implemented |
 | migrations (6.5) | implemented: one static revision `0001_initial` |
-| retention (6.6) | implemented as an explicit command (`storage-retention --older-than-days N`); no scheduled task and no `RetentionSettings` endpoint yet |
+| retention (6.6) | implemented: the stored limit of the user, applied by an hourly job (25 Dec 2026), and the explicit command `storage-retention --older-than-days N` |
 | deletion (6.8) | implemented in the store (`delete_sessions`, reasons `retention`, `deletion_request`); no deletion endpoint yet |
 | backup and restore (6.9) | implemented (encrypted, verified, offline restore) |
 | user annotations | implemented (23 Dec 2026, migration `0004_session_history`) |
 | session analytics and trends | implemented without stored answers (24 Dec 2026; windows counted by the hour and two indexes, migration `0005_session_analytics`; section 6.3) |
-| consent records, local identity, export jobs and deletion requests (entities in 6.1), exports (6.7) | planned (application API milestone) |
+| consent records, their audit and the retention setting | implemented (25 Dec 2026, migration `0006_consent_privacy`; section 6.12) |
+| export jobs and deletion requests (entities in 6.1), exports (6.7) | planned (application API milestone) |
 
 ### 6.1 Entities and relationships
 
@@ -420,9 +429,9 @@ erDiagram
 
 Implemented tables: `devices`, `boots` (boot history with generation and sequence floors), `recording_sessions`,
 `connections` (with the compatibility verdict and termination cause), `records`, `gaps`, `change_log`,
-`ingest_batches`, `ingest_counters`, `sync_checkpoints`, `deletion_audit`, `storage_events`, `storage_metadata`, the credential tables (20 Dec 2026), `idempotency_records` (21 Dec 2026), `user_annotations` and `annotation_usage` (23 Dec 2026).
-Foreign keys are enforced on every connection. The planned entities above (consent, identity, export and
-deletion requests) are not created yet.
+`ingest_batches`, `ingest_counters`, `sync_checkpoints`, `deletion_audit`, `storage_events`, `storage_metadata`, the credential tables (20 Dec 2026), `idempotency_records` (21 Dec 2026), `user_annotations` and `annotation_usage` (23 Dec 2026), `window_hours` (24 Dec 2026), `consent_records`, `privacy_events` and `retention_settings` (25 Dec 2026).
+Foreign keys are enforced on every connection. The local identity is the constant subject of the consent records, not a
+table. The planned entities above (export and deletion requests) are not created yet.
 
 A **recording session** is one device boot (`boot_id` and `boot_generation`; a later boot that drew the same
 random `boot_id` is a new generation). That is the only span over which device time and device sequence numbers
@@ -443,7 +452,8 @@ The rules, the evidence for each key and what each cannot tell apart are in
 | link diagnostics | (`boot_id`, `boot_generation`, `device_built_ms`, body digest) | `cdg:{boot}:{t}:{digest}` |
 | command response | (`connection_id`, `ble_session_id`, `request_id`) | `rsp:{connection}:{session}:{request}` |
 | data gap | (`recording_session_id`, `kind`, `start`, `end`) | gateway-generated |
-| annotation, export, deletion, consent change | client `Idempotency-Key` (24 h window), stored with a request digest | - |
+| annotation, export, deletion | client `Idempotency-Key` (24 h window), stored with a request digest | - |
+| consent, retention setting | none: they are states, one row for each purpose and one for the setting; repeating a change writes nothing (corrected 25 Dec 2026: an `Idempotency-Key` had been planned here and never in the contract) | - |
 
 The key is **not** a unique constraint on its own. A record whose key exists with identical canonical content is a
 re-delivery: nothing is inserted and `records_duplicate_total` is incremented. A record whose key exists with
@@ -571,10 +581,38 @@ and rollback-journal files. Backups, the key ring and databases set aside by a r
 count; one replaced file per restore, removed by hand). Before every batch the store checks the limit and the free
 disk space; a refused batch is counted as lost and becomes a `gateway_ingestion_loss` gap once writes are possible
 again (after retention or freed space). A disk that fills during a write fails the transaction as a whole (nothing
-partial is stored) and is handled the same way. No data is ever deleted automatically to make room: retention runs
-only by command. Deletion and retention leave tombstones in the change log, so a consumer sees what was removed.
+partial is stored) and is handled the same way. No data is ever deleted automatically to make room: retention deletes only
+what is older than the limit the user set, whatever space is left. Deletion and retention leave tombstones in the change log, so a consumer sees what was removed.
 `storage-status` reports the headroom (`capacity`: database bytes and limit, free disk space and minimum, and the
 backups' size); there is no early warning in readiness before the limit is reached (a recorded limitation).
+
+*Scheduled retention (implemented 25 Dec 2026, `privacy/retention.py`).* `PUT /api/v1/privacy/retention` stores the limit.
+One supervised task applies it a minute after the start and then every hour; no operation starts a run, and there are
+never two at once.
+
+- **What expires.** A whole session, when its last record was received longer ago than the limit (UTC) and no connection
+  records into it. A session whose device could still continue the boot expires as well: should it continue, a new
+  session begins.
+- **Steps.** Deleting a day of records takes seconds, and there is one writer. A session is therefore first *marked*, in
+  one small transaction with its tombstone, the feed floor and the deletion audit. From then on no read returns it or
+  anything of it. Its rows are erased in transactions of at most 250 rows, each followed by a rest of twice its duration,
+  so that ingestion goes on in between. An interrupted erasure continues at the next run, whatever the setting is by then.
+- **A changed setting.** The limit is read in the transaction that marks. A limit that was extended or removed is
+  therefore respected from the next session on, also in the middle of a run. A shorter one applies from the next step or run on.
+- **Clock.** Deletion cannot be undone, so a run ends when the UTC clock moved by more than 5 minutes against the
+  monotonic clock since the last look, and the next one starts an hour later. A clock that was already wrong when the
+  application started is not recognised.
+- **Full or degraded store.** The job runs as long as the store is open, also when it accepts no more records. It is never
+  started by that.
+- **What stays.** The registration, the boot history, connection metadata and gaps without a session, the counts in the
+  deletion audit, and everything that backups hold until they are replaced. Freed pages are overwritten
+  (`secure_delete`) and used again; the file does not shrink. This is not a claim of forensic erasure: file systems and
+  SSDs keep copies that the application cannot reach.
+- **The command** `storage-retention --older-than-days N` is independent of the setting: an operator's one-off, with the
+  gateway stopped, which deletes in one transaction and then compacts the file. It neither reads nor changes the setting.
+- **Restore.** The restored copy starts without a limit (section 6.9).
+- **Index.** Every deleted record is looked up as the origin of conflicts. Revision 0006 adds the index for it: without it,
+  one record of a store of 527 000 took 6.8 s, so that `storage-retention` on such a store took hours (corrected defect).
 
 ### 6.7 Integrity and export consistency
 
@@ -619,6 +657,12 @@ restored. The next backup removes `*.partial` files (storage event `backup_parti
 any other incomplete files (`incomplete_backups`) for removal by hand. A failure while writing gives `backup_failed`
 and leaves the database unchanged. A migration whose backup cannot be written is not applied (storage `unavailable`).
 Backups keep deleted data until they are rotated out.
+*Consent and retention after a restore (implemented 25 Dec 2026):* the first open of the restored copy ends every grant
+(`not_asked` with a time) and removes the limit `records_days`, in the transaction that also withdraws device trust. The
+copy may be older than a withdrawal, or hold a limit that the user has extended since; consent can be given again, and a
+deletion cannot be undone. A withdrawal in the copy stays. The same happens when a database was put in place by hand and
+the credential anchor shows it, or when there is no anchor. A copy put in place by hand whose credential state is the
+current one cannot be recognised. `storage-restore` names the consents to renew (`consents_to_renew`).
 
 ### 6.10 Access isolation and separation of origins
 
@@ -636,6 +680,92 @@ and does not fit several gateways writing to one store, multi-user hosting or re
 PostgreSQL through the same SQLAlchemy models and Alembic history (SQLite-specific `ON CONFLICT` and `PRAGMA` code
 kept in one dialect module), with a one-time export/import using the export format. This is not needed for P4 and
 not planned.
+
+### 6.12 Consent (implemented 25 Dec 2026)
+
+Three tables: `consent_records` (subject `local_user` and purpose as key; status, version of the notice, time, revision),
+`privacy_events` (the audit) and `retention_settings` (one row). They reference no client, device or session, and none is
+referenced from there. They hold no name, address, credential or physiological value.
+
+- **Audit.** One row for each actual change of a consent or of the retention setting, in the transaction that makes it:
+  time, topic, change and the version or the days. It answers what the user had agreed to at a given time. The newest 250
+  rows of each topic are kept. It survives restarts and is in backups; a restored copy continues its own.
+- **Register.** What was committed last is also held in memory, published by the writer thread directly after the commit.
+  Whoever has to decide asks it without waiting for the database. It never says "permitted" for a state it does not know.
+- **Revision.** Every change raises the revision of its purpose. Work remembers the revision of the grant it began under
+  and goes on only while that one is in force, so a withdrawal cannot be bridged by agreeing again. The revision is taken
+  when an operation is admitted (`ConsentRegister.admit`), before its first wait: a note, a registration with a connection
+  and a connection request never use a consent that was given while they waited. A worker of the gateway keeps the revision
+  its device was admitted under, and opens no connection under another.
+- **Recording.** The gateway admits no device without the consent. Every batch of records and every note asks inside its
+  own transaction, both the row and the register, and compares the revision it was admitted under
+  (`permitted_storage_grant`).
+- **The boundary of a withdrawal** is the moment it begins in memory. A transaction on the writer thread that has asked
+  before that moment is completed, and it commits before the withdrawal is stored or fails, so before anybody is told of
+  either. A transaction that asks afterwards stores nothing. That holds for first attempts, repetitions after an error,
+  the batch that carries evidence of losses, ends of connections, gaps and notes, and it holds whether the withdrawal
+  is still being written, has failed or is stored, also after a new grant. What is refused is counted (`records_refused`,
+  `evidence_refused`) and neither kept in memory nor written as a gap. The withdrawal ends the open connections in its own
+  transaction, so no session stays open. A batch whose commit took place although its result was lost is recognised by its
+  identifier and reported as stored, also after a withdrawal and in a store that is full.
+- **Order of a withdrawal.** Changes of consent and retention are made one at a time; a withdrawal waits for the one before
+  it. In its turn: (1) in memory nothing is permitted any more and the gateway closes its connections; (2) the file
+  described below is written; (3) the writer stores the withdrawal between two batches and the file is removed; (4) the
+  answer, which waits up to 2 seconds for the connections.
+- **A write that fails.** The withdrawal stays in effect in memory, the state is `unavailable` (503), and it is written again
+  before the next operation, every minute, at the stop and when the store closes. After a failed grant the row is read back:
+  if that succeeds, what it says is in force and the answer says that the consent was not stored; if not, nothing is
+  permitted until the next read, and the consent may then turn out to be granted. The answer says that this is not known.
+- **A process that ends first.** The stored row still says `granted`. So that the next start does not find it valid,
+  `consent-withdrawals.json` in the storage directory names each purpose with the highest revision the withdrawal ends. It
+  is written before the transaction, flushed and replaced as a whole, on a thread that does not wait for the writer. The next
+  start applies it in its first transaction, before any consent is used, and removes it after the commit. A later grant
+  always gets a higher revision than an entry, so an entry that could not be removed ends nothing that was decided later.
+  The file can end a consent and never give one.
+- **What the start believes of that file.** It has one byte sequence for given entries (format 2: `format`, `version`,
+  `withdrawals`, and `sha256` over the other three). The start takes it for what it says only if it equals, byte for byte,
+  what would be written for the entries read from it. That finds a changed revision or purpose, a key that occurs twice, an
+  additional or missing field, a number or Boolean of another type, a cut or doubled file and another layout. At least one
+  purpose, known purposes and revisions from 1 to 2^31 - 1 are required.
+
+| the file | consents after the start |
+|---|---|
+| is absent | as stored |
+| is sound | what it names is `withdrawn`, unless a later decision has a higher revision; the others as stored |
+| has the first format, which had no checksum | what it names is `withdrawn`, unless a later decision has a higher revision; **every other grant ends** (`not_asked`) |
+| is anything else: damaged, incomplete, empty, naming nothing, of a later release | **every grant ends** (`not_asked`); storage event `withdrawals_unreadable` |
+| cannot be read now, or something that is not a file is in its place | the store does not open; the file is not touched, and the next start decides |
+| was being replaced when the process ended | the temporary file is read by the same rules, in addition to the file |
+
+  The file is removed after the commit of the start that applied it, so a start that is interrupted applies it again.
+  The checksum finds accidents. It is not a protection against somebody who writes the file.
+
+| state of a withdrawal | in this process | after the end of the process | reported |
+|---|---|---|---|
+| stored: its transaction is committed | in force | in force | 200, `withdrawn` |
+| pending and protected: only the file could be written | in force | in force: the next start stores it | 503; `/health/ready` `withdrawal_pending`; the stop names `privacy_withdrawal_pending` |
+| pending and unprotected: neither could be written | in force | **lost: the older grant is in force again** | 503; `/health/ready` `withdrawal_unprotected`; log `privacy.withdrawal_unprotected`; the stop names `privacy_withdrawal` |
+| the process ended before anything of the file was on the disk | - | lost; nobody was told that it was in force | no answer |
+
+  With a disk that takes nothing there is no third place to write to, so the third row cannot be excluded, only reported.
+  Tested by ending real processes at each step; the sudden loss of power was not tested. The file has the protection of the
+  credential anchor (section 6.9) and its limits: somebody with the rights of the user can delete it, or put the whole
+  directory back to an earlier state, and neither is recognised.
+- **Privacy summary.** Consents, retention and counts are read in one snapshot. The answer is given only if, after the
+  read, the register still says exactly those consents; otherwise it is read again after the change, at most three times,
+  then 503. The size of the files is measured when the answer is made and belongs to no snapshot.
+
+| persistent write | consent to local storage |
+|---|---|
+| records of every type, sessions, boots, connections with their compatibility verdict, gaps, counts by the hour, change feed, batch markers, counters, last identity and last-seen time of a device | needed: all of them are written by ingestion |
+| annotations and their idempotency records | needed for a new one |
+| registration, display name, revocation and their idempotency records | not needed: configuration and security |
+| application clients and refresh digests | not needed: security |
+| consents, retention setting, audits, deletion, tombstones | not needed: they carry out the user's decisions |
+| store metadata and events, ending what is open at a withdrawal, a stop or an unclean start | not needed: integrity |
+
+Synthetic and simulated records are treated the same: nothing exempts them, and tests, demonstrations and benchmarks
+record the consent of a synthetic user. No setting, environment variable or argument supplies a consent.
 
 ## 7. Resource limits and failure containment
 
@@ -720,8 +850,9 @@ operation that starts acquisition, drives the actuator, changes thresholds or ca
 | authentication and authorisation | **delivered (20 Dec 2026):** ADR-B11 conditions 1-20 implemented (5-6 per data operation as they are served), eight authentication operations, WebSocket ticket admission, migration `0002_authentication` | persistence merged |
 | device management and live telemetry | **delivered (21 Dec 2026):** thirteen operations (features, discovery, registration, listing, rename, revocation, connection requests, health, capabilities, compatibility, live snapshot), migration `0003_device_management`; simulated transports only | authentication merged |
 | session history and annotations | **delivered (23 Dec 2026):** eight operations (sessions, inference windows, device status, events, gaps, annotations), migration `0004_session_history`; synthetic data only | device management merged |
-| session analytics and trends | **delivered (24 Dec 2026):** two operations, migration `0005_session_analytics`; synthetic data only; **refused with `consent_required` until consent records are served** | session history merged |
-| application API | remaining REST v1 operations and WebSocket served from the published contracts, **behind the implemented ADR-B11 authentication and authorisation, with per-operation object-level tests**; consent records, which session analytics need; preferences; notifications | persistence merged |
+| session analytics and trends | **delivered (24 Dec 2026):** two operations, migration `0005_session_analytics`; synthetic data only; refused without the user's consent, which can be recorded since the next row | session history merged |
+| consent, privacy summary and retention | **delivered (25 Dec 2026):** five operations, storage and analytics enforced by the stored consent, scheduled retention, migration `0006_consent_privacy`; synthetic data only. Open before any real use: the wording of the notices (section 11) | session analytics merged |
+| application API | remaining REST v1 operations and WebSocket served from the published contracts, **behind the implemented ADR-B11 authentication and authorisation, with per-operation object-level tests**; preferences; notifications; export and deletion, for which the consent and the deletion in steps exist | persistence merged |
 | security and adversarial verification | adversarial testing of authentication and authorisation, consent enforcement, export and deletion, encryption at rest (threat model section 3.1), fuzzing of every endpoint, threat-model tests; only then may network exposure be reconsidered | API merged |
 | simulator and frontend handoff | deterministic simulator with the 20 scenarios, simulator profile, generated client types, handoff to the frontend | API contract stable |
 | physical verification (separate approval) | bench connection, compatibility and reconnection on the P4 device, latency and power measurements | hardware safety blockers resolved; explicit approval |
@@ -730,12 +861,17 @@ operation that starts acquisition, drives the actuator, changes thresholds or ca
 
 - Nothing has run against a BLE radio or a device. The gate and gateway are host-verified with golden vectors,
   scripted synthetic transports and a substitute bleak library only; physical collection is refused in code.
-- Session analytics and trends are served and always refuse: no consent can be recorded. `/health/ready` reports
-  `session_analytics` as `not_ready` with the state `consent_required`.
-- Synchronisation, consent, export and deletion endpoints and the WebSocket are not served; `/health/ready`
+- The notices of the three consents are technical drafts. They need the approval of the project owner before anybody is
+  asked for a real consent, and that consent is neither the approval of a study nor the consent of a participant.
+- A decision made after a backup is unknown to that backup: after a restore it reads `not_asked`, also if the user had
+  withdrawn. Nothing is processed in either case.
+- A withdrawal that neither the database nor the file beside it could take is lost when the process ends (section 6.12).
+- `logs_days` is stored and has no effect; no log file is managed.
+- Synchronisation, export and deletion endpoints and the WebSocket are not served; `/health/ready`
   reports `application_api` as `partial`. The authentication operations (20 Dec 2026) and the device management
   and live telemetry operations (21 Dec 2026), the session history and annotation operations (23 Dec 2026) and the
-  analytics operations (24 Dec 2026) are served and have not been adversarially verified; the device
+  analytics operations (24 Dec 2026) and the consent, privacy and retention operations (25 Dec 2026) are served and
+  have not been adversarially verified; the device
   operations have run only against simulated transports. Persistence, ingestion and the change feed are internal (no endpoint).
 - The key protector is Windows DPAPI (current user) only; data is bound to that Windows profile.
 - Resource limits marked provisional have not been measured.

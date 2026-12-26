@@ -312,10 +312,13 @@ class AuthService:
         transaction: Callable[[], Any],
         runner: Callable[[Callable[[], Any]], Coroutine[Any, Any, Any]],
         anchor: repo.CredentialAnchor,
+        distrusted: Callable[[Connection], None] | None = None,
     ) -> None:
-        """Storage enabled: credential state in the encrypted store, every change on the store's writer."""
+        """Storage enabled: credential state in the encrypted store, every change on the store's writer.
+        ``distrusted`` is called in the start-up transaction when the anchor does not confirm that this database is the
+        latest one: what else it holds may be as old as the credentials."""
         backend = repo.CredentialBackend("persistent", transaction, runner, anchor, self._anchor_failed)
-        await self._start(backend, runner)
+        await self._start(backend, runner, distrusted)
 
     def mark_unavailable(self, detail: str) -> None:
         """Storage is enabled but the store cannot be used: authentication is unavailable (no fallback)."""
@@ -323,7 +326,10 @@ class AuthService:
         log_event(_log, OperationalEvent.AUTH_UNAVAILABLE, logging.ERROR, state=self.state, code=detail)
 
     async def _start(
-        self, backend: repo.CredentialBackend, runner: Callable[[Callable[[], Any]], Coroutine[Any, Any, Any]] | None
+        self,
+        backend: repo.CredentialBackend,
+        runner: Callable[[Callable[[], Any]], Coroutine[Any, Any, Any]] | None,
+        distrusted: Callable[[Connection], None] | None = None,
     ) -> None:
         now = self._utc_now()
         self._lock = asyncio.Lock()  # a restarted application runs on a new event loop
@@ -347,6 +353,8 @@ class AuthService:
                 before = repo.revision(conn)
                 _apply_pending(conn, pending)  # a revocation an earlier run of this process could not record
                 outcome = repo.reconcile_with_anchor(conn, anchor_revision, anchor_valid=anchor_valid, now=now)
+                if distrusted is not None and (outcome.outcome != "consistent" or anchor_revision is None):
+                    distrusted(conn)
                 return outcome, repo.load_state(conn)[1], before
 
             outcome, records, before = backend.run_sync(reconcile)

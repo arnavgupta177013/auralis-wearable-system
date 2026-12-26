@@ -1,0 +1,31 @@
+{
+  "$defs": {
+    "ConsentPurpose": {
+      "enum": [
+        "local_storage",
+        "analytics",
+        "export"
+      ],
+      "title": "ConsentPurpose",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "policy_version": {
+      "maxLength": 32,
+      "title": "Policy Version",
+      "type": "string"
+    },
+    "purpose": {
+      "$ref": "#/$defs/ConsentPurpose"
+    }
+  },
+  "required": [
+    "purpose",
+    "policy_version"
+  ],
+  "title": "ConsentChange",
+  "type": "object"
+}

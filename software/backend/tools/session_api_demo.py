@@ -136,6 +136,8 @@ async def first_run(  # noqa: PLR0915 - one workflow, in the order a frontend fo
         v = await viewer.enrol(console, "Demo viewer", ["read"])
         client.cookies.clear()
         s.check("enrolled", [r.status_code, v.status_code], (r.status_code, v.status_code) == (201, 201))
+        consent = await admin.decide("local_storage")
+        s.check("consent to local storage", consent.status_code, consent.status_code == 201)
         anonymous = await client.get(f"{API}/sessions")
         s.check("anonymous request", answer(anonymous), anonymous.status_code == 401)
         steps.append(s)

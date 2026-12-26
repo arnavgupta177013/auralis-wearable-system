@@ -43,6 +43,7 @@ from ..devices.service import (
     IdempotencyKeyReusedError,
     RegistrationForbiddenError,
     RegistryUnavailableError,
+    StorageConsentRequiredError,
 )
 from ..domain.application import DeviceHealth, LiveSnapshot
 from ..domain.identity import RegisteredDevice
@@ -106,6 +107,11 @@ _REFUSALS: Final[dict[type[DeviceError], tuple[int, ErrorCode, str]]] = {
         422,
         ErrorCode.IDEMPOTENCY_KEY_REUSED,
         "This Idempotency-Key was used with a different request.",
+    ),
+    StorageConsentRequiredError: (
+        403,
+        ErrorCode.CONSENT_REQUIRED,
+        "The local user has not consented to local storage, so no device is connected.",
     ),
     RegistrationForbiddenError: (403, ErrorCode.FORBIDDEN, "This credential may not register devices."),
 }
@@ -365,7 +371,13 @@ async def revoke_device(
     tags=["devices"],
     status_code=status.HTTP_202_ACCEPTED,
     response_model=ConnectionAttempt,
-    responses=_responses(_NOT_FOUND, {409: {"model": ErrorResponse, "description": _CONFLICT_DOC}}),
+    responses=_responses(
+        _NOT_FOUND,
+        {
+            403: {"model": ErrorResponse, "description": "forbidden, consent_required"},
+            409: {"model": ErrorResponse, "description": _CONFLICT_DOC},
+        },
+    ),
     openapi_extra=openapi_extra("request_connection"),
 )
 async def request_connection(
@@ -374,7 +386,8 @@ async def request_connection(
     principal: Annotated[Principal, Depends(authorized("request_connection"))],
     _known: KnownParameters,
 ) -> ConnectionAttempt:
-    """Not idempotent. ``accepted: false`` with ``reason`` ``busy`` (connecting or connected), ``reconnect_scheduled``
+    """Needs the user's consent to local storage: what a connected device sends is recorded. Not idempotent.
+    ``accepted: false`` with ``reason`` ``busy`` (connecting or connected), ``reconnect_scheduled``
     (the gateway's backoff is running) or ``cooldown`` (a request within the last 5 s) leaves the gateway as it is."""
     try:
         return await _service(request).request_connection(principal, device_id)

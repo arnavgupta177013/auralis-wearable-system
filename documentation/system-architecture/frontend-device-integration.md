@@ -381,6 +381,11 @@ and takes no body. A **202** always describes what the gateway did:
 | `false`, `reconnect_scheduled` | the gateway's reconnect policy is running: "reconnecting" (do not retry) |
 | `false`, `cooldown` | a request was made in the last 5 s: disable the button for 5 s |
 
+**`403 consent_required`** (since 25 Dec 2026): the user has not consented to local storage. What a connected device sends
+is recorded, so without that consent no device is connected; registering one works, and it stays `disconnected`. Ask for
+the consent first ([frontend-privacy-consent-integration.md](frontend-privacy-consent-integration.md) section 4), then
+request the connection. A withdrawal closes every connection, and a new consent does not open them again by itself.
+
 `409 device_revoked` and `409 conflict` (no transport, the gateway already manages its maximum of 4 devices, or the
 device needs reauthorisation after a restore) are refusals. For the last one the message reads "A restore brought this
 registration back; scan and register the device again.": show it with a "Scan and register again" action (section 6;
@@ -646,7 +651,8 @@ If the frontend uses a typed mock adapter shaped like the planned contract, repl
 5. Add what the mock may have skipped: `Idempotency-Key`, `202` semantics, `Retry-After`, `403`/`404` for scopes and
    access, `503` with `retryable`.
 6. Keep the mock only behind a development switch for screens whose operations are still planned (alerts,
-   exports, deletion, the WebSocket stream) or refused for want of consent (analytics).
+   exports, deletion, the WebSocket stream). Connecting a device and analytics need the user's consent
+   ([frontend-privacy-consent-integration.md](frontend-privacy-consent-integration.md)): the mock must refuse without it.
 
 ```ts
 interface DeviceAdapter {

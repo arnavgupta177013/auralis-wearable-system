@@ -148,8 +148,8 @@ class ReadinessResponse(ContractModel):
     )
     application_api: Literal["not_available", "partial"] = Field(
         description="``partial``: authentication, identity, real-time ticket, device management, live snapshot, "
-        "session history, annotation, session analytics and trend operations are served (the last two only with the "
-        "user's consent to analytics); alert, export and deletion operations are not. "
+        "session history, annotation, session analytics, trend, consent, privacy and retention operations are served "
+        "(recording and analytics only with the user's consent); alert, export and deletion operations are not. "
         "``not_available`` is no longer emitted (kept so that earlier clients still validate)."
     )
 

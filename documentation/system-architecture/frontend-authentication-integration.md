@@ -57,8 +57,8 @@ sequenceDiagram
 ```
 
 1. Ask for a code. `label` is how the client appears in the client list (1-64 characters: letters, digits,
-   spaces and `._-`, starting with a letter or digit); `scopes` may be omitted (you get `read`, `write`, `export`). Request `admin` only on the screen that
-   manages clients, and say why: the console shows the requested scopes to the person who reads the code.
+   spaces and `._-`, starting with a letter or digit); `scopes` may be omitted (you get `read`, `write`, `export`). Request `admin` only on the screens that
+   manage clients or set the retention period, and say why: the console shows the requested scopes to the person who reads the code.
 2. Show `code_ref` (8 hex digits) so the user can match it with the console line, and a countdown to `expires_at`
    (5 minutes).
 3. The user types the code shown on the console. Send it from the **same page origin** (a code presented from another
@@ -242,7 +242,8 @@ The session itself ends after 7 days without a refresh, and after 30 days in any
 
 `Retry-After` is in whole seconds. Wait at least that long, then retry once; after repeated 503 answers, back off
 (for example double the wait up to a minute) instead of retrying at a fixed rate. `retryable` in the error body says
-whether repeating the same request can succeed. Show `message` to developers only; it is not translated and may
+whether repeating the same request can succeed. **Never repeat `grant_consent` or `withdraw_consent` automatically**: the
+user decides again ([frontend-privacy-consent-integration.md](frontend-privacy-consent-integration.md) section 7). Show `message` to developers only; it is not translated and may
 change. `correlation_id` (also `X-Request-ID`) is what to quote in a bug report.
 
 Readiness (`GET /health/ready`) has an `authentication` component. Its `state` is `volatile` (sessions end at

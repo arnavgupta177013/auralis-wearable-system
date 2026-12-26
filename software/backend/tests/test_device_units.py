@@ -419,8 +419,10 @@ def test_request_digests_ignore_key_order_and_key_digests_hide_the_key():
 
 
 def test_the_feature_matrix_never_claims_what_this_runtime_cannot_do():
+    consented = DeploymentFacts(True, True, "simulated", storage_consent=True)
     off = {f.feature: f.status for f in feature_matrix(DeploymentFacts(False, False, "none"))}
-    on = {f.feature: f.status for f in feature_matrix(DeploymentFacts(True, True, "simulated"))}
+    on = {f.feature: f.status for f in feature_matrix(consented)}
+    silent = {f.feature: f.status for f in feature_matrix(DeploymentFacts(True, True, "simulated"))}
     broken = {f.feature: f.status for f in feature_matrix(DeploymentFacts(True, False, "simulated"))}
     assert "available" not in {s for k, s in off.items() if k.startswith(("devices.", "live."))}
     # discovery needs only the transport; everything that reads or writes the registry needs the open store
@@ -428,6 +430,7 @@ def test_the_feature_matrix_never_claims_what_this_runtime_cannot_do():
     assert "available" not in set(registry.values())
     assert broken["devices.discovery"] == "available"
     assert on["devices.connection"] == "available"
+    assert {k for k in on if on[k] != silent[k]} == {"devices.connection"}  # nothing is recorded without consent
     for table in (off, on, broken):
         assert table["device.battery_voltage"] != "available"
         assert table["device.haptic_alert"] != "available"
@@ -590,7 +593,7 @@ async def test_a_failed_purge_is_counted_and_left_for_the_next_interval():
 async def test_without_a_gateway_no_worker_starts_and_the_device_is_disconnected():
     svc = DeviceService(storage_enabled=True)
     row = DeviceRow(1, "dev_" + "a" * 24, TransportKind.SIMULATED, "peer", None, NOW, None, None, None)
-    attempt = await svc._start_worker(row)
+    attempt = await svc._start_worker(row, svc._storage_admission())
     assert (attempt.accepted, attempt.state, attempt.reason) == (False, "disconnected", "transport_unavailable")
     assert svc.connection_state(row) is ConnectionState.DISCONNECTED
 

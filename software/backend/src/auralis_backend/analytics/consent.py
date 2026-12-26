@@ -1,34 +1,39 @@
 """Consent to derive analytics (purpose ``analytics``; application-api-contract.md section 1.4).
 
-Whether the local user consented is decided by an ``AnalyticsConsent``. This release stores no consent and serves no
-operation that records one, so the authority of the application as it is served, ``NoRecordedConsent``, has nothing to
-answer but ``not_asked``, and the analytics operations refuse. That is deliberate: a successful sign-in, an open store
-or an absent record is not consent.
+The authority is the consent the store holds (``persistence/consent.py``), asked through its register: what the last
+transaction committed, in memory, so no request waits for the database to be refused. A successful sign-in, an open
+store or an absent record is not consent.
 
-An authority can be handed to ``create_app`` in code only. Tests, benchmarks and the demonstration do so for synthetic
-records; there is no setting, environment variable or command-line option for it. The milestone that stores consent
-records replaces ``NoRecordedConsent`` and nothing else.
+The answer is not yes or no but **which** grant is in force. Work remembers the grant it began under and is only
+finished while that same one holds. If the user withdraws and consents again meanwhile, the new consent is for what is
+asked from then on; it does not release what was being computed when it was withdrawn.
 """
 
 from __future__ import annotations
 
-from typing import Final, Literal, Protocol
+from typing import Protocol
 
-ConsentStatus = Literal["granted", "withdrawn", "not_asked"]
-#: The one answer that permits analytics. Every other value refuses, including one this release does not know.
-GRANTED: Final = "granted"
+from ..domain.application import ConsentPurpose
+from ..persistence.consent import ConsentUnavailableError
+from ..sessions.service import SessionService
 
 
 class AnalyticsConsent(Protocol):
     """The consent of the local user, the one identity this gateway serves (ADR-B11)."""
 
-    def status(self) -> ConsentStatus:
-        """The status now. Called on the event loop, before anything is read and again before a result is returned: it
-        must answer from memory. An exception refuses the request."""
+    def grant(self) -> int | None:
+        """The revision of the grant in force, or None when there is none. Called on the event loop, before anything is
+        read and again before a result is returned: it must answer from memory. An exception refuses the request."""
 
 
-class NoRecordedConsent:
-    """No consent was ever recorded."""
+class StoredConsent:
+    """The recorded decision of the local user."""
 
-    def status(self) -> ConsentStatus:
-        return "not_asked"
+    def __init__(self, sessions: SessionService) -> None:
+        self._sessions = sessions
+
+    def grant(self) -> int | None:
+        store = self._sessions.store
+        if store is None:
+            raise ConsentUnavailableError("no store holds the consent")
+        return store.consent.grant(ConsentPurpose.ANALYTICS)
