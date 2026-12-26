@@ -50,6 +50,8 @@ from _devices import AdvertisingTransport  # noqa: E402
 from auralis_backend.__main__ import MAX_HEADER_BYTES  # noqa: E402
 from auralis_backend.api.auth import REFRESH_COOKIE  # noqa: E402
 from auralis_backend.app import create_app  # noqa: E402
+from auralis_backend.domain.application import ConsentPurpose  # noqa: E402
+from auralis_backend.domain.notices import current_version  # noqa: E402
 from auralis_backend.gateway import service as gateway_service  # noqa: E402
 from auralis_backend.gateway.transport import DiscoveredPeer  # noqa: E402
 from auralis_backend.observability import configure_logging  # noqa: E402
@@ -118,7 +120,7 @@ def free_socket() -> socket.socket:
 
 @contextlib.asynccontextmanager
 async def served(
-    store: Path, transport: AdvertisingTransport, console: Console, log: io.StringIO, *, analytics_consent: Any = None
+    store: Path, transport: AdvertisingTransport, console: Console, log: io.StringIO
 ) -> AsyncIterator[tuple[httpx.AsyncClient, Any]]:
     """The application on a loopback socket with the configuration ``serve`` uses; yields a client and the app."""
     settings = Settings(
@@ -129,7 +131,6 @@ async def served(
         key_protector=DpapiProtector(entropy=ENTROPY),
         enrolment_console=console,
         transport=transport,
-        analytics_consent=analytics_consent,
         dedicated_process=True,  # as serve
     )
     configure_logging(settings.log_level, settings.log_format, stream=log)  # the backend's handler and redaction
@@ -216,6 +217,13 @@ class Driver:
             self.secrets.add(code, self.access, r.cookies.get(REFRESH_COOKIE))
         return r
 
+    async def decide(self, purpose: str, *, withdraw: bool = False) -> httpx.Response:
+        """What the synthetic user decides, through the application like any user's decision."""
+        if withdraw:
+            return await self.write("POST", f"/consents/{purpose}/withdrawal")
+        body = {"purpose": purpose, "policy_version": current_version(ConsentPurpose(purpose))}
+        return await self.write("POST", "/consents", json=body)
+
 
 async def scan(d: Driver) -> list[dict[str, Any]]:
     r = await d.write("POST", "/discovery/scans", json={"duration_s": 1})
@@ -294,6 +302,13 @@ async def first_run(  # noqa: PLR0915 - one workflow, in the order a frontend fo
         client.cookies.clear()
         anonymous = await client.get(f"{API}/devices")
         s.check("anonymous request", [anonymous.status_code, code_of(anonymous)], anonymous.status_code == 401)
+        steps.append(s)
+
+        s = Step("consent", "nothing is recorded, and so no device connected, before the synthetic user consents")
+        refused = await viewer.decide("local_storage")
+        s.check("viewer may not consent", [refused.status_code, code_of(refused)], refused.status_code == 403)
+        granted = await admin.decide("local_storage")
+        s.check("consent to local storage", granted.status_code, granted.status_code == 201)
         steps.append(s)
 
         s = Step("features", "feature availability for this deployment")

@@ -1061,6 +1061,78 @@
         "title": "ConnectionState",
         "type": "string"
       },
+      "ConsentChange": {
+        "additionalProperties": false,
+        "properties": {
+          "policy_version": {
+            "maxLength": 32,
+            "title": "Policy Version",
+            "type": "string"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/ConsentPurpose"
+          }
+        },
+        "required": [
+          "purpose",
+          "policy_version"
+        ],
+        "title": "ConsentChange",
+        "type": "object"
+      },
+      "ConsentPurpose": {
+        "enum": [
+          "local_storage",
+          "analytics",
+          "export"
+        ],
+        "title": "ConsentPurpose",
+        "type": "string"
+      },
+      "ConsentRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed At"
+          },
+          "policy_version": {
+            "description": "Version in force of the notice for this purpose: shown to the user, and granted.",
+            "maxLength": 32,
+            "title": "Policy Version",
+            "type": "string"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/ConsentPurpose"
+          },
+          "status": {
+            "enum": [
+              "granted",
+              "withdrawn",
+              "not_asked"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "purpose",
+          "status",
+          "policy_version",
+          "changed_at"
+        ],
+        "title": "ConsentRecord",
+        "type": "object"
+      },
       "Coverage": {
         "additionalProperties": false,
         "description": "How much of an interval the gateway can account for. Nothing is interpolated.",
@@ -3266,11 +3338,81 @@
         "title": "PowerInterlockChanged",
         "type": "object"
       },
+      "PrivacySummary": {
+        "additionalProperties": false,
+        "description": "What the gateway holds about the local user (data-access view).",
+        "properties": {
+          "consents": {
+            "items": {
+              "$ref": "#/components/schemas/ConsentRecord"
+            },
+            "title": "Consents",
+            "type": "array"
+          },
+          "devices": {
+            "minimum": 0.0,
+            "title": "Devices",
+            "type": "integer"
+          },
+          "encryption_at_rest": {
+            "enum": [
+              "none",
+              "os_volume_encryption_reported",
+              "application_encrypted"
+            ],
+            "title": "Encryption At Rest",
+            "type": "string"
+          },
+          "oldest_record_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Record At"
+          },
+          "records": {
+            "minimum": 0.0,
+            "title": "Records",
+            "type": "integer"
+          },
+          "retention": {
+            "$ref": "#/components/schemas/RetentionSettings"
+          },
+          "sessions": {
+            "minimum": 0.0,
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "storage_bytes": {
+            "minimum": 0.0,
+            "title": "Storage Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "devices",
+          "sessions",
+          "records",
+          "oldest_record_at",
+          "storage_bytes",
+          "retention",
+          "encryption_at_rest",
+          "consents"
+        ],
+        "title": "PrivacySummary",
+        "type": "object"
+      },
       "ReadinessResponse": {
         "additionalProperties": false,
         "properties": {
           "application_api": {
-            "description": "``partial``: authentication, identity, real-time ticket, device management, live snapshot, session history, annotation, session analytics and trend operations are served (the last two only with the user's consent to analytics); alert, export and deletion operations are not. ``not_available`` is no longer emitted (kept so that earlier clients still validate).",
+            "description": "``partial``: authentication, identity, real-time ticket, device management, live snapshot, session history, annotation, session analytics, trend, consent, privacy and retention operations are served (recording and analytics only with the user's consent); alert, export and deletion operations are not. ``not_available`` is no longer emitted (kept so that earlier clients still validate).",
             "enum": [
               "not_available",
               "partial"
@@ -3832,6 +3974,38 @@
           "latched"
         ],
         "title": "Reset",
+        "type": "object"
+      },
+      "RetentionSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "logs_days": {
+            "description": "Operational log retention.",
+            "maximum": 90.0,
+            "minimum": 1.0,
+            "title": "Logs Days",
+            "type": "integer"
+          },
+          "records_days": {
+            "anyOf": [
+              {
+                "maximum": 3650.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Delete device records older than this; null keeps.",
+            "title": "Records Days"
+          }
+        },
+        "required": [
+          "records_days",
+          "logs_days"
+        ],
+        "title": "RetentionSettings",
         "type": "object"
       },
       "ScanRequest": {
@@ -4537,7 +4711,7 @@
     }
   },
   "info": {
-    "description": "The HTTP surface served by this release: liveness and readiness, local enrolment and session operations, the local identity and real-time tickets (ADR-B11), the supported-feature matrix, device discovery, registration, management and revocation, connection requests, and per-device health, capabilities, compatibility and live snapshot, recording sessions with their stored inference, status, event and gap records, user annotations, session analytics and trends. Every operation under /api/ requires an access credential (localBearer) unless it is marked otherwise; the public bootstrap and refresh operations require an allowed Origin and X-Auralis-Request: 1 instead. Device and session operations also check the credential's device and data-origin access (an inaccessible device or session is answered as unknown). Session analytics and trends also need the local user's consent to analytics and answer 403 consent_required without it; no operation of this release records that consent. No alert, export or deletion operation is served; the rest of the application API is described in planned-v1.json.",
+    "description": "The HTTP surface served by this release: liveness and readiness, local enrolment and session operations, the local identity and real-time tickets (ADR-B11), the supported-feature matrix, device discovery, registration, management and revocation, connection requests, and per-device health, capabilities, compatibility and live snapshot, recording sessions with their stored inference, status, event and gap records, user annotations, session analytics and trends, the consents of the local user, the privacy summary and the retention settings. Every operation under /api/ requires an access credential (localBearer) unless it is marked otherwise; the public bootstrap and refresh operations require an allowed Origin and X-Auralis-Request: 1 instead. Device and session operations also check the credential's device and data-origin access (an inaccessible device or session is answered as unknown). Connecting a device and adding an annotation also need the local user's consent to local storage, session analytics and trends the consent to analytics; without it they answer 403 consent_required. Consent is given and withdrawn for each purpose with the notices of catalogue/consent-notices.json. No export or deletion operation and no real-time stream is served; the rest of the application API is described in planned-v1.json.",
     "summary": "Local-first gateway for the AURALIS wearable (stress-pattern detection research prototype; not a medical device).",
     "title": "AURALIS backend gateway",
     "version": "0.1.0"
@@ -5479,6 +5653,369 @@
         "x-rate-class": "refresh"
       }
     },
+    "/api/v1/consents": {
+      "get": {
+        "description": "Every purpose, always in the same order. Only ``granted`` permits processing. ``policy_version`` is the version\nin force of the notice to show (``contracts/catalogue/consent-notices.json``). ``not_asked`` with a ``changed_at``\nis an earlier consent that ended because the notice changed or a backup was restored: ask again.",
+        "operationId": "list_consents",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ConsentRecord"
+                  },
+                  "title": "Response List Consents",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable (storage disabled or unavailable)"
+          }
+        },
+        "security": [
+          {
+            "localBearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Consent status per purpose",
+        "tags": [
+          "privacy"
+        ],
+        "x-authentication": "bearer",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "read",
+        "x-required-scope": "read"
+      },
+      "post": {
+        "description": "Only after the user has read the notice of ``policy_version`` and agreed. Any other version than the one in\nforce is refused (422, ``unsupported_policy_version``). Repeating a grant in force answers the stored record.\n``Location`` is the list of consents (a consent has no resource of its own). Only 201 says that the consent is\nstored. After 503 or without an answer it may be in force all the same: read ``list_consents`` and show what it\nsays. If the consent is not granted there, ask the user again before sending another one.",
+        "operationId": "grant_consent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsentChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable: the consent is not known to be stored, and may be in force. Read list_consents."
+          }
+        },
+        "security": [
+          {
+            "localBearer": [
+              "write"
+            ]
+          }
+        ],
+        "summary": "Grant consent for a purpose",
+        "tags": [
+          "privacy"
+        ],
+        "x-authentication": "bearer",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "write",
+        "x-required-scope": "write"
+      }
+    },
+    "/api/v1/consents/{purpose}/withdrawal": {
+      "post": {
+        "description": "Stops what the purpose covers; deletes nothing that is stored. For ``local_storage`` the connections of all\ndevices are closed and nothing received after the answer is stored. Also records a refusal before any grant.\nOnly 200 says that the withdrawal is stored. After 503 or without an answer it may not have begun, be in force\nwithout being stored, or be stored: read ``list_consents`` and show what it says. If the consent is granted there,\nthe withdrawal is not confirmed: ask the user before sending another one. Nothing in the record tells whether it is\nstill the same grant, and another client may have sent a newer decision.",
+        "operationId": "withdraw_consent",
+        "parameters": [
+          {
+            "description": "What the user no longer agrees to.",
+            "in": "path",
+            "name": "purpose",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ConsentPurpose",
+              "description": "What the user no longer agrees to."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable: the withdrawal is not known to be stored. It may not have begun (too many requests in progress, authentication or storage unavailable); processing then goes on. Read list_consents."
+          }
+        },
+        "security": [
+          {
+            "localBearer": [
+              "write"
+            ]
+          }
+        ],
+        "summary": "Withdraw consent; processing for the purpose stops immediately",
+        "tags": [
+          "privacy"
+        ],
+        "x-authentication": "bearer",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "write",
+        "x-required-scope": "write"
+      }
+    },
     "/api/v1/devices": {
       "get": {
         "description": "Only the devices the credential may access. Cursors are bound to the credential's client and expire after\n24 hours; a cursor of another client is invalid.",
@@ -6345,7 +6882,7 @@
     },
     "/api/v1/devices/{device_id}/connection-attempts": {
       "post": {
-        "description": "Not idempotent. ``accepted: false`` with ``reason`` ``busy`` (connecting or connected), ``reconnect_scheduled``\n(the gateway's backoff is running) or ``cooldown`` (a request within the last 5 s) leaves the gateway as it is.",
+        "description": "Needs the user's consent to local storage: what a connected device sends is recorded. Not idempotent.\n``accepted: false`` with ``reason`` ``busy`` (connecting or connected), ``reconnect_scheduled``\n(the gateway's backoff is running) or ``cooldown`` (a request within the last 5 s) leaves the gateway as it is.",
         "operationId": "request_connection",
         "parameters": [
           {
@@ -6400,7 +6937,7 @@
                 }
               }
             },
-            "description": "forbidden"
+            "description": "forbidden, consent_required"
           },
           "404": {
             "content": {
@@ -7395,6 +7932,242 @@
         "x-required-scope": "read"
       }
     },
+    "/api/v1/privacy": {
+      "get": {
+        "description": "Counts what the active store holds, of the devices and origins the credential may access: registrations\n(revoked ones included), recording sessions and device records of every origin. Backups are not counted: they keep\nwhat they held when they were written until they are replaced. ``storage_bytes`` is the size of the database files,\nwhich do not shrink when data are deleted; for a credential with limited access it is an estimate from the records\nit may see. ``logs_days`` is stored for the deployment that keeps logs: this backend writes none to files.",
+        "operationId": "get_privacy_summary",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacySummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable (storage disabled or unavailable)"
+          }
+        },
+        "security": [
+          {
+            "localBearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "What the gateway holds, retention, encryption at rest and consents",
+        "tags": [
+          "privacy"
+        ],
+        "x-authentication": "bearer",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "read",
+        "x-required-scope": "read"
+      }
+    },
+    "/api/v1/privacy/retention": {
+      "put": {
+        "description": "With ``records_days`` recording sessions are **deleted for good** once their last record is older, whole, by a\njob that runs every hour; confirm a shorter period with the user. ``null`` keeps them. A session with an open\nconnection is never deleted. Repeating the request changes nothing.",
+        "operationId": "replace_retention",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetentionSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable (storage disabled or unavailable)"
+          }
+        },
+        "security": [
+          {
+            "localBearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Change retention periods (applied by the retention job)",
+        "tags": [
+          "privacy"
+        ],
+        "x-authentication": "bearer",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "write",
+        "x-required-scope": "admin"
+      }
+    },
     "/api/v1/realtime/tickets": {
       "post": {
         "description": "Valid for 30 s, once, from the client's own origin. The real-time stream itself is not served yet.",
@@ -8210,7 +8983,7 @@
         "x-required-scope": "read"
       },
       "post": {
-        "description": "Answers 201; ``Location`` is the session's annotation list (an annotation has no resource of its own). The\ngateway assigns ``annotation_id`` and ``created_at``. Annotations cannot be changed or deleted singly.\nA session holds at most 1000 annotations, and all annotations share a fixed storage allocation: when either is\nused up the request is refused with 409, a repeat of an earlier request (same key) is still answered.",
+        "description": "Needs the user's consent to local storage. Answers 201; ``Location`` is the session's annotation list (an\nannotation has no resource of its own). The gateway assigns ``annotation_id`` and ``created_at``. Annotations cannot\nbe changed or deleted singly.\nA session holds at most 1000 annotations, and all annotations share a fixed storage allocation: when either is\nused up the request is refused with 409, a repeat of an earlier request (same key) is still answered.",
         "operationId": "create_session_annotation",
         "parameters": [
           {
@@ -8294,7 +9067,7 @@
                 }
               }
             },
-            "description": "forbidden"
+            "description": "forbidden, consent_required"
           },
           "404": {
             "content": {

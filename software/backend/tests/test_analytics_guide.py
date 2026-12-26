@@ -12,8 +12,8 @@ import jsonschema
 import pytest
 
 import _wire as W
-from _analytics import Consent, analytics_client, guide_history, summary, trends
-from _devices import enrol
+from _analytics import analytics_client, guide_history, summary, trends
+from _devices import decide, enrol
 from _sessions import recording
 from auralis_backend.analytics import service as analytics_module
 from auralis_backend.auth.policy import OPERATION_POLICIES
@@ -64,10 +64,9 @@ def anonymous(body: Any) -> Any:
 
 
 def test_the_examples_are_the_answers_of_the_application(tmp_path, monkeypatch):
-    consent = Consent()
     with recording(tmp_path) as store:
         ids = guide_history(store)
-    with analytics_client(tmp_path, consent) as c:
+    with analytics_client(tmp_path) as c:
         s = enrol(c)
         answers = {
             "get_session_analytics": summary(c, s, ids["session"]),
@@ -79,7 +78,7 @@ def test_the_examples_are_the_answers_of_the_application(tmp_path, monkeypatch):
         with monkeypatch.context() as m:  # the same refusal, reached with three episodes instead of 20,001
             m.setattr(analytics_module, "MAX_EPISODES", 2)
             answers["too_many_episodes"] = summary(c, s, ids["session"])
-        consent.value = "withdrawn"
+        decide(c, "analytics", "withdrawn")
         answers["consent_required"] = summary(c, s, ids["session"])
     for name, r in answers.items():
         assert anonymous(r.json()) == anonymous(EXAMPLES[name][1]), name

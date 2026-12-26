@@ -32,6 +32,7 @@ import pytest
 
 from _store import SIM, FakeProtector, Session, batch, device, make_store
 from auralis_backend.cli_storage import run_storage_command
+from auralis_backend.domain.application import ConsentPurpose
 from auralis_backend.persistence import store as ST
 from auralis_backend.persistence.store import (
     REPLACED_DIR,
@@ -269,6 +270,7 @@ def test_restores_in_the_same_instant_each_keep_their_displaced_database(tmp_pat
         replaced.append(out["replaced"])
         r = _open(root)
         if extra:
+            r.change_consent(ConsentPurpose.LOCAL_STORAGE, "granted")  # a restore ends every consent
             peer = Session(device(r, "peer-synthetic-02"))
             r.write_batch(batch(peer.start(), peer.windows(extra)))
         r.close()

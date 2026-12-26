@@ -967,6 +967,7 @@ change notice in this release: another tab or client sees it when it reads the l
 |---|---|---|
 | `401 unauthenticated` | the access credential expired or was revoked | refresh once and repeat; if that fails, sign in again and clear the history from memory |
 | `403 forbidden` | the scope is missing | hide the control; `read` for lists, `write` for annotations |
+| `403 consent_required` | only for a new annotation, since 25 Dec 2026: the user has not consented to local storage. Reading needs no consent | keep the text in the form, explain, and offer the question ([frontend-privacy-consent-integration.md](frontend-privacy-consent-integration.md)) |
 | `404 session_not_found` | no such session, deleted by retention, **or not accessible**; the three are not distinguished | "This recording is not available"; remove it from the view |
 | `400 cursor_invalid`, `410 cursor_expired` | section 4 | first page |
 | `422 request_validation_failed` | `details` names the field | correct the request; do not retry unchanged |
@@ -997,6 +998,7 @@ Branch on `error.code`, never on `message`. `correlation_id` helps to find the r
 | the device needs reauthorisation after a restore | the same; identifiers unchanged |
 | a backup is restored | every client must enrol again; cursors and idempotency keys are void; what was stored after the backup is gone. Drop everything cached |
 | the client loses access to a device or origin | its sessions disappear from lists and answer `404`; cursors answer `400` |
+| consent to local storage is withdrawn | everything stored stays readable; nothing is added: no new records, and no new annotations |
 | retention deletes a session | `404`, with its annotations |
 
 ### Screen states

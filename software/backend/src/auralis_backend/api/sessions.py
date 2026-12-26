@@ -26,6 +26,7 @@ from ..domain.sessions import DataGap
 from ..sessions.service import (
     AnnotationKeyReusedError,
     AnnotationLimitReachedError,
+    ConsentRequiredError,
     HistoryCursorError,
     HistoryUnavailableError,
     SessionHistoryError,
@@ -49,13 +50,27 @@ def _service(request: Request) -> SessionService:
     return service
 
 
+#: Refusals with one fixed answer: type -> (status, code, message).
+_REFUSALS: Final[dict[type[SessionHistoryError], tuple[int, ErrorCode, str]]] = {
+    SessionNotFoundError: (404, ErrorCode.SESSION_NOT_FOUND, "No such recording session."),
+    ConsentRequiredError: (
+        403,
+        ErrorCode.CONSENT_REQUIRED,
+        "The local user has not consented to local storage. Nothing was stored.",
+    ),
+    AnnotationKeyReusedError: (
+        422,
+        ErrorCode.IDEMPOTENCY_KEY_REUSED,
+        "This Idempotency-Key was used with a different request.",
+    ),
+}
+
+
 def history_error(e: SessionHistoryError) -> ApiError:
     """The HTTP form of a refusal by the session service."""
-    if isinstance(e, SessionNotFoundError):
-        return ApiError(404, ErrorCode.SESSION_NOT_FOUND, "No such recording session.")
-    if isinstance(e, AnnotationKeyReusedError):
-        message = "This Idempotency-Key was used with a different request."
-        return ApiError(422, ErrorCode.IDEMPOTENCY_KEY_REUSED, message)
+    fixed = _REFUSALS.get(type(e))
+    if fixed is not None:
+        return ApiError(*fixed)
     if isinstance(e, AnnotationLimitReachedError):
         message = {
             "annotation_session_limit_reached": "This session holds the maximum number of annotations.",
@@ -301,6 +316,7 @@ async def list_session_annotations(
     responses={
         **COMMON_RESPONSES,
         **NOT_FOUND_RESPONSES,
+        403: _doc("forbidden, consent_required"),
         409: _doc("annotation_session_limit_reached, annotation_storage_limit_reached"),
         422: _doc("request_validation_failed, idempotency_key_reused"),
     },
@@ -316,8 +332,9 @@ async def create_session_annotation(
     _known: KnownParameters,
     idempotency_key: IdempotencyKey = None,
 ) -> UserAnnotation:
-    """Answers 201; ``Location`` is the session's annotation list (an annotation has no resource of its own). The
-    gateway assigns ``annotation_id`` and ``created_at``. Annotations cannot be changed or deleted singly.
+    """Needs the user's consent to local storage. Answers 201; ``Location`` is the session's annotation list (an
+    annotation has no resource of its own). The gateway assigns ``annotation_id`` and ``created_at``. Annotations cannot
+    be changed or deleted singly.
     A session holds at most 1000 annotations, and all annotations share a fixed storage allocation: when either is
     used up the request is refused with 409, a repeat of an earlier request (same key) is still answered."""
     try:

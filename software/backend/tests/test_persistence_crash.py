@@ -22,6 +22,7 @@ from sqlalchemy import select, text
 import _wire as W
 from _store import SIM, SYN, FakeProtector, Session, batch, device
 from auralis_backend.ble.compatibility import TransportKind
+from auralis_backend.domain.application import ConsentPurpose
 from auralis_backend.domain.sessions import GapKind
 from auralis_backend.persistence.batches import ConnectionEvent
 from auralis_backend.persistence.schema import change_log, connections, gaps, ingest_batches
@@ -148,6 +149,7 @@ def _crash(root: Path, target: str, at: int, mode: str) -> list[list[str]]:
 def _open(root: Path) -> TelemetryStore:
     store = TelemetryStore(StorageConfig(root), FakeProtector())
     store.open()
+    store.change_consent(ConsentPurpose.LOCAL_STORAGE, "granted")  # the synthetic user's; repeated: no change
     return store
 
 

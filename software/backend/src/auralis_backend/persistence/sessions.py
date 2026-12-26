@@ -39,6 +39,7 @@ from ..domain.common import DataOrigin
 from ..domain.events import UserAnnotation
 from .devices import DeviceRepository, IdempotencyRecord, IdempotencyWrite, parse_time
 from .schema import (
+    KEPT,
     annotation_usage,
     connections,
     devices,
@@ -48,7 +49,7 @@ from .schema import (
     storage_metadata,
     user_annotations,
 )
-from .store import TelemetryStore, iso
+from .store import StorageConsentError, TelemetryStore, iso
 
 RecordKind = Literal["inference", "device_status", "event"]
 #: (order key, row id) of the last row of a page.
@@ -120,7 +121,7 @@ class SessionRepository:
                 devices.c.device_id,
             )
             .join(devices, devices.c.id == recording_sessions.c.device_pk)
-            .where(recording_sessions.c.session_id == session_id)
+            .where(recording_sessions.c.session_id == session_id, KEPT)
         ).one_or_none()
         return None if r is None else SessionRef(r.id, r.session_id, r.device_id, DataOrigin(r.origin))
 
@@ -133,7 +134,7 @@ class SessionRepository:
     ) -> list[SessionRow]:
         """Up to ``limit`` sessions after ``after``, the most recently started first."""
         c = recording_sessions.c
-        q = select(recording_sessions).where(c.origin == which.origin.value)
+        q = select(recording_sessions).where(c.origin == which.origin.value, KEPT)
         if which.devices is not None:
             pks = conn.execute(select(devices.c.id).where(devices.c.device_id.in_(sorted(which.devices)))).scalars()
             accessible = sorted(pks)
@@ -248,9 +249,14 @@ class SessionRepository:
         ).one_or_none()
         return None if r is None else _annotation(r, session.session_id)
 
-    def create_annotation(self, session_id: str, annotation: UserAnnotation, idem: IdempotencyWrite | None) -> bool:
+    def create_annotation(
+        self, session_id: str, annotation: UserAnnotation, idem: IdempotencyWrite | None, grant: int | None = None
+    ) -> bool:
         """Store an annotation, with its idempotency record in the same transaction. False when the session no longer
         exists (retention may delete it between the caller's access check and this transaction).
+
+        Refused (``StorageConsentError``) unless the user consents to local storage in this transaction; with ``grant``,
+        by the very grant the request was admitted under.
 
         Refused (``AnnotationLimitError``) when the session holds its maximum number of annotations or the storage
         allocated to annotations is used up. Both are decided inside the one writer's transaction, so no number of
@@ -262,6 +268,9 @@ class SessionRepository:
             session = self.find(conn, session_id)
             if session is None:
                 return False
+            in_force = self.store.permitted_storage_grant(conn)
+            if in_force is None or (grant is not None and grant != in_force):
+                raise StorageConsentError("no consent to local storage is in force for this annotation")
             held = select(func.count()).where(user_annotations.c.recording_session_pk == session.pk)
             if conn.execute(held).scalar_one() >= limits.max_annotations_per_session:
                 raise AnnotationLimitError("annotation_session_limit_reached")

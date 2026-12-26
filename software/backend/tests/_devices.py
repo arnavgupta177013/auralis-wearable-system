@@ -24,6 +24,7 @@ from auralis_backend.auth.policy import RateClass, ResourceAccess
 from auralis_backend.auth.ratelimit import DEFAULT_LIMITS, Limit
 from auralis_backend.auth.service import AuthService
 from auralis_backend.ble.reconnect import ReconnectPolicy
+from auralis_backend.domain.application import ConsentPurpose
 from auralis_backend.gateway.service import GatewayConfig
 from auralis_backend.gateway.transport import DiscoveredPeer, TransportError
 
@@ -74,7 +75,7 @@ def device_client(
     protector: FakeProtector = PROTECTOR,
     gateway_config: GatewayConfig = GATEWAY,
     strict_limits: bool = False,
-    analytics_consent: Any = None,
+    consents: tuple[str, ...] = ("local_storage",),
     **settings: Any,
 ) -> Iterator[TestClient]:
     console = Console()
@@ -90,9 +91,20 @@ def device_client(
         key_protector=protector,
         transport=transport,
         gateway_config=gateway_config,
-        analytics_consent=analytics_consent,
     ) as c:
+        store = c.app.state.runtime.telemetry.store  # type: ignore[attr-defined]
+        if store is not None and store.is_open:
+            for purpose in consents:
+                decide(c, purpose, "granted")
         yield c
+
+
+def decide(c: TestClient, purpose: str, decision: str) -> Any:
+    """The synthetic user's decision, written by the application's own writer. Every helper that records needs it: there
+    is no way around the consent, for simulated records either."""
+    telemetry = c.app.state.runtime.telemetry  # type: ignore[attr-defined]
+    change = telemetry.store.change_consent
+    return on_loop(c, telemetry.ingestion.call_writer, change, ConsentPurpose(purpose), decision)
 
 
 def headers(session: dict[str, Any], key: str | None = None) -> dict[str, str]:
@@ -182,6 +194,7 @@ __all__ = [
     "AdvertisingTransport",
     "bearer",
     "committed",
+    "decide",
     "device_client",
     "emit",
     "enrol",

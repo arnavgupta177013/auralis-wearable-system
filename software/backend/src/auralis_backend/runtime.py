@@ -2,11 +2,13 @@
 
 ``AppRuntime`` is created by the application factory, stored on ``app.state.runtime`` and handed to route handlers
 through ``get_runtime``. Services (telemetry storage and ingestion, authentication, device management with its gateway,
-session history, analytics) live here, so routes never construct services or reach module globals.
+session history, analytics, consent and retention) live here, so routes never construct services or reach module
+globals.
 """
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass, field
 from typing import Final
@@ -15,7 +17,6 @@ from auralis_ble import __version__ as BLE_CLIENT_VERSION
 from auralis_ble import protocol as P
 from fastapi import Request
 
-from .analytics.consent import AnalyticsConsent
 from .analytics.service import AnalyticsService
 from .auth.repository import ANCHOR_NAME, CredentialAnchor
 from .auth.service import AuthService, ConsoleSink
@@ -27,13 +28,19 @@ from .ble.compatibility import (
 )
 from .ble.gate import GateLimits
 from .devices.service import DeviceService
+from .domain.application import ConsentPurpose
 from .gateway.service import GatewayConfig
 from .gateway.transport import BleTransport
 from .lifecycle import ComponentRegistry, ComponentStatus, TaskSupervisor
+from .observability import OperationalEvent, log_event
+from .privacy.retention import RetentionJob
+from .privacy.service import PrivacyService
 from .security.keys import KeyProtector
 from .services.telemetry import TelemetryServices
 from .sessions.service import SessionService
 from .settings import Settings
+
+_log = logging.getLogger("auralis_backend.runtime")
 
 #: The reference-client release whose code tables this gateway's policy was written against.
 EXPECTED_BLE_CLIENT_VERSION: Final = "1.3.0"
@@ -41,7 +48,8 @@ EXPECTED_BLE_CLIENT_VERSION: Final = "1.3.0"
 #: Components planned for later milestones: listed, never reported ready.
 PLANNED_COMPONENTS: Final = {
     "application_api": "planned: alert, export and deletion operations (authentication, identity, real-time ticket, "
-    "device management, live snapshot, session history, annotation, session analytics and trend operations are served)",
+    "device management, live snapshot, session history, annotation, session analytics, trend, consent, privacy and "
+    "retention operations are served)",
     "realtime_events": "planned: the WebSocket stream (ticket admission is implemented; the stream is not served)",
     "simulator": "planned: simulator and frontend handoff milestone",
 }
@@ -70,6 +78,8 @@ class AppRuntime:
     devices: DeviceService
     sessions: SessionService
     analytics: AnalyticsService
+    privacy: PrivacyService
+    retention: RetentionJob
     #: Key protector for the store (None: the operating system's, DPAPI). Tests substitute failing protectors.
     key_protector: KeyProtector | None = None
     started_monotonic: float = field(default_factory=time.monotonic)
@@ -89,11 +99,9 @@ class AppRuntime:
         transport: BleTransport | None = None,
         gateway_config: GatewayConfig | None = None,
         gate_limits: GateLimits | None = None,
-        analytics_consent: AnalyticsConsent | None = None,
     ) -> AppRuntime:
         """``transport`` is the BLE transport of the device gateway. The production entry point passes none (physical
-        collection is not authorised); tests and the synthetic demonstration inject a simulated transport.
-        ``analytics_consent`` answers for the local user's consent to analytics; without it there is none."""
+        collection is not authorised); tests and the synthetic demonstration inject a simulated transport."""
         reg = ComponentRegistry()
         reg.set("configuration", ComponentStatus.READY, required=True, detail="validated at start-up")
         problems = ble_policy_self_check()
@@ -111,6 +119,12 @@ class AppRuntime:
         telemetry = TelemetryServices.create(settings)
         telemetry.report(reg)
         sessions = SessionService(storage_enabled=settings.storage_enabled)
+        devices = DeviceService(
+            transport=transport,
+            storage_enabled=settings.storage_enabled,
+            gateway_config=gateway_config,
+            gate_limits=gate_limits,
+        )
         runtime = cls(
             settings=settings,
             components=reg,
@@ -118,14 +132,11 @@ class AppRuntime:
             compatibility_policy=CompatibilityPolicy.from_settings(settings),
             telemetry=telemetry,
             auth=auth or AuthService(allowed_origins=settings.cors_allowed_origins, console=enrolment_console),
-            devices=DeviceService(
-                transport=transport,
-                storage_enabled=settings.storage_enabled,
-                gateway_config=gateway_config,
-                gate_limits=gate_limits,
-            ),
+            devices=devices,
             sessions=sessions,
-            analytics=AnalyticsService(sessions, analytics_consent),
+            analytics=AnalyticsService(sessions),
+            privacy=PrivacyService(sessions, devices),
+            retention=RetentionJob(),
             key_protector=key_protector,
         )
         runtime.refresh_components()
@@ -142,14 +153,42 @@ class AppRuntime:
             self.auth.mark_unavailable(self.telemetry.open_error or "storage_unavailable")
             return
         await self.auth.start_persistent(
-            store.transaction, ingestion.call_writer, CredentialAnchor(store.config.directory / ANCHOR_NAME)
+            store.transaction,
+            ingestion.call_writer,
+            CredentialAnchor(store.config.directory / ANCHOR_NAME),
+            store.distrust,
         )
+        try:
+            await ingestion.call_writer(store.refresh_consent)  # what the start-up transaction may have ended
+        except Exception as e:  # noqa: BLE001 - without it nothing is permitted; the maintenance reads it again
+            for purpose in ConsentPurpose:
+                store.consent.unsettle(purpose)
+            log_event(
+                _log,
+                OperationalEvent.PRIVACY_PERSISTENCE_FAILED,
+                logging.ERROR,
+                operation="start",
+                exception_type=type(e).__name__,
+            )
 
     def start_devices(self) -> None:
-        """Bind device management and session history to the open encrypted store (unavailable, with no fallback,
-        otherwise) and start the gateway when a transport is configured."""
+        """Bind device management, session history, consent and retention to the open encrypted store
+        (unavailable, with no fallback, otherwise) and start the gateway when a transport is configured."""
         self.sessions.start(self.telemetry.store, self.telemetry.ingestion)
         self.devices.start(self.telemetry.store, self.telemetry.ingestion, self.compatibility_policy)
+        self.privacy.start(self.telemetry.store, self.telemetry.ingestion)
+        self.retention.start(self.telemetry.store, self.telemetry.ingestion)
+
+    def start_tasks(self) -> None:
+        """The supervised tasks of the services that were started."""
+        spawn = self.supervisor.spawn
+        spawn("auth-cleanup", self.auth.run_cleanup())
+        if self.devices.tracker is not None:
+            spawn("device-live-tracker", self.devices.tracker.run())
+            spawn("device-cleanup", self.devices.run_cleanup())
+        if self.privacy.store is not None:
+            spawn("privacy-maintenance", self.privacy.run_maintenance())
+            spawn("privacy-retention", self.retention.run())
 
     def refresh_components(self) -> None:
         """Re-read the states that change at run time (storage, ingestion, authentication, device management)."""
@@ -169,6 +208,8 @@ class AppRuntime:
         self.components.set("session_history", ComponentStatus(status), required=False, detail=detail, state=state)
         status, detail, state = self.analytics.readiness()
         self.components.set("session_analytics", ComponentStatus(status), required=False, detail=detail, state=state)
+        status, detail, state = self.privacy.readiness()
+        self.components.set("privacy_management", ComponentStatus(status), required=False, detail=detail, state=state)
         ready, detail, state = self.auth.readiness()
         self.components.set(
             "authentication",

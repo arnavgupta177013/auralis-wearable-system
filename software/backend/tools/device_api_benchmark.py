@@ -87,7 +87,9 @@ from auralis_backend.app import create_app  # noqa: E402
 from auralis_backend.auth.policy import RateClass, ResourceAccess  # noqa: E402
 from auralis_backend.auth.ratelimit import DEFAULT_LIMITS, Limit  # noqa: E402
 from auralis_backend.auth.service import AuthService  # noqa: E402
+from auralis_backend.domain.application import ConsentPurpose  # noqa: E402
 from auralis_backend.domain.common import DataOrigin  # noqa: E402
+from auralis_backend.domain.notices import current_version  # noqa: E402
 from auralis_backend.domain.records import InferenceWindowRecord  # noqa: E402
 from auralis_backend.gateway.transport import DiscoveredPeer  # noqa: E402
 from auralis_backend.security.keys import DpapiProtector  # noqa: E402
@@ -284,6 +286,17 @@ class Bench:
         return len(self.tokens) - 1
 
 
+async def consent(b: Bench, purposes: tuple[str, ...]) -> None:
+    """Consent of the synthetic user, by a client that is revoked again: the sections use every place there is."""
+    i = await b.enrol(["read", "write", "admin"])
+    for purpose in purposes:
+        body = {"purpose": purpose, "policy_version": current_version(ConsentPurpose(purpose))}
+        need(await b.client.post(f"{API}/consents", json=body, headers=b.h(i)), 201)
+    me = b.runtime.auth.authenticate(b.tokens[i]).client_id
+    need(await b.client.post(f"{API}/auth/clients/{me}/revocation", headers=b.h(i)), 200)
+    b.tokens.pop()
+
+
 def need(r: httpx.Response, status: int) -> httpx.Response:
     if r.status_code != status:
         raise RuntimeError(f"unexpected status {r.status_code} (expected {status}): {r.text[:200]}")
@@ -302,9 +315,10 @@ async def application(
     transport: AdvertisingTransport,
     *,
     limits: dict[Any, Limit] | None = None,
-    analytics_consent: Any = None,
+    consents: tuple[str, ...] = ("local_storage",),
 ) -> AsyncIterator[Bench]:
-    """The application with its lifespan on this event loop, and an in-process client."""
+    """The application with its lifespan on this event loop, and an in-process client. Its synthetic user consents
+    through the application, with a client of its own."""
     console = Console()
     auth = AuthService(allowed_origins=(ORIGIN,), console=console, limits=UNLIMITED if limits is None else limits)
     settings = Settings(
@@ -316,7 +330,6 @@ async def application(
         enrolment_console=console,
         auth=auth,
         transport=transport,
-        analytics_consent=analytics_consent,
         dedicated_process=True,  # as serve
     )
     async with (
@@ -324,7 +337,9 @@ async def application(
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE_URL, timeout=30) as client,
     ):
         require_permanent_startup_objects()
-        yield Bench(app, client, console, auth, transport)
+        b = Bench(app, client, console, auth, transport)
+        await consent(b, consents)
+        yield b
 
 
 async def wait_for(pred: Callable[[], bool], timeout: float = 30.0, interval: float = 0.01) -> None:
@@ -1211,6 +1226,7 @@ async def runtime_server(root: Path) -> dict[str, Any]:
         require_permanent_startup_objects()
         async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", timeout=10) as client:
             b = Bench(app, client, console, app.state.runtime.auth, t)
+            await consent(b, ("local_storage",))
             await b.enrol(["read", "write", "admin"])
             await asyncio.sleep(2.0)
             ids: list[str] = []

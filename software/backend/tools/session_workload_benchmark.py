@@ -5,8 +5,8 @@
 
 This is the workload of the REST criterion in backend-verification-strategy.md: one streaming device, five requests per
 second, 60 % live snapshots, 20 % window pages of 200, 10 % analytics of a 24-hour session, 10 % other operations.
-Analytics answer only with consent, and this release has no consent record: the tool injects a synthetic authority
-(``_analytics.Consent``) into the application it builds. It says nothing about a route served to a user.
+Analytics answer only with consent: a synthetic user gives it through the application before the first request, and the
+records of the history are written under that user's consent to local storage.
 
 ``--populate`` writes the history through the session gate and the store's own writer, one record at a time as
 ingestion does: one device, one boot per day (``--one-boot``: one for the whole time), one window per 5 s for 24 hours a
@@ -51,10 +51,11 @@ import httpx2 as httpx  # noqa: E402
 import uvicorn  # noqa: E402
 from sqlalchemy import event as sa_event  # noqa: E402
 
-from _analytics import Consent, calibration, play  # noqa: E402
+from _analytics import calibration, play  # noqa: E402
 from _devices import AdvertisingTransport  # noqa: E402
 from _sessions import T0, Recorder  # noqa: E402
 from auralis_backend.__main__ import MAX_HEADER_BYTES  # noqa: E402
+from auralis_backend.domain.application import ConsentPurpose  # noqa: E402
 from auralis_backend.persistence.store import StorageConfig, TelemetryStore  # noqa: E402
 from auralis_backend.security.keys import DpapiProtector  # noqa: E402
 from device_api_benchmark import (  # noqa: E402
@@ -137,6 +138,7 @@ def five_minutes(rnd: random.Random) -> str:
 def populate(data: Path, days: int, *, one_boot: bool) -> None:
     store = TelemetryStore(StorageConfig(data / "store"), DpapiProtector(entropy=ENTROPY))
     store.open()
+    store.change_consent(ConsentPurpose.LOCAL_STORAGE, "granted")  # the synthetic user's
     began = time.perf_counter()
     sessions = []
     try:
@@ -462,7 +464,7 @@ async def workload(root: Path, dataset: dict[str, Any], a: argparse.Namespace) -
     wearables(transport, a.devices)
     opened = time.perf_counter()
     async with (
-        application(root, transport, limits=DEVICE_LIMITS, analytics_consent=Consent()) as b,
+        application(root, transport, limits=DEVICE_LIMITS, consents=("local_storage", "analytics")) as b,
         loopback(b) as server,
     ):
         opened = time.perf_counter() - opened
@@ -570,7 +572,8 @@ def main(argv: list[str] | None = None) -> int:
     judged = verdicts(run)
     report = {
         "evidence": EVIDENCE_LABEL,
-        "scope": "REST workload of backend-verification-strategy.md with analytics; synthetic consent, in one process",
+        "scope": "REST workload of backend-verification-strategy.md with analytics; in one process",
+        "consent": "of a synthetic user, given through the application",
         "started_at": started,
         "environment": environment(),
         "thresholds": THRESHOLDS,

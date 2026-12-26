@@ -167,11 +167,11 @@ _OPERATIONS: Final = (
     _op("acknowledge_notification", "POST", "/notifications/{notification_id}/acknowledgement", _W,
         (ResourceGuard.NOTIFICATION, _DEV)),
     # privacy, consent, export and deletion
-    _op("get_privacy_summary", "GET", "/privacy", _R),
-    _op("replace_retention", "PUT", "/privacy/retention", _A, sensitive=True),
-    _op("list_consents", "GET", "/consents", _R),
-    _op("grant_consent", "POST", "/consents", _W),
-    _op("withdraw_consent", "POST", "/consents/{purpose}/withdrawal", _W),
+    _op("get_privacy_summary", "GET", "/privacy", _R, status="implemented"),
+    _op("replace_retention", "PUT", "/privacy/retention", _A, status="implemented", sensitive=True),
+    _op("list_consents", "GET", "/consents", _R, status="implemented"),
+    _op("grant_consent", "POST", "/consents", _W, status="implemented"),
+    _op("withdraw_consent", "POST", "/consents/{purpose}/withdrawal", _W, status="implemented"),
     _op("create_export", "POST", "/exports", _X, (ResourceGuard.EXPORT, _DEV, _ORI), sensitive=True),
     _op("get_export", "GET", "/exports/{export_id}", _X, (ResourceGuard.EXPORT,), sensitive=True),
     _op("download_export", "GET", "/exports/{export_id}/content", _X, (ResourceGuard.EXPORT, _DEV, _ORI),
@@ -233,6 +233,11 @@ class ResourceAccess:
 
     devices: frozenset[str] | None = None
     origins: frozenset[DataOrigin] = field(default_factory=lambda: frozenset(DataOrigin))
+
+    @property
+    def unrestricted(self) -> bool:
+        """Every device and every origin."""
+        return self.devices is None and self.origins == frozenset(DataOrigin)
 
     def allows_device(self, device_id: str) -> bool:
         return self.devices is None or device_id in self.devices

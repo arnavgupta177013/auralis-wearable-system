@@ -17,6 +17,11 @@ connection follows the documented sequence on every connection, through ``Device
   disconnect rather than unbounded memory.
 * **Restored history.** A worker's ``DeviceLink`` is restored from the store (boot history, last compatible
   identity) before its first connection, so a gateway restart does not forget reused boot identifiers.
+* **Consent.** A device is connected only while the user consents to local storage, and everything its worker records
+  carries that consent (``DeviceRef.storage_grant``). It is the consent in force when the connection was asked for
+  (``add_device``): one that is given while the attempt waits does not authorise it. A withdrawal stops every worker
+  (``request_stop_all``), also one that waits for its turn to connect or whose connection is just opening; a later
+  consent starts none: connecting a device again is a decision of its own.
 * **Deterministic cleanup.** Stop notifications, disconnect, drain what was received before the disconnect
   through the gate, then record the closed connection. Every await on the transport is time-limited.
 
@@ -44,12 +49,14 @@ from ..ble.compatibility import CompatibilityPolicy, TransportKind
 from ..ble.gate import DeviceLink, GateLimits, GateResult, RejectionReason
 from ..ble.mapping import identity_from_device_info, to_device_info
 from ..ble.reconnect import ReconnectPolicy
+from ..domain.application import ConsentPurpose
 from ..domain.common import DataOrigin
 from ..domain.sessions import ConnectionState, DataGap, GapKind
 from ..ingestion.metrics import Counters
 from ..ingestion.service import IngestionService, IngestionStoppedError
 from ..observability import OperationalEvent, log_event
 from ..persistence.batches import ConnectionEvent, DeviceRef, IngestEnvelope
+from ..persistence.consent import Admission
 from ..persistence.store import TelemetryStore, new_id
 from .transport import BleConnection, BleTransport, DiscoveredPeer, TransportError
 
@@ -429,17 +436,22 @@ class DeviceWorker:
         token = self.epoch
         self._overflowed = False
         self._link_lost.clear()
+        conn: BleConnection | None = None
         try:
             async with self.gw.connect_slots:
-                conn = await self.gw.transport.connect(
-                    self.peer_ref,
-                    on_disconnect=self._disconnect_sink(token),
-                    timeout_s=self.gw.config.connect_timeout_s,
-                )
+                if not self.stop_event.is_set():  # it may have been asked to stop while it waited for its turn
+                    conn = await self.gw.transport.connect(
+                        self.peer_ref,
+                        on_disconnect=self._disconnect_sink(token),
+                        timeout_s=self.gw.config.connect_timeout_s,
+                    )
         except (TransportError, TimeoutError, OSError) as e:
             self.gw.counters.add("connect_failures")
             self.last_cause = getattr(e, "code", "connect_failed")
             await self._emit(self.link.disconnected("connection attempt failed"))
+            return False
+        if conn is None:
+            await self._emit(self.link.disconnected(self.stop_cause))
             return False
         self._conn = conn
         self.gw.counters.add("connections_opened")
@@ -453,6 +465,9 @@ class DeviceWorker:
         connection_id: str | None = None
         self._held_since = None  # a new connection holds nothing yet
         try:
+            if self.stop_event.is_set():  # while the connection was being opened: nothing is asked of the device
+                cause = self.stop_cause
+                return False
             try:
                 gatt = await self._bounded(conn.gatt_profile(), self.gw.config.transport_op_timeout_s)
             except (TransportError, TimeoutError):
@@ -654,8 +669,10 @@ class GatewayService:
         """Report advertisers of the AURALIS service. Never connects."""
         return await self.transport.discover(timeout_s)
 
-    async def add_device(self, peer_ref: str) -> DeviceWorker:
-        """Allow one peer and start its worker (explicit selection)."""
+    async def add_device(self, peer_ref: str, *, admitted: Admission | None = None) -> DeviceWorker:
+        """Allow one peer and start its worker (explicit selection). ``admitted``: what the caller's operation was
+        admitted under, if it began before this call."""
+        grant = (admitted or self.store.consent.admit(ConsentPurpose.LOCAL_STORAGE)).grant
         if self.state is not GatewayState.RUNNING:
             raise GatewayRefusedError("gateway_not_running", "the gateway is not running")
         if peer_ref in self.workers:
@@ -669,6 +686,11 @@ class GatewayService:
         if reg.reauthorisation_required:
             # A registration a restore brought back is not connected until an operator registers the device again.
             raise GatewayRefusedError("reauthorisation_required", "the device must be registered again after a restore")
+        if reg.ref.storage_grant != grant or not self.store.consent.permits(ConsentPurpose.LOCAL_STORAGE, grant):
+            # Nothing the device sends could be stored, or only under a consent given after the connection was asked
+            # for. Asked here, not on the writer thread: a withdrawal that began while the registration was read is
+            # seen, and nothing else runs from here to the worker's creation.
+            raise GatewayRefusedError("storage_consent_required", "the user has not consented to local storage")
         if not self._running():
             # stop() began while the registration was read: a worker started now would outlive the shutdown.
             self.counters.add("devices_refused_stopping")
@@ -715,6 +737,18 @@ class GatewayService:
         if unfinished:
             self.counters.add("withdrawals_unfinished")
         return not unfinished
+
+    def request_stop_all(self, cause: str) -> None:
+        """Ask every worker to close its connection; returns at once."""
+        for worker in self.workers.values():
+            worker.request_stop(cause)
+
+    async def withdraw_all(self, cause: str, *, timeout_s: float) -> list[str]:
+        """Close every connection and stop every worker, like ``remove_device`` for each of them at the same time.
+        Returns the peers whose worker did not end by itself in time."""
+        peers = list(self.workers)
+        ended = await asyncio.gather(*(self.remove_device(p, timeout_s=timeout_s, cause=cause) for p in peers))
+        return [p for p, clean in zip(peers, ended, strict=True) if not clean]
 
     def _running(self) -> bool:
         return self.state is GatewayState.RUNNING

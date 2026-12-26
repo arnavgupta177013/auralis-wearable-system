@@ -95,6 +95,10 @@ def test_implemented_document_contains_only_the_served_operations():
         "/api/v1/sessions/{session_id}/annotations",
         "/api/v1/sessions/{session_id}/analytics",
         "/api/v1/analytics/trends",
+        "/api/v1/privacy",
+        "/api/v1/privacy/retention",
+        "/api/v1/consents",
+        "/api/v1/consents/{purpose}/withdrawal",
     }
     assert doc["x-implementation-status"] == "implemented"
     assert set(doc["components"]["securitySchemes"]) == {"localBearer", "refreshCookie"}
@@ -110,7 +114,7 @@ def test_implemented_document_contains_only_the_served_operations():
 def test_every_planned_operation_is_marked_and_scoped():
     doc = load("openapi/planned-v1.json")
     ops = [(p, m, o) for p, d in doc["paths"].items() for m, o in d.items()]
-    assert len(ops) == 19
+    assert len(ops) == 14
     for path, method, o in ops:
         assert path.startswith("/api/v1/"), path
         assert o["x-implementation-status"] == "planned", o["operationId"]
@@ -128,7 +132,7 @@ def test_planned_operations_are_not_served():
     served = create_app(Settings(environment="test"))
     served_paths = {c.path for c in iter_route_contexts(served.routes)}
     planned_paths = {c.path for c in iter_route_contexts(build_planned_app().routes) if "/api/" in (c.path or "")}
-    assert len(planned_paths) == 17
+    assert len(planned_paths) == 13
     assert "/health/ready" in served_paths
     assert not served_paths & planned_paths
     with auth_client() as c:
@@ -140,7 +144,7 @@ def test_planned_operations_are_not_served():
 
 def test_planned_handlers_refuse_to_run():
     with TestClient(build_planned_app(), raise_server_exceptions=True) as c, pytest.raises(NotImplementedError):
-        c.get("/api/v1/privacy")
+        c.get("/api/v1/preferences")
 
 
 def test_no_operation_controls_the_device():

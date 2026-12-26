@@ -240,13 +240,17 @@ class ConsentPurpose(StrEnum):
 class ConsentRecord(ContractModel):
     purpose: ConsentPurpose
     status: Literal["granted", "withdrawn", "not_asked"]
-    policy_version: str = Field(max_length=32, description="Version of the notice the user saw.")
+    policy_version: str = Field(
+        max_length=32, description="Version in force of the notice for this purpose: shown to the user, and granted."
+    )
     changed_at: UtcTimestamp | None
 
 
 class RetentionSettings(ContractModel):
-    records_days: int | None = Field(ge=1, le=3650, description="Delete device records older than this; null keeps.")
-    logs_days: int = Field(ge=1, le=90, description="Operational log retention.")
+    records_days: int | None = Field(
+        ge=1, le=3650, strict=True, description="Delete device records older than this; null keeps."
+    )
+    logs_days: int = Field(ge=1, le=90, strict=True, description="Operational log retention.")
 
 
 class PrivacySummary(ContractModel):

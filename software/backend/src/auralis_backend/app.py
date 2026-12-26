@@ -7,15 +7,16 @@ application not ready first (``/health/ready`` answers 503), then cancels and aw
 
 Served: the health endpoints, the authentication, identity and real-time ticket operations (``api/auth.py``) and
 the device management, discovery and live snapshot operations (``api/devices.py``), the session history and
-annotation operations (``api/sessions.py``) and the session analytics and trends (``api/analytics.py``).
+annotation operations (``api/sessions.py``), the session analytics and trends (``api/analytics.py``) and the consent,
+privacy and retention operations (``api/privacy.py``).
 Every ``/api/`` request is authenticated before routing (``api/security.py``) and every served route is checked
 against the authorisation matrix when the application is built (``verify_routes``). The rest of the planned
 application API is a design-stage contract (``contracts/openapi/planned-v1.json``) and is not mounted.
 
 Start-up order: storage, then authentication (whose persistent state lives in the store), then device management
 (registry, live tracker and, when a transport is injected, the gateway), then the supervised tasks (credential and
-idempotency cleanup, live tracker). Shutdown runs in reverse: tasks, session history, device
-management (running operations drain, the gateway's connections close), authentication, storage.
+idempotency cleanup, live tracker, consent maintenance, retention). Shutdown runs in reverse: tasks, consent changes,
+session history, device management (running operations drain, the gateway's connections close), authentication, storage.
 
 Garbage collection. The application leaves the collector of the interpreter alone, so it can run beside other code
 and other applications. With ``dedicated_process`` it keeps what exists once it has started from full collections until
@@ -32,13 +33,13 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import __version__
-from .analytics.consent import AnalyticsConsent
 from .api.analytics import router as analytics_router
 from .api.auth import router as auth_router
 from .api.devices import router as devices_router
 from .api.errors import install_exception_handlers
 from .api.health import router as health_router
 from .api.middleware import BodySizeLimitMiddleware, RequestContextMiddleware, TrustedHostMiddleware
+from .api.privacy import router as privacy_router
 from .api.security import ApiSecurityMiddleware, verify_routes
 from .api.sessions import router as sessions_router
 from .auth.service import AuthService, ConsoleSink
@@ -63,15 +64,14 @@ def create_app(
     transport: BleTransport | None = None,
     gateway_config: GatewayConfig | None = None,
     gate_limits: GateLimits | None = None,
-    analytics_consent: AnalyticsConsent | None = None,
     dedicated_process: bool = False,
 ) -> FastAPI:
     """``enrolment_console`` receives each one-time enrolment code (``serve`` passes standard output); without it
     no enrolment code can be issued. ``auth`` substitutes the authentication service (tests). ``transport`` is the
     device gateway's BLE transport: ``serve`` passes none (physical collection is not authorised); tests and the
     synthetic demonstration inject a simulated one. A physical transport is refused when the gateway starts.
-    ``analytics_consent`` answers for the local user's consent to analytics: ``serve`` passes none, so the analytics
-    operations refuse; tests, benchmarks and the demonstration inject one for synthetic records.
+    There is no argument and no setting for the user's consent: it is given and withdrawn through the application API
+    only, also for synthetic records.
     ``dedicated_process`` states that the interpreter serves this application only and lets it use the state of the
     garbage collector (``collector.py``)."""
     settings = settings or Settings()
@@ -84,7 +84,6 @@ def create_app(
         transport=transport,
         gateway_config=gateway_config,
         gate_limits=gate_limits,
-        analytics_consent=analytics_consent,
     )
 
     @asynccontextmanager
@@ -101,11 +100,8 @@ def create_app(
         app.state.runtime = runtime
         await runtime.telemetry.start(runtime.key_protector)
         await runtime.start_auth()
-        runtime.supervisor.spawn("auth-cleanup", runtime.auth.run_cleanup())
         runtime.start_devices()
-        if runtime.devices.tracker is not None:
-            runtime.supervisor.spawn("device-live-tracker", runtime.devices.tracker.run())
-            runtime.supervisor.spawn("device-cleanup", runtime.devices.run_cleanup())
+        runtime.start_tasks()
         runtime.refresh_components()
         log_event(_log, OperationalEvent.APP_STARTED, ready=runtime.components.ready())
         try:
@@ -114,6 +110,8 @@ def create_app(
             runtime.shutting_down = True
             log_event(_log, OperationalEvent.APP_STOPPING, running_tasks=len(runtime.supervisor.running))
             unfinished = list(await runtime.supervisor.shutdown(settings.shutdown_timeout_s))
+            # A decision of the user is carried out to its end while the gateway and the writer still run.
+            unfinished += await runtime.privacy.stop(settings.shutdown_timeout_s)
             # Running history and analytics reads and annotation writes end first (new ones are refused), while the
             # store is open.
             unfinished += await runtime.sessions.stop(settings.shutdown_timeout_s)
@@ -153,7 +151,7 @@ def create_app(
     )
     app.state.runtime = runtime
     install_exception_handlers(app)
-    for router in (health_router, auth_router, devices_router, sessions_router, analytics_router):
+    for router in (health_router, auth_router, devices_router, sessions_router, analytics_router, privacy_router):
         app.include_router(router)
     verify_routes(app)  # deny by default: a route outside the authorisation matrix stops the start
 

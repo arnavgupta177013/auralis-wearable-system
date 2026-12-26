@@ -529,7 +529,7 @@ def test_evidence_is_never_merged_across_devices_or_origins(store):
     ing._carry_envelope(b.windows(3))
     other_origin = dataclasses.replace(a.windows(4), gap_origin=DataOrigin.DEVICE_SYNTHETIC)
     ing._carry_envelope(other_origin)
-    keys = {(dev, origin.value): c.records for (dev, origin), c in ing._carry.items()}
+    keys = {(dev.device_pk, origin.value): c.records for (dev, origin), c in ing._carry.items()}
     assert keys == {
         (a.ref.device_pk, "simulated"): 2,
         (b.ref.device_pk, "simulated"): 3,

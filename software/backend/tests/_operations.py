@@ -15,7 +15,6 @@ from urllib.parse import parse_qsl, urlencode
 
 from fastapi.testclient import TestClient
 
-from _analytics import Consent
 from _auth import BROWSER, request_code
 from _devices import KEY, AdvertisingTransport, bearer, enrol, scan
 from _sessions import NOTE, Recorder, history_client, recording
@@ -83,7 +82,7 @@ class World:
         """A request without a query that succeeds, once."""
         policy = SERVED[operation]
         path = PREFIX + policy.path.format(
-            device_id=self.device_id, session_id=self.session_id, client_id=self.other_client
+            device_id=self.device_id, session_id=self.session_id, client_id=self.other_client, purpose="export"
         )
         body: Any = {
             "request_enrolment_code": lambda: {"label": "New browser"},
@@ -92,6 +91,8 @@ class World:
             "register_device": lambda: {"candidate_id": self.candidate},
             "update_device": lambda: {"display_name": "Left wrist"},
             "create_session_annotation": lambda: NOTE,
+            "replace_retention": lambda: {"records_days": 3650, "logs_days": 30},
+            "grant_consent": lambda: {"purpose": "export", "policy_version": "export-1"},
         }.get(operation, lambda: None)()
         headers = dict(BROWSER) if operation in BROWSER_OPERATIONS else bearer(self.session)
         if operation in ("register_device", "revoke_device", "create_session_annotation"):
@@ -131,6 +132,7 @@ class World:
             "discovery": (scan_state.scanning, [x.candidate_id for x in scan_state.candidates]),
             "workers": sorted(r.devices.gateway.workers),
             "counted": (r.devices.counters.snapshot(), r.sessions.counters.snapshot(), r.analytics.counters.snapshot()),
+            "privacy": r.privacy.counters.snapshot(),
         }
 
 
@@ -143,7 +145,7 @@ def world(tmp_path: Path, prepare: Callable[[World], None] | None = None) -> Ite
     transport = AdvertisingTransport()
     transport.add("syn-1")
     transport.add("syn-2")
-    with history_client(tmp_path, transport, analytics_consent=Consent()) as c:
+    with history_client(tmp_path, transport, consents=("local_storage", "analytics")) as c:
         w = World(c, transport, device_id, session_id)
         if prepare is not None:
             prepare(w)

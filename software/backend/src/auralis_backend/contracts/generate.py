@@ -4,12 +4,14 @@ export-contracts``; ``--check`` fails if the committed files differ, which the t
 Output (all JSON, sorted keys, two-space indent, LF):
 
 * ``openapi/implemented-v1.json``  the HTTP surface this release serves (health, authentication, identity,
-  real-time ticket, device management, discovery, live snapshot, session history and annotation operations);
+  real-time ticket, device management, discovery, live snapshot, session history, annotation, session analytics,
+  consent and privacy operations);
 * ``openapi/planned-v1.json``      the planned application API (design stage; never served);
 * ``asyncapi/realtime-v1.json``    the planned WebSocket contract;
 * ``schemas/<Model>.schema.json``  JSON Schema 2020-12 of each canonical domain and API model (serialization form,
   as the frontend receives it);
 * ``catalogue/error-codes.json``   every error code with its HTTP status and whether this release emits it;
+* ``catalogue/consent-notices.json``  the notice in force for each consent purpose, with the version a grant names;
 * ``examples/<area>/<name>.json``  example payloads, with ``examples/index.json`` naming the schema of each.
 """
 
@@ -26,6 +28,7 @@ from ..domain import application as A
 from ..domain.device_status import DeviceStatus
 from ..domain.events import DeviceEvent, UserAnnotation
 from ..domain.identity import DeviceInfo, RegisteredDevice
+from ..domain.notices import NOTICES
 from ..domain.records import (
     AdmittedRecord,
     CommandResponse,
@@ -58,6 +61,7 @@ from .device_models import (
 )
 from .examples import build_examples
 from .planned_api import planned_openapi
+from .privacy_models import ConsentChange
 from .session_models import AnnotationCreate
 
 JSON_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
@@ -87,6 +91,7 @@ SCHEMA_MODELS: tuple[type[BaseModel], ...] = (
     A.SyncState,
     A.Preferences,
     A.ConsentRecord,
+    A.RetentionSettings,
     A.PrivacySummary,
     A.ExportJob,
     A.DeletionRequest,
@@ -109,6 +114,7 @@ SCHEMA_MODELS: tuple[type[BaseModel], ...] = (
     ConnectionAttempt,
     CapabilityView,
     AnnotationCreate,
+    ConsentChange,
 )
 
 #: HTTP status of each error code (application-api-contract.md, "Error codes").
@@ -163,12 +169,15 @@ def implemented_openapi() -> dict[str, Any]:
         "the local identity and real-time tickets (ADR-B11), the supported-feature matrix, device discovery, "
         "registration, management and revocation, connection requests, and per-device health, capabilities, "
         "compatibility and live snapshot, recording sessions with their stored inference, status, event and gap "
-        "records, user annotations, session analytics and trends. Every operation under /api/ requires an access "
+        "records, user annotations, session analytics and trends, the consents of the local user, the privacy summary "
+        "and the retention settings. Every operation under /api/ requires an access "
         "credential (localBearer) unless it is marked otherwise; the public bootstrap and refresh operations require "
         "an allowed Origin and X-Auralis-Request: 1 instead. Device and session operations also check the "
         "credential's device and data-origin access (an inaccessible device or session is answered as unknown). "
-        "Session analytics and trends also need the local user's consent to analytics and answer 403 consent_required"
-        " without it; no operation of this release records that consent. No alert, export or deletion operation is "
+        "Connecting a device and adding an annotation also need the local user's consent to local storage, session "
+        "analytics and trends the consent to analytics; without it they answer 403 consent_required. Consent is given "
+        "and withdrawn for each purpose with the notices of catalogue/consent-notices.json. No export or deletion "
+        "operation and no real-time stream is "
         "served; the rest of the application API is described in planned-v1.json."
     )
     doc.setdefault("components", {})["securitySchemes"] = {
@@ -217,6 +226,19 @@ def error_catalogue() -> dict[str, Any]:
     }
 
 
+def notice_catalogue() -> dict[str, Any]:
+    return {
+        "notices": [
+            {"purpose": n.purpose.value, "policy_version": n.version, "text": n.text} for n in NOTICES.values()
+        ],
+        "status": "technical draft; the wording is not approved by the project owner, a legal adviser or an ethics "
+        "committee, and is neither research-participant consent nor study approval",
+        "use": "show the text of a purpose, then send its policy_version with grant_consent; the version in force is "
+        "also ConsentRecord.policy_version of list_consents: when it differs from the one bundled here, the texts are "
+        "out of date and must not be shown",
+    }
+
+
 def _example_schema(name: str, model: BaseModel) -> str:
     if name.startswith("realtime/"):
         return f"asyncapi/realtime-v1.json#/components/schemas/{type(model).__name__}"
@@ -232,6 +254,7 @@ def documents() -> dict[str, str]:
         "openapi/planned-v1.json": _dump(planned_openapi()),
         "asyncapi/realtime-v1.json": _dump(RT.asyncapi_document(realtime_schemas())),
         "catalogue/error-codes.json": _dump(error_catalogue()),
+        "catalogue/consent-notices.json": _dump(notice_catalogue()),
     }
     for m in SCHEMA_MODELS:
         out[f"schemas/{m.__name__}.schema.json"] = _dump(model_schema(m))

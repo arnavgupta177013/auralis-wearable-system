@@ -1,8 +1,8 @@
 """Session analytics and trend operations (application-api-contract.md section 1.4).
 
 Bearer operations of the authorisation matrix, like the session operations (``api/sessions.py``). Both need the local
-user's consent to analytics (``analytics/consent.py``) and answer 403 ``consent_required`` without it. This release
-records no consent, so an application as it is served refuses both.
+user's consent to analytics (``analytics/consent.py``) and answer 403 ``consent_required`` without it, also when it was
+withdrawn while the answer was computed.
 """
 
 from __future__ import annotations
@@ -13,13 +13,13 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 
 from ..analytics.rules import MAX_BUCKETS, MAX_EPISODES, Bucket, bucket_count
-from ..analytics.service import AnalyticsService, ConsentRequiredError, EpisodeLimitError, TrendQuery
+from ..analytics.service import AnalyticsService, EpisodeLimitError, TrendQuery
 from ..auth.policy import Principal
 from ..contracts.api_models import ErrorCode, ErrorResponse
 from ..contracts.session_models import SubmittedTimestamp
 from ..domain.application import SessionAnalytics, TrendBucket
 from ..domain.common import DataOrigin
-from ..sessions.service import SessionHistoryError
+from ..sessions.service import ConsentRequiredError, SessionHistoryError
 from .devices import DEVICE_ID_PATTERN
 from .errors import ApiError
 from .security import PREFIX, KnownParameters, authorized, openapi_extra

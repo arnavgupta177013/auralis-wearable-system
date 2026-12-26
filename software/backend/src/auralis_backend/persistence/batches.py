@@ -25,6 +25,9 @@ class DeviceRef:
     device_pk: int
     device_id: str
     transport_kind: TransportKind
+    #: The revision of the consent to local storage under which this reference was taken from the store, and so of
+    #: everything recorded through it. None: no consent, nothing of the device may be stored.
+    storage_grant: int | None = None
 
 
 @dataclass(frozen=True)

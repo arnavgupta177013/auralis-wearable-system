@@ -2,15 +2,16 @@
 
 | item | value |
 |---|---|
-| served now | `GET /health/live`, `GET /health/ready`, since 20 Dec 2026 the eight authentication operations of section 1.1, since 21 Dec 2026 the thirteen device management and live telemetry operations of section 1.2, since 23 Dec 2026 the eight session history and annotation operations of section 1.3 and since 24 Dec 2026 the two analytics operations of section 1.4 (refused without consent, which this release cannot record): `software/backend/contracts/openapi/implemented-v1.json` (31 operations on 28 `/api/v1` paths, plus the 2 health paths) |
-| planned | 19 operations on 17 paths (21 on 19 before the analytics operations were served; 29 on 26 before the session operations were served; 42 on 37 before the device operations were served; 44 on 39 before `get_local_identity` and `create_realtime_ticket`): `software/backend/contracts/openapi/planned-v1.json` (every operation has `x-implementation-status: planned`, `x-milestone`, `x-required-scope`, `x-idempotent`) |
+| served now | `GET /health/live`, `GET /health/ready`, since 20 Dec 2026 the eight authentication operations of section 1.1, since 21 Dec 2026 the thirteen device management and live telemetry operations of section 1.2, since 23 Dec 2026 the eight session history and annotation operations of section 1.3 since 24 Dec 2026 the two analytics operations of section 1.4 and since 25 Dec 2026 the five consent, privacy and retention operations of section 1.5: `software/backend/contracts/openapi/implemented-v1.json` (36 operations on 32 `/api/v1` paths, plus the 2 health paths) |
+| planned | 14 operations on 13 paths (19 on 17 before the consent, privacy and retention operations were served; 21 on 19 before the analytics operations were served; 29 on 26 before the session operations were served; 42 on 37 before the device operations were served; 44 on 39 before `get_local_identity` and `create_realtime_ticket`): `software/backend/contracts/openapi/planned-v1.json` (every operation has `x-implementation-status: planned`, `x-milestone`, `x-required-scope`, `x-idempotent`) |
 | source of truth | the Pydantic models (`auralis_backend.domain`, `contracts/device_models.py`, `contracts/session_models.py`, `contracts/planned_api.py`) and the served routes (`api/`); files regenerated with `python -m auralis_backend export-contracts` and checked with `--check` |
 | errors | `contracts/catalogue/error-codes.json` (code, HTTP status, retryable, whether this release emits it) |
 | examples | `contracts/examples/rest/` (synthetic; each validates against its schema in `tests/test_contracts.py`) |
 
 **No planned operation is served.** The served application exposes the two health paths, the authentication
-operations of section 1.1, the device operations of section 1.2, the session operations of section 1.3 and the analytics
-operations of section 1.4 (50 operations in all: 31 served, 19 planned). Every other `/api/v1/...` path needs a bearer access credential before anything else:
+operations of section 1.1, the device operations of section 1.2, the session operations of section 1.3, the analytics
+operations of section 1.4 and the consent, privacy and retention operations of section 1.5 (50 operations in all: 36
+served, 14 planned). Every other `/api/v1/...` path needs a bearer access credential before anything else:
 without one it answers 401 `unauthenticated` (also for planned and unknown paths, so an anonymous caller learns
 nothing about which paths exist); with a valid one, a planned or unknown path answers 404 `not_found`. The tests check
 both. Planned operations may change until they are first implemented. The frontend may generate types from the planned document but must treat
@@ -82,7 +83,7 @@ storage disabled, `retryable: false`; or temporarily unavailable, `Retry-After: 
 | GET | /devices/{device_id} | get_device | read | - | 200 `RegisteredDevice` | 404 `device_not_found` |
 | PATCH | /devices/{device_id} | update_device | write | `DeviceUpdate` (`display_name`, null clears) | 200 `RegisteredDevice` | 404 `device_not_found` |
 | POST | /devices/{device_id}/revocation | revoke_device | admin | optional `Idempotency-Key` | 200 `RegisteredDevice` (repeats keep the first revocation) | 404 `device_not_found`, 422 `idempotency_key_reused` |
-| POST | /devices/{device_id}/connection-attempts | request_connection | write | - (not idempotent) | 202 `ConnectionAttempt` (`accepted`, `state`, `reason`: `busy`, `reconnect_scheduled`, `cooldown`) | 404 `device_not_found`, 409 `device_revoked`, 409 `conflict` (no transport; gateway device limit; reauthorisation required after a restore) |
+| POST | /devices/{device_id}/connection-attempts | request_connection | write | - (not idempotent) | 202 `ConnectionAttempt` (`accepted`, `state`, `reason`: `busy`, `reconnect_scheduled`, `cooldown`) | 404 `device_not_found`, 409 `device_revoked`, 409 `conflict` (no transport; gateway device limit; reauthorisation required after a restore), 403 `consent_required` (no consent to local storage, since 25 Dec 2026) |
 | GET | /devices/{device_id}/status | get_device_health | read | - | 200 `DeviceHealth` | 404 `device_not_found` |
 | GET | /devices/{device_id}/capabilities | get_device_capabilities | read | - | 200 `CapabilityView` (empty and `assessed_at: null` before an assessment) | 404 `device_not_found` |
 | GET | /devices/{device_id}/compatibility | get_device_compatibility | read | - | 200 `CompatibilityReport` | 404 `device_not_found`; 404 `not_found` (never assessed) |
@@ -246,7 +247,7 @@ full, `retryable: false`; temporarily unavailable, `Retry-After: 5`).
 | GET | /sessions/{session_id}/events | list_session_events | read | `kind`, `cursor`, `limit` (default 200) | 200 `Page[DeviceEventRecord]` | 404, 400, 410 |
 | GET | /sessions/{session_id}/gaps | list_session_gaps | read | `cursor`, `limit` (default 200) | 200 `Page[DataGap]` | 404, 400, 410 |
 | GET | /sessions/{session_id}/annotations | list_session_annotations | read | `cursor`, `limit` (default 200) | 200 `Page[UserAnnotation]` | 404, 400, 410 |
-| POST | /sessions/{session_id}/annotations | create_session_annotation | write | optional `Idempotency-Key`; body `AnnotationCreate` | 201 `UserAnnotation` + `Location` (the session's annotation list) | 404, 409 `annotation_session_limit_reached`, 409 `annotation_storage_limit_reached`, 422 `idempotency_key_reused` |
+| POST | /sessions/{session_id}/annotations | create_session_annotation | write | optional `Idempotency-Key`; body `AnnotationCreate` | 201 `UserAnnotation` + `Location` (the session's annotation list) | 404, 409 `annotation_session_limit_reached`, 409 `annotation_storage_limit_reached`, 422 `idempotency_key_reused`, 403 `consent_required` (no consent to local storage, since 25 Dec 2026; a replay of a stored annotation is still answered) |
 
 **Session.** One boot of one device, as the gateway observed it. Reconnections within a boot stay in the session; two
 devices never share one. `session_id` is stable across gateway restarts and restores. A session has no recorded end:
@@ -337,10 +338,11 @@ again, no answer is stored, and each describes one committed state of the store.
 hour of a session beside the records, for the trends; it belongs to the session and is deleted with it.
 
 **Consent.** Both need the local user's consent to analytics and answer 403 `consent_required` without it. A credential, a
-scope or a missing record is not consent. **No operation of this release records consent, so a release that is started
-with `serve` refuses both operations always.** They become usable when the planned consent operations are served. The
+scope or a missing record is not consent. Since 25 Dec 2026 the consent is the one the user gave with `grant_consent`
+(section 1.5); until then the operations refused always. The
 order of the decisions is: credential, scope, rate limit, query, consent, store, access to the session or device. The
-consent is asked again before the result is returned. A refusal for consent is therefore the same for a stored, an
+consent is asked again before the result is returned, and it must be the same grant: one that was withdrawn and given
+again meanwhile does not count for a request that began before. A refusal for consent is therefore the same for a stored, an
 unknown and an inaccessible session. When the consent cannot be established because its source fails, the answer is 503
 with `Retry-After`.
 
@@ -424,6 +426,120 @@ assumption. A window that arrives late counts in the bucket of its arrival.
 
 The frontend procedure is in [frontend-analytics-integration.md](frontend-analytics-integration.md).
 
+### 1.5 Consent, privacy summary and retention (25 Dec 2026)
+
+| method | path | operationId | access, scope | request | success | errors |
+|---|---|---|---|---|---|---|
+| GET | /consents | list_consents | bearer, `read` | - | 200 array of `ConsentRecord` | 401, 403, 422, 429, 503 |
+| POST | /consents | grant_consent | bearer, `write` | `ConsentChange` | 201 `ConsentRecord`; `Location` is `/api/v1/consents` | the same |
+| POST | /consents/{purpose}/withdrawal | withdraw_consent | bearer, `write` | - | 200 `ConsentRecord` | the same |
+| GET | /privacy | get_privacy_summary | bearer, `read` | - | 200 `PrivacySummary` | the same |
+| PUT | /privacy/retention | replace_retention | bearer, `admin` | `RetentionSettings` | 200 `RetentionSettings` | the same |
+
+Paths, scopes, models and success codes are those of the planned contract. None has a query parameter or takes an
+`Idempotency-Key`: a decision is a state, and repeating it changes nothing.
+
+**Whose consent.** That of the one local user of the gateway, for all devices and origins: not of a client, a
+credential, a process or a device. Enrolling, renewing, revoking or restarting changes none. The client that sends the
+decision is named in the log only.
+
+**States and transitions**, for each purpose on its own (`local_storage`, `analytics`, `export`):
+
+| from | event | to | recorded |
+|---|---|---|---|
+| no record | - | `not_asked`, `changed_at` null | - |
+| any | `grant_consent` with the version in force | `granted` | time and audit entry, unless this grant is in force already |
+| any | `grant_consent` with any other version | unchanged; 422, `issue` `unsupported_policy_version` | - |
+| any | `withdraw_consent` | `withdrawn` | time and audit entry, unless it is withdrawn already; also before any grant |
+| `granted` | the version in force changed (at the start of a new release) | `not_asked` with a time | audit entry `ended_by_new_notice` |
+| `granted` | a backup is restored, or the credential anchor shows that the database was exchanged | `not_asked` with a time | audit entry `ended_by_restore` |
+| `granted` | at a start, the file that keeps withdrawals beside the database cannot be relied on | `not_asked` with a time; `withdrawn` if a file of the first format names the purpose | audit entry `ended_by_restore`, storage event `withdrawals_unreadable` |
+| `withdrawn`, `not_asked` | the same events | unchanged | - |
+| any | restart, credential renewal, enrolment, logout or revocation of a client | unchanged | - |
+
+Only `granted` permits. A grant takes effect when it is committed, for work that begins afterwards. A withdrawal takes
+effect when its turn comes, normally at once: from then on, before it is written, nothing more is permitted, and after
+the answer `200` nothing more is recorded or returned under it. An operation is admitted under the grant in force when
+it begins. One that waits (for a lookup, a lock, a device or the writer) while the user withdraws is refused, also if the
+user agrees again before it goes on; one that began without a grant is not carried by a later one. The repetition of an
+annotation that is stored already, with the same `Idempotency-Key`, is answered without a consent while its session exists.
+
+**Policy version.** Each purpose has one notice in force, a constant of the release (`domain/notices.py`), published with
+its text in `contracts/catalogue/consent-notices.json`. `ConsentRecord.policy_version` is always the version **in
+force**, also for `not_asked` and `withdrawn`: it says which notice to show and to name. Missing, empty, unknown, older and
+newer versions are refused alike. The wording is a technical draft that the project owner has to approve. Consent
+in this application is neither the approval of a study by an ethics committee nor the consent of a research participant.
+
+**What needs which consent.**
+
+| purpose | needed for | not needed for |
+|---|---|---|
+| `local_storage` | connecting a device, everything ingestion stores (sessions, records, gaps, connections, hourly counts, change feed), new annotations | registration, names and revocation of devices, credentials, idempotency records, consents, settings, audits, closing what is open, deletion; reading what is stored |
+| `analytics` | `get_session_analytics`, `get_trends` | storing records and counting them by the hour, which belongs to storage |
+| `export` | nothing yet: the export operations are planned. The decision is stored and the check exists | |
+
+A withdrawal of `local_storage` closes every connection and deletes nothing. Records that wait in the queue behind it are
+not stored. A withdrawal does not make stored history unreadable.
+
+**Privacy summary.** Counted in one committed state of the store, consents and retention included. If a consent changes
+while the summary is read, it is read again; it never shows a consent as granted that the user is withdrawing or that
+cannot be established (503 instead). Only `storage_bytes` is not part of that state: it is measured when the answer is made.
+
+| field | meaning |
+|---|---|
+| `devices` | registrations, revoked and restored ones included |
+| `sessions` | recording sessions of every origin that retention has not deleted |
+| `records` | stored device records of those sessions, conflicting re-deliveries included; not gaps, annotations, consents, credentials or audits |
+| `oldest_record_at` | receipt of the first record of the oldest of them; null without one |
+| `storage_bytes` | the database with its write-ahead log and shared-memory files, as allocated; not backups, keys or displaced databases. It does not shrink after a deletion |
+| `encryption_at_rest` | `application_encrypted` only if the open store proved its cipher and the file does not begin like an unencrypted one; otherwise `none` |
+| `retention`, `consents` | as stored |
+
+A principal limited to some devices or origins gets the counts of those, and for `storage_bytes` 2 500 bytes for each of
+its records: the size of the database would disclose the others.
+
+**Retention.** `records_days` is an integer from 1 to 3650 or null (keep, the default); `logs_days` from 1 to 90
+(default 14). A number as text, a fraction, a Boolean, zero and an additional field are refused. The answer means that the
+setting is stored; the scheduled job applies `records_days` ([backend-architecture.md](backend-architecture.md) section
+6.6). `logs_days` is **stored only**: this backend writes logs to standard error and manages no log file.
+
+**Limited principals.** A principal that may see only some devices or origins gets 403 `forbidden` for a grant and for
+retention, because both are decisions for the whole gateway. It may withdraw.
+
+**Failures.** 503 `service_unavailable`: the store is disabled (`retryable: false`), not available, or the change could not
+be stored.
+
+**A grant that is not answered with 201.** A `503` or a missing answer to a grant does not say whether the consent is in force:
+
+| what happened | the stored decision | processing | `message` |
+|---|---|---|---|
+| refused before the operation | unchanged | unchanged | of the refusal |
+| the transaction failed, and the row was read back | unchanged | unchanged | "The consent was not stored" |
+| the transaction may have been committed, and the row could not be read | **unchanged or `granted`** | none until the row was read, by the next operation on consents or within a minute; then as stored | "It is not known whether the consent was stored" |
+| it was stored, and the answer was lost | `granted` | permitted | - |
+
+**A withdrawal that is not answered with 200.** A `503` or a missing answer does not say whether the withdrawal began:
+
+| what happened | processing | the stored decision | after a restart |
+|---|---|---|---|
+| refused before the operation: 32 requests in progress, authentication unavailable, store unavailable | **goes on** as before | unchanged | unchanged |
+| it began, and could not be stored; a file beside the database names it | stopped | written again before the next operation on consents, every minute and at the stop; until then `list_consents` answers 503 | withdrawn |
+| it began, and neither the database nor that file could be written | stopped while the process runs | as above | **the older grant is in force again**, unless it was stored before the end |
+| it was stored, and the answer was lost | stopped | `withdrawn` | withdrawn |
+
+The error code is the same for all of them. The `message` tells the second from the third, for people, and
+`/health/ready` reports `privacy_management` with the state `withdrawal_pending` or `withdrawal_unprotected`.
+
+**Reconciliation.** A client concludes nothing from a `503`, a `500` or a missing answer to either operation. It reads
+`list_consents` and shows what that says: `granted`, `withdrawn` and `not_asked` are three different answers, and without
+one the state is unknown. It does **not** send the decision again by itself. `changed_at` is the time of a decision and not
+its identity: different grants can carry the same time, and the record publishes no revision. Another client may also decide
+between the reading and a repetition. So if the list does not confirm what was sent, the user is asked, and a new decision
+is a new request. `retryable: true` means that a request can succeed later; it is no permission to repeat a decision. The
+gateway itself repeats only a withdrawal that failed after it began, and always before it carries out any later decision.
+
+The frontend procedure is in [frontend-privacy-consent-integration.md](frontend-privacy-consent-integration.md).
+
 ## 2. Conventions (planned operations)
 
 | topic | rule |
@@ -440,7 +556,7 @@ The frontend procedure is in [frontend-analytics-integration.md](frontend-analyt
 | concurrency | `PUT /preferences` requires `If-Match` with the current `revision`; a missing header is 422 `request_validation_failed`, a stale revision 412 `precondition_failed` |
 | rate limits | per client, token bucket: 20 req/s burst 40 for reads; 2 req/s burst 4 for writes; 1 running export; 10 tickets/min (burst 10). Bootstrap, shared by all callers: 3 enrolment codes/min, 10 enrolments/min (burst 5), 30 refreshes/min (burst 10). Failed authentications with a presented credential: 1/s, burst 30. Exceeding a limit returns 429 `rate_limited` with `Retry-After` (provisional values; implemented 20 Dec 2026). Buckets refill: there is no lockout |
 | authentication | `Authorization: Bearer <token>` (`localBearer` scheme, ADR-B11), scopes `read`, `write`, `export`, `admin` per operation (`x-required-scope`); 401 `unauthenticated` with `WWW-Authenticate: Bearer realm="auralis"`, 403 `forbidden`; 503 `service_unavailable` with `Retry-After` while authentication is unavailable (implemented 20 Dec 2026, section 1.1) |
-| consent | operations that need a consent purpose (analytics, export) return 403 `consent_required` unless it is granted; no record is no consent. Applied by the analytics operations (section 1.4) |
+| consent | operations that need a consent purpose return 403 `consent_required` unless it is granted; no record is no consent. Applied by the analytics operations (section 1.4) and, for local storage, by `request_connection` and `create_session_annotation` (section 1.5); planned for the export operations |
 | correlation | every response carries `X-Request-ID`. A harmless client value is reused; otherwise one is generated. Error bodies repeat it as `correlation_id` |
 | caching | `Cache-Control: no-store` on every response |
 | sensitive data | no physiological value in URLs or query strings; responses never echo request bodies in errors; logs contain route templates only |
@@ -454,7 +570,8 @@ Every non-2xx response, including errors raised before routing, has this body:
 ```
 
 `code` is from a closed enumeration (`ErrorCode`). `message` is for people and must not be parsed. `retryable`
-tells the client whether retrying the same request can succeed.
+tells the client whether retrying the same request can succeed; it is no permission to repeat a decision about a consent
+(section 1.5).
 
 | code | HTTP | retryable | emitted now |
 |---|---|---|---|
@@ -491,7 +608,7 @@ tells the client whether retrying the same request can succeed.
 
 ### 2.2 Query parameters
 
-Every served operation accepts exactly the query parameters its contract lists. Eight of the 31 have any:
+Every served operation accepts exactly the query parameters its contract lists. Eight of the 36 have any:
 
 | operation | parameters |
 |---|---|
@@ -500,7 +617,7 @@ Every served operation accepts exactly the query parameters its contract lists. 
 | `list_session_inferences` | `state`, `cursor`, `limit` |
 | `list_session_events` | `kind`, `cursor`, `limit` |
 | `get_trends` | `device_id`, `from`, `to`, `bucket`, `origin` |
-| the other 23 | none |
+| the other 28 | none |
 
 - A parameter that is not listed, or a listed one given more than once (with the same value too), answers 422
   `request_validation_failed` and nothing happens. Names are case-sensitive; an encoded name is the name it decodes to;
@@ -511,7 +628,7 @@ Every served operation accepts exactly the query parameters its contract lists. 
 - The query is decided after everything that decides whether the caller may use the operation, and before everything the
   operation does:
 
-| order | bearer operations (27) | the four operations without a bearer credential |
+| order | bearer operations (32) | the four operations without a bearer credential |
 |---|---|---|
 | 1 | requests in progress (503), credential (401, 429, 503) | requests in progress (503) |
 | 2 | body that is not JSON (422 `json_invalid`) | body that is not JSON (422 `json_invalid`) |
@@ -557,7 +674,8 @@ classified as state commands that the gateway never uses.
 
 The planned operations follow. `get_local_identity` and `create_realtime_ticket` were in this table until they were
 served (section 1.1), and so were the thirteen device and live-snapshot operations (section 1.2), the eight session operations
-(section 1.3) and the two analytics operations (section 1.4). Every operation also declares the common errors 400, 401, 403, 413, 422, 429, 500 and 503. *Specific errors* lists the
+(section 1.3), the two analytics operations (section 1.4) and the five consent, privacy and retention operations (section
+1.5). Every operation also declares the common errors 400, 401, 403, 413, 422, 429, 500 and 503. *Specific errors* lists the
 additional ones.
 
 | tag | method | path (under `/api/v1`) | operationId | request | query / headers | success | specific errors | scope | milestone | idempotent |
@@ -566,16 +684,11 @@ additional ones.
 | notifications | POST | /notifications/{notification_id}/acknowledgement | acknowledge_notification | - | - | 200 AppNotification | 404 | write | application | yes |
 | preferences | GET | /preferences | get_preferences | - | - | 200 Preferences | - | read | application | yes |
 | preferences | PUT | /preferences | replace_preferences | Preferences | If-Match | 200 Preferences | 412 | write | application | yes |
-| privacy | GET | /consents | list_consents | - | - | 200 list[ConsentRecord] | - | read | security | yes |
-| privacy | POST | /consents | grant_consent | ConsentChange | - | 201 ConsentRecord | - | write | security | yes |
-| privacy | POST | /consents/{purpose}/withdrawal | withdraw_consent | - | - | 200 ConsentRecord | - | write | security | yes |
 | privacy | POST | /deletion-requests | create_deletion_request | DeletionCreate | Idempotency-Key | 202 DeletionRequest | 409 | admin | security | yes |
 | privacy | GET | /deletion-requests/{deletion_id} | get_deletion_request | - | - | 200 DeletionRequest | 404 | admin | security | yes |
 | privacy | POST | /exports | create_export | ExportCreate | Idempotency-Key | 202 ExportJob | 409 | export | security | yes |
 | privacy | GET | /exports/{export_id} | get_export | - | - | 200 ExportJob | 404 | export | security | yes |
 | privacy | GET | /exports/{export_id}/content | download_export | - | - | 200 file | 404,409,410 | export | security | yes |
-| privacy | GET | /privacy | get_privacy_summary | - | - | 200 PrivacySummary | - | read | security | yes |
-| privacy | PUT | /privacy/retention | replace_retention | RetentionSettings | - | 200 RetentionSettings | - | admin | security | yes |
 | simulator | POST | /simulator/runs | start_simulator_run | SimulatorRunCreate | - | 201 SimulatorRun | - | write | simulator | no |
 | simulator | POST | /simulator/runs/{run_id}/stop | stop_simulator_run | - | - | 200 SimulatorRun | 404 | write | simulator | yes |
 | simulator | GET | /simulator/scenarios | list_simulator_scenarios | - | - | 200 list[SimulatorScenario] | - | read | simulator | yes |
@@ -588,16 +701,11 @@ What each operation does:
 - `acknowledge_notification`: Mark a notification as seen (does not affect the wearable's alert).
 - `get_preferences`: Display and application-notification preferences (ETag = revision).
 - `replace_preferences`: Replace preferences; 412 precondition_failed if the revision changed since it was read.
-- `list_consents`: Consent status per purpose.
-- `grant_consent`: Grant consent for a purpose.
-- `withdraw_consent`: Withdraw consent; processing for the purpose stops immediately.
 - `create_deletion_request`: Delete a device's, a session's or all personal data from gateway storage.
 - `get_deletion_request`: Deletion progress.
 - `create_export`: Request an export of personal data (asynchronous).
 - `get_export`: Export job state and digest.
 - `download_export`: Download a ready export (application/x-ndjson or text/csv); 409 export_not_ready, 410 export_expired.
-- `get_privacy_summary`: What the gateway holds, retention, encryption-at-rest status and consents.
-- `replace_retention`: Change retention periods (applied by the retention job).
 - `start_simulator_run`: Start a simulated device running a scenario; its records are labelled simulated.
 - `stop_simulator_run`: Stop a simulator run.
 - `list_simulator_scenarios`: Deterministic simulator scenarios (simulator profile only).
@@ -610,7 +718,7 @@ What each operation does:
 |---|---|---|
 | read one | 200 | 404 (`device_not_found`, `session_not_found`), 401, 403 |
 | read list | 200 (empty `items` is a valid result, not an error) | 400 `cursor_invalid`, 410 `cursor_expired` |
-| create (registration, annotation, consent, export, deletion) | 201 with `Location`, or 202 for jobs (export, deletion) | 409, 422, 403 `consent_required` |
+| create (registration, annotation, consent, export, deletion) | 201 with `Location`, or 202 for jobs (export, deletion) | 409, 422, 403 `consent_required` (annotation, export) |
 | action (`connection-attempts`, `revocation`, `withdrawal`, `acknowledgement`, simulator `stop`) | 202 accepted / 200 | 409 `device_incompatible`, `device_revoked` |
 | replace (`PUT`) | 200 | 412 `precondition_failed` (stale `If-Match`), 422 when `If-Match` is missing |
 | content download | 200 `application/x-ndjson` or `text/csv` | 409 `export_not_ready` (retryable), 410 `export_expired` |

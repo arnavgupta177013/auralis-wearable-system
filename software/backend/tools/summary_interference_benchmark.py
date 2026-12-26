@@ -7,10 +7,10 @@
 session gate and the store's writer, a session of a day and two fragmented ones: 20,000 single positive windows, none
 beside another, which is the most a summary may hold, and 20,001.
 
-The run is the real application, served by uvicorn on a loopback socket with the production rate limits and a
-synthetic consent. Four synthetic devices, as many as the gateway manages, stream in real time. Ordinary requests
-(live values, device health, history, identity, credential renewal, trends) arrive at ten per second whatever the
-answers take. The scenarios follow each other in one process, a minute each, and differ only in the summaries asked
+The run is the real application, served by uvicorn on a loopback socket with the production rate limits and the
+consent of a synthetic user. Four synthetic devices, as many as the gateway manages, stream in real time. Ordinary
+requests (live values, device health, history, identity, credential renewal, trends) arrive at ten per second whatever
+the answers take. The scenarios follow each other in one process, a minute each, and differ only in the summaries asked
 for beside them:
 
 * ``normal`` and ``normal again``: none;
@@ -54,12 +54,13 @@ TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS.parent / "tests"))  # the synthetic recordings are test support, not part of the package
 
-from _analytics import Consent, play  # noqa: E402
+from _analytics import play  # noqa: E402
 from _devices import AdvertisingTransport  # noqa: E402
 from _sessions import Recorder  # noqa: E402
 from auralis_backend.analytics import service as analytics_module  # noqa: E402
 from auralis_backend.auth.credentials import Scope  # noqa: E402
 from auralis_backend.auth.policy import LOCAL_OPERATOR_ACCESS, Principal  # noqa: E402
+from auralis_backend.domain.application import ConsentPurpose  # noqa: E402
 from auralis_backend.persistence.store import StorageConfig, TelemetryStore, new_id  # noqa: E402
 from auralis_backend.security.keys import DpapiProtector  # noqa: E402
 from device_api_benchmark import (  # noqa: E402
@@ -139,6 +140,7 @@ def prepare(one_boot: Path, data: Path) -> None:
     shutil.copytree(one_boot / "store", data / "store")
     store = TelemetryStore(StorageConfig(data / "store"), DpapiProtector(entropy=ENTROPY))
     store.open()
+    store.change_consent(ConsentPurpose.LOCAL_STORAGE, "granted")  # the synthetic user's
 
     def write(batch: Any) -> Any:
         """The recordings number their batches from one in every process, and the month already has those numbers."""
@@ -362,7 +364,7 @@ async def measured(root: Path, data: dict[str, Any], seconds: float) -> dict[str
     transport = AdvertisingTransport()
     wearables(transport, DEVICES)
     async with (
-        application(root, transport, limits=DEVICE_LIMITS, analytics_consent=Consent()) as b,
+        application(root, transport, limits=DEVICE_LIMITS, consents=("local_storage", "analytics")) as b,
         loopback(b) as server,
     ):
         url = b.client.base_url
@@ -389,7 +391,7 @@ async def measured(root: Path, data: dict[str, Any], seconds: float) -> dict[str
 async def stop_while_running(root: Path, data: dict[str, Any]) -> dict[str, Any]:
     transport = AdvertisingTransport()
     wearables(transport, DEVICES, start=DEVICES)
-    async with application(root, transport, analytics_consent=Consent()) as b:
+    async with application(root, transport, consents=("local_storage", "analytics")) as b:
         await b.enrol(["read", "write", "admin"])
         await register_all(b, DEVICES, key_prefix="stop-registration")
         await wait_for(lambda: len(streaming(b)) >= DEVICES, timeout=60)
@@ -499,7 +501,7 @@ def main(argv: list[str] | None = None) -> int:
     judged = verdicts(run)
     report = {
         "evidence": EVIDENCE_LABEL,
-        "consent": "synthetic, injected in code",
+        "consent": "of a synthetic user, given through the application",
         "started_at": started,
         "summaries_at_once": getattr(analytics_module, "MAX_SUMMARIES", "not limited"),
         "environment": environment(),

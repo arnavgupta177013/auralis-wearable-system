@@ -28,6 +28,12 @@
   built once, at its first attempt, and re-sent unchanged with the same batch id until it commits, so repeated
   recovery attempts neither grow memory nor can store a loss twice (a commit whose result was lost is found by
   its batch marker). Loss accounted meanwhile is carried for the next recovery batch.
+* **Consent.** An envelope is stored only while the consent to local storage it was recorded under is in force
+  (``DeviceRef.storage_grant``). One that is not permitted any more is refused before it reaches the writer, and the
+  transaction of each batch decides again (``TelemetryStore.write_batch``), so the place of a withdrawal in the writer's
+  queue is the boundary: what was written before it stays, nothing is written after it. A refusal is not a storage
+  failure and not a loss: it is counted, the envelope's future fails, and nothing of it is retried or carried. What was
+  carried for a consent that has ended is dropped and counted too, also when the user has consented again since.
 * **Bounded shutdown.** ``stop(timeout_s=...)`` returns within its deadline, whatever the queue, the producers or
   the writer are doing (see ``stop``).
 """
@@ -49,12 +55,13 @@ from typing import Any, Final, TypeVar, cast
 from sqlalchemy.exc import DBAPIError, OperationalError
 
 from ..ble.gate import BootSnapshot
+from ..domain.application import ConsentPurpose
 from ..domain.common import DataOrigin
 from ..domain.identity import DeviceInfo
 from ..domain.sessions import DataGap, GapKind
 from ..observability import OperationalEvent, log_event
 from ..persistence.batches import BatchOutcome, ConnectionEvent, DeviceRef, IngestEnvelope, WriteBatch
-from ..persistence.store import CapacityExceededError, StorageError, TelemetryStore, new_id
+from ..persistence.store import CapacityExceededError, StorageConsentError, StorageError, TelemetryStore, new_id
 from .bus import CommittedRecordBus
 from .metrics import Counters, LatencyWindow
 
@@ -82,6 +89,8 @@ COUNTER_NAMES: Final = (
     "recovery_attempts",
     "recoveries",
     "loss_attribution_reduced",
+    "records_refused",
+    "evidence_refused",
 )
 
 #: Carried-forward items (gaps and connection events) kept per device and origin while storage refuses writes.
@@ -98,6 +107,10 @@ class IngestionStoppedError(RuntimeError):
 
 class IngestionLossError(RuntimeError):
     """The envelope's records could not be stored; the loss is counted and recorded as a gap."""
+
+
+class RecordingRefusedError(RuntimeError):
+    """The envelope was recorded without the consent to local storage that is in force; nothing of it is stored."""
 
 
 @dataclass(frozen=True)
@@ -234,12 +247,14 @@ class IngestionService:
         self._stopping = False
         #: The consumer has ended: anything queued from now on is failed, never left waiting.
         self._closed = False
-        self._carry: dict[tuple[int, DataOrigin], _Carry] = {}
+        self._carry: dict[tuple[DeviceRef, DataOrigin], _Carry] = {}
         self._frozen: WriteBatch | None = None
         self._frozen_loss = 0
         self._next_attempt = 0.0
         self._failing = False
         self._writing = False
+        #: The consent whose refusal was logged last: one line for each withdrawal, not for each batch.
+        self._refusal_logged: int | None = 0
 
     # ---------------------------------------------------------------------------------- lifecycle
     @property
@@ -467,7 +482,19 @@ class IngestionService:
             size += nxt.env.size
         return False
 
+    def _permitted(self, device: DeviceRef) -> bool:
+        return self.store.consent.permits(ConsentPurpose.LOCAL_STORAGE, device.storage_grant)
+
     async def _commit(self, items: list[_Item]) -> None:
+        permitted: list[_Item] = []
+        refused: list[_Item] = []
+        for item in items:
+            (permitted if self._permitted(item.env.device) else refused).append(item)
+        if refused:
+            self._refuse(refused)
+        if not permitted:
+            return
+        items = permitted
         if self._failing and self._mono() < self._next_attempt:
             # No write was attempted: the recovery attempt stays where the last failed write scheduled it (traffic
             # arriving more often than the recovery interval must not postpone it indefinitely).
@@ -483,6 +510,9 @@ class IngestionService:
         if outcome is not None:
             self._committed(items, outcome)
             return
+        if isinstance(error, StorageConsentError):
+            self._refuse(items)
+            return
         if not _retryable(error) and len(items) > 1:
             self.counters.add("batches_split")
             for item in items:
@@ -496,12 +526,19 @@ class IngestionService:
         Returns the error that keeps storage unavailable, or None."""
         while self._frozen is not None or self._carry:
             if self._frozen is None:
+                self._drop_refused_carry()
+                if not self._carry:
+                    return None
                 self._freeze()
             frozen = cast("WriteBatch", self._frozen)
             outcome, error = await self._write_with_retry(frozen, retries=not self._failing)
             if outcome is not None:
                 self._frozen, self._frozen_loss = None, 0
                 self._committed([], outcome)
+                continue
+            if isinstance(error, StorageConsentError):
+                self.counters.add("evidence_refused", len(frozen.envelopes))
+                self._frozen, self._frozen_loss = None, 0
                 continue
             if _retryable(error) or isinstance(error, CapacityExceededError):
                 return error
@@ -526,12 +563,14 @@ class IngestionService:
                 self.counters.add("batch_retries")
                 await asyncio.sleep(self.config.retry_backoff_s * (2 ** (attempt - 1)))
             started = self._mono()
-            job = self._writer.submit(self._write, batch)
+            job = self._writer.submit(self._write, batch, attempt + 1 == attempts)
             for item in items:
                 item.writing = True
             outcome = await asyncio.wrap_future(job)  # interrupted here: the outcome stays unknown (``writing``)
             for item in items:
                 item.writing = False
+            if isinstance(outcome, StorageConsentError):
+                return None, outcome  # the store works; the batch is not permitted, and never will be
             if isinstance(outcome, Exception):
                 error = outcome
                 self.counters.add("storage_errors")
@@ -547,14 +586,25 @@ class IngestionService:
             return outcome, None
         return None, error
 
-    def _write(self, batch: WriteBatch) -> BatchOutcome | Exception:
+    def _write(self, batch: WriteBatch, last: bool) -> BatchOutcome | Exception:
         """Writer thread: refuse a batch that would cross the capacity limits, otherwise commit it. A failure is
-        returned, not raised: the event loop classifies it, and the writer survives any failure."""
+        returned, not raised: the event loop classifies it, and the writer survives any failure.
+
+        Before a failure that is not tried again (``last``), the store is asked whether it holds the batch: an attempt
+        may have committed although its result was lost, and what is stored must not be reported as lost."""
         try:
             self.store.check_capacity()
             return self.store.write_batch(batch)
         except Exception as e:  # noqa: BLE001 - classified by the caller (retryable, capacity, data or defect)
+            if last or not _retryable(e):
+                return self._stored_before(batch) or e
             return e
+
+    def _stored_before(self, batch: WriteBatch) -> BatchOutcome | None:
+        try:
+            return self.store.committed_batch(batch.batch_id)
+        except Exception:  # noqa: BLE001 - it cannot be established: the loss is reported rather than overlooked
+            return None
 
     def _committed(self, items: list[_Item], outcome: BatchOutcome) -> None:
         c = self.counters
@@ -571,6 +621,24 @@ class IngestionService:
                 item.future.set_result(outcome)
         # Published only now: the transaction holding these records has committed.
         self.bus.publish(outcome.committed)
+
+    # --------------------------------------------------------------------------------- consent
+    def _refuse(self, items: list[_Item]) -> None:
+        """Nothing of ``items`` is stored, retried or carried: the user has not consented to storing it."""
+        self.counters.add("records_refused", sum(len(i.env.records) for i in items))
+        if self._refusal_logged != (grant := items[-1].env.device.storage_grant):
+            self._refusal_logged = grant
+            log_event(_log, OperationalEvent.RECORDING_REFUSED, logging.WARNING, cause="storage_consent_required")
+        exc = RecordingRefusedError("no consent to local storage is in force for these records; they are not stored")
+        for item in items:
+            if not item.future.done():
+                item.future.set_exception(exc)
+                item.future.exception()  # retrieved here: a producer that does not await it is not an error
+
+    def _drop_refused_carry(self) -> None:
+        for key in [k for k in self._carry if not self._permitted(k[0])]:
+            self.counters.add("evidence_refused")
+            del self._carry[key]
 
     # ------------------------------------------------------------------------------------ loss
     def _account_loss(self, items: list[_Item], code: str, *, degrade: bool = True, attempted: bool = True) -> None:
@@ -595,7 +663,7 @@ class IngestionService:
                 item.future.exception()  # retrieved here: a producer that does not await it is not an error
 
     def _carry_envelope(self, env: IngestEnvelope) -> None:
-        key = (env.device.device_pk, env.gap_origin)
+        key = (env.device, env.gap_origin)
         carry = self._carry.get(key)
         if carry is None:
             carry = self._carry[key] = _Carry(env.device, env.gap_origin)

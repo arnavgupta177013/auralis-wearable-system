@@ -93,11 +93,21 @@ def check_file(path: Path) -> Path:
     return path
 
 
+def _temporary(path: Path) -> str:
+    return f".{path.name}.tmp-"
+
+
+def interrupted_writes(path: Path) -> list[Path]:
+    """What ``atomic_write_bytes`` left beside ``path`` when its process ended before the replacement: whole, partial
+    or empty. ``OSError`` if the directory cannot be read."""
+    return [path.with_name(name) for name in sorted(os.listdir(path.parent)) if name.startswith(_temporary(path))]
+
+
 def atomic_write_bytes(path: Path, data: bytes) -> None:
     """Write ``data`` to ``path`` so that a crash leaves either the old or the new content, never a mixture:
     write a temporary file in the same directory, flush it to disk, then replace the target."""
     check_file(path)
-    tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
+    tmp = path.with_name(f"{_temporary(path)}{os.getpid()}")
     check_file(tmp)
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0), 0o600)
     try:

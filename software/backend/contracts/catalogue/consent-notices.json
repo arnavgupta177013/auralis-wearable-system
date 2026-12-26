@@ -1,0 +1,21 @@
+{
+  "notices": [
+    {
+      "policy_version": "local-storage-1",
+      "purpose": "local_storage",
+      "text": "The gateway stores what your registered devices send (measurements derived from your body signals, model results, device status and connection times) and the notes you add, in an encrypted database on this computer. If you withdraw this consent, recording stops and nothing further is stored. What is already stored stays until you delete it or the retention period you set has passed."
+    },
+    {
+      "policy_version": "analytics-1",
+      "purpose": "analytics",
+      "text": "The gateway calculates summaries of your recording sessions and trends over time from the stored records, on this computer, when an application asks for them. The results are not stored and are not a diagnosis. If you withdraw this consent, summaries and trends are refused; the stored records stay."
+    },
+    {
+      "policy_version": "export-1",
+      "purpose": "export",
+      "text": "The gateway may write your stored records to a file when you ask for an export. This release cannot export yet: your choice is only recorded. If you withdraw this consent, exports are refused."
+    }
+  ],
+  "status": "technical draft; the wording is not approved by the project owner, a legal adviser or an ethics committee, and is neither research-participant consent nor study approval",
+  "use": "show the text of a purpose, then send its policy_version with grant_consent; the version in force is also ConsentRecord.policy_version of list_consents: when it differs from the one bundled here, the texts are out of date and must not be shown"
+}

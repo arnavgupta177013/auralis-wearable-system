@@ -113,6 +113,8 @@ ignore = [
 "tools/session_analytics_benchmark.py" = ["PLR2004"]
 "tools/session_api_demo.py" = ["PLR2004"]
 "tools/session_analytics_demo.py" = ["PLR2004"]
+"tools/privacy_api_demo.py" = ["PLR2004"]
+"tools/privacy_api_benchmark.py" = ["PLR2004"]
 "tools/summary_interference_benchmark.py" = ["PLR2004"]
 # Contract checklists: one branch per documented rule, in the documented order, each covered by its own test.
 # Splitting them would scatter the rule list the contract documents enumerate.

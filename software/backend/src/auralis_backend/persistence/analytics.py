@@ -27,7 +27,16 @@ from sqlalchemy import CTE, ColumnElement, Connection, Select, and_, func, liter
 
 from ..analytics.rules import whole_hours
 from ..domain.common import DataOrigin
-from .schema import REASON_BITS_SQL, SMOOTHED_ALERT_SQL, devices, gaps, recording_sessions, records, window_hours
+from .schema import (
+    KEPT,
+    REASON_BITS_SQL,
+    SMOOTHED_ALERT_SQL,
+    devices,
+    gaps,
+    recording_sessions,
+    records,
+    window_hours,
+)
 from .store import iso
 
 #: Sequence numbers looked up by one statement.
@@ -221,7 +230,7 @@ def _in_hours(part: CTE, device_id: str, origin: DataOrigin) -> Select[Any]:
     session = (
         select(s.c.id.label("pk"), edge(func.min).label("first"), edge(func.max).label("last"))
         .join(devices, devices.c.id == s.c.device_pk)
-        .where(devices.c.device_id == device_id, s.c.origin == origin.value)
+        .where(devices.c.device_id == device_id, s.c.origin == origin.value, KEPT)
         .cte("session")
         .prefix_with("MATERIALIZED")
     )
@@ -269,7 +278,7 @@ def _in_records(part: CTE, device_id: str, origin: DataOrigin) -> Select[Any]:
     return (
         select(part.c.position, *(func.sum(c) for c in counts))
         .select_from(
-            part.join(s, s.c.origin == origin.value)
+            part.join(s, and_(s.c.origin == origin.value, KEPT))
             .join(devices, and_(devices.c.id == s.c.device_pk, devices.c.device_id == device_id))
             .join(h, and_(h.c.recording_session_pk == s.c.id, h.c.hour == func.substr(part.c.start, 1, 13)))
         )

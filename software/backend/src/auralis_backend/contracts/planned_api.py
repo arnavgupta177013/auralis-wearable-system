@@ -26,13 +26,9 @@ from pydantic import Field
 
 from ..domain.application import (
     AppNotification,
-    ConsentPurpose,
-    ConsentRecord,
     DeletionRequest,
     ExportJob,
     Preferences,
-    PrivacySummary,
-    RetentionSettings,
     SyncState,
 )
 from ..domain.common import ContractModel, DeviceId, UtcTimestamp
@@ -68,11 +64,6 @@ class ChangeFeed(ContractModel):
     next_cursor: str = Field(pattern=r"^[A-Za-z0-9_-]{16,128}$")
     has_more: bool
     cursor_expires_at: UtcTimestamp | None
-
-
-class ConsentChange(ContractModel):
-    purpose: ConsentPurpose
-    policy_version: str = Field(max_length=32)
 
 
 class ExportCreate(ContractModel):
@@ -246,27 +237,7 @@ def build_planned_app() -> FastAPI:  # noqa: PLR0915 - one declaration per plann
     op("POST", "/notifications/{notification_id}/acknowledgement", acknowledge_notification, tag="notifications",
        response=AppNotification, milestone=APPLICATION, scope="write", errors=(404,))  # fmt: skip
 
-    # --- privacy, consent, export, deletion
-    async def get_privacy_summary() -> PrivacySummary:
-        """What the gateway holds, retention, encryption-at-rest status and consents."""
-        _not_implemented()
-
-    async def replace_retention(body: RetentionSettings) -> RetentionSettings:
-        """Change retention periods (applied by the retention job)."""
-        _not_implemented()
-
-    async def list_consents() -> list[ConsentRecord]:
-        """Consent status per purpose."""
-        _not_implemented()
-
-    async def grant_consent(body: ConsentChange) -> ConsentRecord:
-        """Grant consent for a purpose."""
-        _not_implemented()
-
-    async def withdraw_consent(purpose: Annotated[ConsentPurpose, Path()]) -> ConsentRecord:
-        """Withdraw consent; processing for the purpose stops immediately."""
-        _not_implemented()
-
+    # --- export, deletion
     async def create_export(body: ExportCreate, idempotency_key: IdempotencyKey = None) -> ExportJob:
         """Request an export of personal data (asynchronous)."""
         _not_implemented()
@@ -289,14 +260,6 @@ def build_planned_app() -> FastAPI:  # noqa: PLR0915 - one declaration per plann
         """Deletion progress."""
         _not_implemented()
 
-    op("GET", "/privacy", get_privacy_summary, tag="privacy", response=PrivacySummary, milestone=SECURITY)
-    op("PUT", "/privacy/retention", replace_retention, tag="privacy", response=RetentionSettings, milestone=SECURITY,
-       scope="admin")  # fmt: skip
-    op("GET", "/consents", list_consents, tag="privacy", response=list[ConsentRecord], milestone=SECURITY)
-    op("POST", "/consents", grant_consent, tag="privacy", response=ConsentRecord, milestone=SECURITY, scope="write",
-       code=201)  # fmt: skip
-    op("POST", "/consents/{purpose}/withdrawal", withdraw_consent, tag="privacy", response=ConsentRecord,
-       milestone=SECURITY, scope="write")  # fmt: skip
     op("POST", "/exports", create_export, tag="privacy", response=ExportJob, milestone=SECURITY, scope="export",
        code=202, errors=(409,))  # fmt: skip
     op("GET", "/exports/{export_id}", get_export, tag="privacy", response=ExportJob, milestone=SECURITY,
