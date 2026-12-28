@@ -1,0 +1,10 @@
+{
+  "connection_id": "wsc_00000000000000000000ex01",
+  "heartbeat_s": 15,
+  "max_devices": 8,
+  "queue_limit": 256,
+  "sent_at": "2026-12-01T09:00:00Z",
+  "seq": 1,
+  "type": "welcome",
+  "v": 1
+}

@@ -1,0 +1,228 @@
+@import "tailwindcss";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+@import "@fontsource-variable/newsreader/opsz.css";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/*
+ * Design tokens. Soft wellness palette (reference: pastel health app): warm off-white,
+ * white rounded cards, serif headings and figures, deep indigo-navy accent.
+ * Every colour used for state also has a text label and an icon or pattern.
+ */
+/* Colours are inlined so a nested data-theme (e.g. a dark hero band) re-resolves them locally. */
+@theme inline {
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-teal: var(--teal);
+  --color-teal-ink: var(--teal-ink);
+  --color-teal-soft: var(--teal-soft);
+  --color-amber: var(--amber);
+  --color-amber-soft: var(--amber-soft);
+  --color-red: var(--red);
+  --color-red-soft: var(--red-soft);
+  --color-quiet: var(--quiet);
+  --color-quiet-soft: var(--quiet-soft);
+  --color-hr: var(--m-hr);
+  --color-hr-soft: var(--m-hr-soft);
+  --color-hrv: var(--m-hrv);
+  --color-hrv-soft: var(--m-hrv-soft);
+  --color-eda: var(--m-eda);
+  --color-eda-soft: var(--m-eda-soft);
+  --color-sand: var(--m-sand);
+  --color-sand-soft: var(--m-sand-soft);
+  --color-motion: var(--m-motion);
+  --color-motion-soft: var(--m-motion-soft);
+  --color-brand: var(--brand);
+  --color-brand-deep: var(--brand-deep);
+  --color-brand-soft: var(--brand-soft);
+}
+
+@theme {  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Newsreader Variable", "Iowan Old Style", Georgia, serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "SFMono-Regular", monospace;
+
+
+  --radius-xs: 6px;
+  --radius-sm: 12px;
+  --radius-md: 22px;
+  --radius-lg: 28px;
+
+  --text-display: 3.5rem;
+  --text-display--line-height: 1.02;
+  --text-display--letter-spacing: -0.035em;
+}
+
+:root {
+  /* Soft wellness palette: warm off-white page, white cards, deep indigo-navy accent,
+     lavender / blush / blue / peach tints. Every colour used for state also has a text label. */
+  --paper: #f6f4f0;
+  --surface: #ffffff;
+  --surface-2: #f1eee9;
+  --ink: #1f1d38;
+  --ink-2: #4b4963;
+  --ink-3: #66647b;
+  --line: #ebe7e0;
+  --line-strong: #d8d3ca;
+  --brand: #4f4a8c;
+  --brand-deep: #2d2a52;
+  --brand-soft: #ecebf7;
+  /* "teal" is the token name for the good / valid state; it is a sage green in this palette. */
+  --teal: #2f7550;
+  --teal-ink: #245d3f;
+  --teal-soft: #e4f1e8;
+  --amber: #965a0c;
+  --amber-soft: #fbeedc;
+  --red: #b0322b;
+  --red-soft: #fbe7e4;
+  --quiet: #75738a;
+  --quiet-soft: #efedf1;
+  --chart-grid: #efebe5;
+  /* One colour per measurement, used identically on every screen. */
+  --m-hr: #b0385a;
+  --m-hr-soft: #f9e7ec;
+  --m-hrv: #5a52ab;
+  --m-hrv-soft: #ecebf8;
+  --m-eda: #2c6a9f;
+  --m-eda-soft: #e3edf8;
+  --m-sand: #8f5a26;
+  --m-sand-soft: #f8ebdf;
+  --m-motion: #5a52ab;
+  --m-motion-soft: #ecebf8;
+  --shadow-card: 0 1px 2px rgba(31, 29, 56, 0.04), 0 14px 34px -22px rgba(31, 29, 56, 0.24);
+  --hatch: rgba(31, 29, 56, 0.16);
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --paper: #121120;
+  --surface: #1b1a2c;
+  --surface-2: #242339;
+  --ink: #eeedf7;
+  --ink-2: #c3c1d6;
+  --ink-3: #9d9bb3;
+  --line: #2b2a40;
+  --line-strong: #3b3a55;
+  --brand: #aaa4f2;
+  --brand-deep: #34306a;
+  --brand-soft: #282650;
+  --teal: #73c99b;
+  --teal-ink: #9ad9b6;
+  --teal-soft: #1b3327;
+  --amber: #e8ab55;
+  --amber-soft: #3a2c18;
+  --red: #f08a80;
+  --red-soft: #3e2023;
+  --quiet: #9d9bb3;
+  --quiet-soft: #26253b;
+  --chart-grid: #262539;
+  --m-hr: #f08fa8;
+  --m-hr-soft: #3a1f2c;
+  --m-hrv: #b4acf5;
+  --m-hrv-soft: #2a2650;
+  --m-eda: #8ab9ec;
+  --m-eda-soft: #1b2d44;
+  --m-sand: #e6b27e;
+  --m-sand-soft: #382b1f;
+  --m-motion: #b4acf5;
+  --m-motion-soft: #2a2650;
+  --shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.02);
+  --hatch: rgba(238, 237, 247, 0.2);
+  color-scheme: dark;
+}
+
+html {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-feature-settings: "ss01", "cv11";
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  min-height: 100dvh;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Visible keyboard focus on every interactive element. */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+  border-radius: 10px;
+}
+
+/* Hatched fill: used for withheld windows and the synthetic-source strip (non-colour cue). */
+.hatch {
+  background-image: repeating-linear-gradient(135deg, var(--hatch) 0 1.5px, transparent 1.5px 6px);
+}
+.dots {
+  background-image: radial-gradient(var(--hatch) 1px, transparent 1.2px);
+  background-size: 5px 5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+[data-motion="reduced"] *,
+[data-motion="reduced"] *::before,
+[data-motion="reduced"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+}
+
+@keyframes pulse-ring {
+  0% { transform: scale(0.85); opacity: 0.7; }
+  100% { transform: scale(2.1); opacity: 0; }
+}
+.live-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: currentColor;
+  animation: pulse-ring 1.8s ease-out infinite;
+}
+
+@keyframes ribbon-in {
+  from { transform: scaleY(0.2); opacity: 0; }
+  to { transform: scaleY(1); opacity: 1; }
+}
+.ribbon-new {
+  transform-origin: bottom;
+  animation: ribbon-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.scrollbar-thin {
+  scrollbar-width: thin;
+}
+
+/* Card surface used by panels, sections and tiles. */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-card);
+}
+/* Large serif figures (values, scores) as in the reference design. */
+.figure {
+  font-family: var(--font-serif);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  font-variant-numeric: lining-nums tabular-nums;
+}
