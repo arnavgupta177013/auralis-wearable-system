@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState, type ReactNode } from "react";
 import type { EChartsCoreOption } from "echarts/core";
 import { BatteryWarning, BellOff, Droplets, Gauge, HeartPulse, Move, Thermometer } from "lucide-react";
 import { useApp, useNow, useStream } from "../../state/context";
+import { SENSOR_BEAT_NOTE, useSensorBeat } from "../../state/sensorBeat";
 import { EChart, type ChartTokens } from "../../components/Chart";
 import { Ribbon, RibbonLegend } from "../../components/Ribbon";
 import { Sparkline } from "../../components/Sparkline";
@@ -25,6 +26,7 @@ const RANGES = [
  * the device status diagnostics and is uncalibrated. All values in this build are simulated.
  */
 export function LiveDashboard() {
+  const beat = useSensorBeat();
   const now = useNow();
   const state = useStream((s) => s);
   const { prefs } = useApp();
@@ -64,7 +66,7 @@ export function LiveDashboard() {
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
         <AlertStateCard v={v} lastAt={state.lastInferenceAt} now={now} actuatorConfigured={actuatorConfigured} />
         <div className="grid grid-cols-2 gap-4">
-          <Tile kind="hr" title="Heart rate" icon={<HeartPulse className="size-5" aria-hidden />} value={valid ? bpm(w!.features.hr_mean_bpm) : "—"} unit="bpm" stale={!live} note={valid ? "MAX30100 pulse sensor" : w && w.signal.ppg_beats != null ? `Valid windows only; ${w.signal.ppg_beats} pulse beats detected in this one` : "Shown for valid windows only"}>
+          <Tile kind="hr" title="Heart rate" icon={<HeartPulse className="size-5" aria-hidden />} value={valid ? bpm(w!.features.hr_mean_bpm) : beat != null ? bpm(beat) : "—"} unit="bpm" stale={!live && (valid || beat == null)} note={valid ? "MAX30100 pulse sensor" : beat != null ? SENSOR_BEAT_NOTE : w && w.signal.ppg_beats != null ? `Valid windows only; ${w.signal.ppg_beats} pulse beats detected in this one` : "Shown for valid windows only"}>
             <Sparkline values={recent.map((x) => (x.window.inference.state === "valid" ? x.window.features.hr_mean_bpm : null))} tone="current" className="h-8 text-hr" stale={!live} />
           </Tile>
           <Tile kind="eda" title="Skin conductance" icon={<Droplets className="size-5" aria-hidden />} value={w ? microSiemens(w.signal.eda_mean_us) : "—"} unit="µS" stale={!live} note="Wrist electrodes, ADS1115">

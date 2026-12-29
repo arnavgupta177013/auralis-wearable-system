@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Cable, CheckCircle2, Circle, RefreshCw, Watch } from "lucide-react";
 import { useApp, useNow, useStream } from "../../state/context";
+import { SENSOR_BEAT_NOTE, useSensorBeat } from "../../state/sensorBeat";
 import { gatewayLink, type WindowRow } from "../../state/stream";
 import { ApiError } from "../../data/adapter";
 import { Button, ErrorNotice, Notice, Panel, PanelHeader, Pill, cx } from "../../components/ui";
@@ -310,25 +311,27 @@ function LiveReadings({ fresh, lastWindow, temperature, tempState }: { fresh: bo
   const w = lastWindow?.window ?? null;
   const reason = w && w.inference.state !== "valid" ? (w.inference.reasons[0] ? describe(WITHHELD_REASONS, w.inference.reasons[0]).title : humanize(w.inference.state)) : null;
   const awaiting = !w;
+  const beat = useSensorBeat();
+  const validHr = w && w.inference.state === "valid" ? w.features.hr_mean_bpm : null;
   const tiles = useMemo(
     () => [
-      { t: "Heart rate", v: w && w.inference.state === "valid" && w.features.hr_mean_bpm != null ? w.features.hr_mean_bpm.toFixed(0) : null, u: "bpm", note: awaiting ? "Awaiting telemetry" : w!.inference.state === "valid" ? "Valid window" : `Withheld: ${reason}${w!.signal.ppg_beats != null ? `, ${w!.signal.ppg_beats} beats detected` : ""}` },
+      { t: "Heart rate", now: validHr == null && beat != null, v: validHr != null ? validHr.toFixed(0) : beat != null ? beat.toFixed(0) : null, u: "bpm", note: validHr == null && beat != null ? SENSOR_BEAT_NOTE : awaiting ? "Awaiting telemetry" : w!.inference.state === "valid" ? "Valid window" : `Withheld: ${reason}${w!.signal.ppg_beats != null ? `, ${w!.signal.ppg_beats} beats detected` : ""}` },
       { t: "Skin conductance", v: w?.signal.eda_mean_us != null ? w.signal.eda_mean_us.toFixed(2) : null, u: "µS", note: awaiting ? "Awaiting telemetry" : w!.signal.eda_mean_us == null ? "No ADC reading in this window" : "Window mean, ADS1115" },
       { t: "Temperature", v: temperature != null ? temperature.toFixed(1) : null, u: "°C", note: temperature == null ? (tempState === "unavailable" ? "Thermistor unavailable" : "Awaiting telemetry") : "Uncalibrated thermistor" },
       { t: "Motion", v: w?.signal.motion_sd_g != null ? w.signal.motion_sd_g.toFixed(3) : null, u: "g", note: awaiting ? "Awaiting telemetry" : "Spread of acceleration, not validated" },
     ],
-    [w, awaiting, reason, temperature, tempState],
+    [w, awaiting, reason, temperature, tempState, beat, validHr],
   );
   return (
     <ul className="mt-2 grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2">
       {tiles.map((x) => (
         <li key={x.t} className="rounded-[var(--radius-sm)] border border-line p-4">
           <div className="text-[13.5px] text-ink-2">{x.t}</div>
-          <div className={cx("mt-2 flex items-baseline gap-1.5 tabular", fresh ? "text-ink" : "text-ink-3")}>
+          <div className={cx("mt-2 flex items-baseline gap-1.5 tabular", fresh || x.now ? "text-ink" : "text-ink-3")}>
             <span className="font-serif text-[30px] leading-none">{x.v ?? "—"}</span>
             <span className="text-[13px]">{x.u}</span>
           </div>
-          <div className="mt-1.5 text-[12.5px] text-ink-3">{!awaiting && !fresh && x.v !== null ? `Stale: ${x.note.toLowerCase()}` : x.note}</div>
+          <div className="mt-1.5 text-[12.5px] text-ink-3">{!awaiting && !fresh && !x.now && x.v !== null ? `Stale: ${x.note.toLowerCase()}` : x.note}</div>
         </li>
       ))}
     </ul>

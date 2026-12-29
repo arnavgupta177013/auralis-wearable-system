@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { Sparkline } from "../../components/Sparkline";
 import { ArrowUpRight, Plug } from "lucide-react";
 import { useApp, useNow, useStream } from "../../state/context";
+import { SENSOR_BEAT_NOTE, useSensorBeat } from "../../state/sensorBeat";
 import { liveView } from "../../domain/view";
 import { Ribbon, RibbonLegend } from "../../components/Ribbon";
 import { Bar, ButtonLink, KeyValues, Panel, PanelHeader, Pill, Reading, cx, toneText } from "../../components/ui";
@@ -12,6 +13,7 @@ import { EventLine } from "../alerts/EventLine";
 import { effectiveFreshness } from "../../state/stream";
 
 export function Overview() {
+  const beat = useSensorBeat();
   const now = useNow();
   const state = useStream((s) => s);
   const { prefs } = useApp();
@@ -93,7 +95,7 @@ export function Overview() {
           </div>
           <div className="grid grid-cols-2 content-start gap-x-6 gap-y-6 border-t border-line pt-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-10">
             <div>
-              <Reading size="lg" label="Heart rate, 30 s mean" value={w && w.inference.state === "valid" ? bpm(w.features.hr_mean_bpm) : "—"} unit="bpm" stale={stale} missingReason={hrMissing} />
+              <Reading size="lg" label="Heart rate, 30 s mean" value={w && w.inference.state === "valid" ? bpm(w.features.hr_mean_bpm) : beat != null ? bpm(beat) : "—"} unit="bpm" stale={stale && (w?.inference.state === "valid" || beat == null)} missingReason={hrMissing} note={w?.inference.state !== "valid" && beat != null ? SENSOR_BEAT_NOTE : undefined} />
               <Sparkline className="mt-3" tone="ink" stale={stale} values={recent.map((r) => (r.window.inference.state === "valid" ? r.window.features.hr_mean_bpm : null))} />
               <div className="mt-1 text-[11.5px] text-ink-3">Last 5 min, valid windows only</div>
             </div>

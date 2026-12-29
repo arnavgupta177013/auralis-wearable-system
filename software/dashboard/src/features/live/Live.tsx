@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import type { EChartsCoreOption } from "echarts/core";
 import { useApp, useNow, useStream } from "../../state/context";
+import { SENSOR_BEAT_NOTE, useSensorBeat } from "../../state/sensorBeat";
 import { EChart, type ChartTokens } from "../../components/Chart";
 import { Ribbon, RibbonLegend } from "../../components/Ribbon";
 import { Button, Notice, PageHeader, Panel, PanelHeader, Pill, Reading, Segmented, cx } from "../../components/ui";
@@ -17,6 +18,7 @@ const RANGES = [
 ];
 
 export function Live() {
+  const beat = useSensorBeat();
   const now = useNow();
   const state = useStream((s) => s);
   const { prefs } = useApp();
@@ -51,7 +53,7 @@ export function Live() {
       )}
 
       <div className="mb-5 grid grid-cols-2 gap-x-6 gap-y-5 rounded-[var(--radius-md)] border border-line bg-surface p-5 sm:grid-cols-3 lg:grid-cols-6">
-        <Reading label="Heart rate" value={w?.inference.state === "valid" ? bpm(w.features.hr_mean_bpm) : "—"} unit="bpm" stale={!v.showLiveValues} missingReason="Valid windows only." />
+        <Reading label="Heart rate" value={w?.inference.state === "valid" ? bpm(w.features.hr_mean_bpm) : beat != null ? bpm(beat) : "—"} unit="bpm" stale={!v.showLiveValues && (w?.inference.state === "valid" || beat == null)} missingReason="Valid windows only." note={w?.inference.state !== "valid" && beat != null ? SENSOR_BEAT_NOTE : undefined} />
         <Reading label="Wrist EDA" value={w ? microSiemens(w.signal.eda_mean_us) : "—"} unit="µS" stale={!v.showLiveValues} />
         <Reading label="EDA slope" value={w ? fixed(w.features.eda_slope_rel, 2) : "—"} unit="relative" stale={!v.showLiveValues} note="Relative to calibration, not µS." missingReason="Not computed in this phase." />
         <Reading label="SCR count" value={w ? fixed(w.features.scr_count_rel, 0) : "—"} unit="in window" stale={!v.showLiveValues} note="Peaks above your calibrated threshold." missingReason="Not computed in this phase." />

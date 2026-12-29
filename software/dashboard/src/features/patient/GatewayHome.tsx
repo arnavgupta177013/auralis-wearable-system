@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Activity, ArrowRight, ClipboardList, Droplets, HeartPulse, MessageSquareText, ShieldCheck, Sparkles, Unplug, Waves } from "lucide-react";
 import { useApp, useNow, useStream } from "../../state/context";
+import { SENSOR_BEAT_NOTE, useSensorBeat } from "../../state/sensorBeat";
 import { liveView } from "../../domain/view";
 import { GAP_KINDS, describe } from "../../domain/codes";
 import { age, duration } from "../../lib/format";
@@ -19,6 +20,7 @@ const DAY = 86_400_000;
  * (heart-rate variability, a usual range, questionnaires, a care team) say so instead of showing a value.
  */
 export function GatewayHome() {
+  const beat = useSensorBeat();
   const { prefs, deviceId, session } = useApp();
   const now = useNow();
   const stream = useStream((s) => s);
@@ -68,7 +70,8 @@ export function GatewayHome() {
   const liveHr = liveW && liveW.inference.state === "valid" ? liveW.features.hr_mean_bpm : null;
   const liveEda = liveW ? liveW.signal.eda_mean_us : null;
   const streaming = lv.kind === "no_pattern" || lv.kind === "pattern" || lv.kind === "withheld";
-  const hr = streaming && liveHr != null ? liveHr : (lastValid?.hr_bpm ?? null);
+  const beatHr = streaming && liveHr != null ? null : beat;
+  const hr = streaming && liveHr != null ? liveHr : (beatHr ?? lastValid?.hr_bpm ?? null);
   const eda = streaming && liveEda != null ? liveEda : ([...r.points].reverse().find((p) => p.eda_us != null)?.eda_us ?? null);
   const checks = checkinsIn(r);
   const lastCheck = checks[0] ?? null;
@@ -127,7 +130,7 @@ export function GatewayHome() {
       </div>
 
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-        <MetricTile kind="hr" title="Heart rate" value={hr === null ? "—" : hr.toFixed(0)} unit="bpm" note={streaming && liveHr != null ? "Live, latest valid window" : lastValid ? `Last valid window ${age(lastValid.t, now)}` : "No valid window today"} tone="none" icon={<HeartPulse className="size-5" aria-hidden />} to="/app/trends?metric=hr" simTag={false}>
+        <MetricTile kind="hr" title="Heart rate" value={hr === null ? "—" : hr.toFixed(0)} unit="bpm" note={streaming && liveHr != null ? "Live, latest valid window" : beatHr != null ? SENSOR_BEAT_NOTE : lastValid ? `Last valid window ${age(lastValid.t, now)}` : "No valid window today"} tone="none" icon={<HeartPulse className="size-5" aria-hidden />} to="/app/trends?metric=hr" simTag={false}>
           <SparkLine values={spark("hr_bpm")} />
         </MetricTile>
         <MetricTile kind="hrv" title="HRV" value="—" unit="ms" note="Not measured by this wearable" tone="none" icon={<Waves className="size-5" aria-hidden />} simTag={false} />
