@@ -1093,6 +1093,20 @@ static void blePrintStatus() {
 
 // Called once in setup() before acquisition. A failure leaves the link in BLK_FAILED (no runtime retries): the
 // monitoring, alert and safety behaviour is then exactly that of a build without BLE.
+#if AURALIS_SERIAL_LINK
+// The beat rate the 'p' sensor test reports (same buffer and rule as the model's heart rate), for the bench display once
+// per window. It does not wait for the calibration. No contact, a flat signal or a refused window gives no rate: the
+// 30 s buffer keeps old samples after contact is lost.
+static void serBeatUpdate() {
+  int nb = 0; float q = NAN, hr = NAN;
+  if (IP.fe.bvp_run >= FE_N_BVP && SER_RAW.ir_last >= ppgCfg.contact_min_code && !ppg_fe_flat_railed(&PPG)) {
+    for (int i = 0; i < FE_N_BVP; i++) fe_bvp_win[i] = IP.fe.r_bvp[(IP.fe.h_bvp + i) % FE_N_BVP];
+    hr = fe_hr_window(fe_bvp_win, FE_N_BVP, &nb, &q);
+    if (!isfinite(hr) || !((double)q >= AURALIS_PPG_QUALITY_MIN) || nb < AURALIS_MIN_BEATS_PER_WINDOW) hr = NAN;
+  }
+  serRawBeat(hr, q, nb);
+}
+#endif
 static void bleStart(uint32_t bootId) {
   bleBootId = bootId;
   blr_device_info d; memset(&d, 0, sizeof d);
@@ -1242,6 +1256,7 @@ void pushEdaSample(const eda_sample *e, int64_t t, const ip_ppg_status *ps) {
     report(st);
     reliabilityService(esp_timer_get_time());          // every window updates the actuator command
     BLE_ONLY(blk_offer_inference(&BLE_LINK, &st, millis()));   // a copy of the published record; nothing waits
+    SER_ONLY(serBeatUpdate());                         // bench raw-sample line: display only, independent of calibration
     SER_ONLY(blk_offer_inference(&SER_LINK, &st, millis()));   // the same record on the USB bench link
     DIAG(diagOnWindow(st, pushUs));
   }

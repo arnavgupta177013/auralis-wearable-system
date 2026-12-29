@@ -4597,6 +4597,36 @@
         "additionalProperties": false,
         "description": "One bench raw-sample line of the diagnostic firmware (serial_link_codec.h ``AURL R``): the latest values its\nacquisition already held, once a second. Diagnostic copies for the bench operator: never part of a record, never\nstored, never a model input. null: a value the firmware did not hold.",
         "properties": {
+          "beat_bpm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Bench beat rate over 30 s (per minute); null: no contact or refused. Not validated.",
+            "title": "Beat Bpm"
+          },
+          "beat_quality": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Regularity of those beats, 0 to 1.",
+            "title": "Beat Quality"
+          },
+          "beats_30s": {
+            "description": "Beats found in the last 30 s.",
+            "minimum": 0.0,
+            "title": "Beats 30S",
+            "type": "integer"
+          },
           "eda_frames": {
             "minimum": 0.0,
             "title": "Eda Frames",
@@ -4750,7 +4780,10 @@
           "temp_c",
           "supply_v",
           "motion_g",
-          "motion_samples"
+          "motion_samples",
+          "beat_bpm",
+          "beat_quality",
+          "beats_30s"
         ],
         "title": "UsbRawSample",
         "type": "object"

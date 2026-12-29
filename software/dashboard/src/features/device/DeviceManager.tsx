@@ -348,6 +348,7 @@ function RawReadings({ now }: { now: number }) {
   const rows: [string, string, string][] = last
     ? [
         ["MAX30100 infrared", `${last.ir_samples ? last.ir_last : "—"} counts`, last.ir_samples ? `${last.ir_samples} samples in 1 s, range ${last.ir_min} to ${last.ir_max}. The red LED is not acquired by this firmware.` : "No sample in the last second"],
+        ["Heart rate (sensor test)", `${f(last.beat_bpm, 0)} bpm`, last.beat_bpm != null ? `${last.beats_30s} beats in the last 30 s, regularity ${f(last.beat_quality, 2)} of 1. Not validated` : "Needs 30 s of steady contact with a regular beat"],
         ["ADS1115 EDA node", `${f(last.node_v, 4)} V`, `Reference (AIN3) ${f(last.ref_v, 4)} V; ${last.eda_frames} frames in 1 s`],
         ["Skin conductance", `${f(last.eda_us, 3)} µS`, last.eda_invalid ? `Frame invalid (bits 0x${last.eda_invalid.toString(16)}): open, shorted or out of range` : `Divider ${f(last.raw_us, 3)} µS before the zero step`],
         ["Equivalent resistance", resistance === null ? "—" : `${resistance.toFixed(resistance < 10 ? 3 : 1)} MΩ`, "1 / skin conductance: for checking a resistor fixture"],

@@ -475,6 +475,16 @@ def test_a_raw_line_is_parsed_exactly_or_refused():
     v = U.parse_raw(RAW_OK)  # the line the firmware's host test prints (serial_link_tests raw_line_carries_the_copies)
     assert v is not None
     assert (v["ir"], v["ir_max"], v["eda_inv"], v["temp_c"], v["motion_n"]) == (51200, 65535, 4, 25.31, 2)
+    assert (v["hr_bpm"], v["hr_n"]) == (None, 0)  # firmware from before the beat rate
+    beat = " hr_bpm=72.0 hr_q=0.95 hr_n=36"
+    w = U.parse_raw(RAW_OK + beat)
+    assert w is not None
+    assert (w["hr_bpm"], w["hr_q"], w["hr_n"]) == (72.0, 0.95, 36)
+    none = U.parse_raw(RAW_OK + " hr_bpm=nan hr_q=nan hr_n=0")
+    assert none is not None
+    assert none["hr_bpm"] is None
+    for cut in (" hr_bpm=72.0", " hr_bpm=72.0 hr_q=0.95", beat.replace("72.0", "900"), beat.replace("0.95", "2.0")):
+        assert U.parse_raw(RAW_OK + cut) is None, cut
     nan = U.parse_raw(RAW_OK.replace("node_v=1.2345", "node_v=nan").replace("temp_c=25.31", "temp_c=nan"))
     assert nan is not None
     assert nan["node_v"] is None

@@ -46,6 +46,7 @@ static void serRawPpg(const uint32_t *v, int n) { slk_raw_ppg(&SER_RAW, v, n); }
 static void serRawEda(const eda_sample *e) { slk_raw_eda(&SER_RAW, e->node_v, e->ref_v, e->raw_us, e->conductance_us, e->invalid); }
 static void serRawTemp(float tempC, float supplyV) { slk_raw_temp(&SER_RAW, tempC, supplyV); }
 static void serRawMotion(float g) { slk_raw_motion(&SER_RAW, g); }
+static void serRawBeat(float bpm, float quality, int beats) { slk_raw_beat(&SER_RAW, bpm, quality, beats); }
 
 static void serPost(uint8_t kind, uint16_t value, uint8_t flag) {
   blk_event e; memset(&e, 0, sizeof e);

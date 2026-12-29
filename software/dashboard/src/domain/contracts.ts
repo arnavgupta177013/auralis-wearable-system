@@ -597,6 +597,9 @@ export interface UsbRawSample {
   supply_v: number | null;
   motion_g: number | null;
   motion_samples: number;
+  beat_bpm: number | null;
+  beat_quality: number | null;
+  beats_30s: number;
 }
 export interface UsbRawSamples {
   enabled: boolean;

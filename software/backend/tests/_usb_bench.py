@@ -151,7 +151,8 @@ class BenchFirmware:
         return (
             f"AURL R ms={self.wearable.t_ms & 0xFFFFFFFF} ir={ir} ir_min={ir - 180} ir_max={ir + 160} ir_n=100 "
             f"node_v=1.2483 ref_v=3.2910 raw_us=1.0104 eda_us={1.0 + (k % 5) * 0.002:.4f} eda_inv=0 eda_n=4 "
-            f"temp_c={25.1 + (k % 3) * 0.05:.2f} supply_v=3.291 motion_g={1.0 + (k % 4) * 0.0015:.4f} motion_n=50\n"
+            f"temp_c={25.1 + (k % 3) * 0.05:.2f} supply_v=3.291 motion_g={1.0 + (k % 4) * 0.0015:.4f} motion_n=50 "
+            f"hr_bpm={72 + k % 3}.0 hr_q=0.95 hr_n=36\n"
         )
 
     def reboot(self, boot_id: int) -> None:

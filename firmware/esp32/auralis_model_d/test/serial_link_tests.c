@@ -170,16 +170,17 @@ static void test_raw_line(void) {
     char out[SLK_RAW_LINE_MAX];
     size_t n = slk_format_raw(out, sizeof out, 1234, &r);
     CHECK("raw_line_before_any_sample", n > 0 && strstr(out, "AURL R ms=1234 ir=0 ir_min=0 ir_max=0 ir_n=0 node_v=nan") == out &&
-          strstr(out, "temp_c=nan") && strstr(out, "motion_g=nan motion_n=0\n"), "%s", out);
+          strstr(out, "temp_c=nan") && strstr(out, "motion_g=nan motion_n=0 hr_bpm=nan hr_q=nan hr_n=0\n"), "%s", out);
     uint32_t ir[4] = {51000, 50500, 70000, 51200};   /* 70000 is clamped to the 16-bit range */
     slk_raw_ppg(&r, ir, 4);
     slk_raw_eda(&r, 1.2345f, 3.2901f, 1.0012f, 0.9876f, 0x4u);
     slk_raw_temp(&r, 25.314f, 3.291f);
     slk_raw_motion(&r, 1.00213f); slk_raw_motion(&r, 0.99876f);
+    slk_raw_beat(&r, 72.04f, 0.951f, 36);
     n = slk_format_raw(out, sizeof out, 5000, &r);
     CHECK("raw_line_carries_the_copies", n > 0 && strstr(out, "ir=51200 ir_min=50500 ir_max=65535 ir_n=4") &&
           strstr(out, "node_v=1.2345 ref_v=3.2901 raw_us=1.0012 eda_us=0.9876 eda_inv=4 eda_n=1") &&
-          strstr(out, "temp_c=25.31 supply_v=3.291 motion_g=0.9988 motion_n=2\n"), "%s", out);
+          strstr(out, "temp_c=25.31 supply_v=3.291 motion_g=0.9988 motion_n=2 hr_bpm=72.0 hr_q=0.95 hr_n=36\n"), "%s", out);
     CHECK("raw_line_is_bounded", n < SLK_RAW_LINE_MAX && n == strlen(out) && out[n - 1] == '\n', "len %zu", n);
     slk_raw_reset(&r);
     n = slk_format_raw(out, sizeof out, 6000, &r);

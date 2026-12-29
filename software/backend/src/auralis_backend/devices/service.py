@@ -902,6 +902,9 @@ class DeviceService:
                 supply_v=r["supply_v"],
                 motion_g=r["motion_g"],
                 motion_samples=r["motion_n"],
+                beat_bpm=r["hr_bpm"],
+                beat_quality=r["hr_q"],
+                beats_30s=r["hr_n"],
             )
             for r in raw
         ]

@@ -534,6 +534,7 @@ _RAW_INT: Final = {
     "ir_n": (0, 0xFFFF),
     "eda_n": (0, 0xFFFF),
     "motion_n": (0, 0xFFFF),
+    "hr_n": (0, 0xFFFF),
 }
 _RAW_FLOAT: Final = {
     "node_v": (-10.0, 10.0),
@@ -543,6 +544,8 @@ _RAW_FLOAT: Final = {
     "temp_c": (-100.0, 200.0),
     "supply_v": (-10.0, 10.0),
     "motion_g": (0.0, 64.0),
+    "hr_bpm": (0.0, 400.0),
+    "hr_q": (0.0, 1.0),
 }
 _RAW_KEYS: Final = (
     "ms",
@@ -561,6 +564,8 @@ _RAW_KEYS: Final = (
     "motion_g",
     "motion_n",
 )
+#: The bench beat rate, appended all together by newer firmware; an older line without it stays valid (no rate).
+_RAW_BEAT_KEYS: Final = ("hr_bpm", "hr_q", "hr_n")
 
 
 def _raw_value(key: str, text: str) -> int | float | None:
@@ -591,11 +596,12 @@ def parse_raw(line: str) -> dict[str, Any] | None:
     if not line.startswith("AURL R ") or len(line) > RAW_LINE_MAX:
         return None
     parts = line[7:].split(" ")
-    if len(parts) != len(_RAW_KEYS):
+    keys = _RAW_KEYS if len(parts) == len(_RAW_KEYS) else _RAW_KEYS + _RAW_BEAT_KEYS
+    if len(parts) != len(keys):
         return None
-    out: dict[str, Any] = {}
+    out: dict[str, Any] = {"hr_bpm": None, "hr_q": None, "hr_n": 0}
     try:
-        for key, part in zip(_RAW_KEYS, parts, strict=True):
+        for key, part in zip(keys, parts, strict=True):
             name, sep, text = part.partition("=")
             if name != key or not sep or not text:
                 return None

@@ -167,6 +167,11 @@ class UsbRawSample(ContractModel):
     supply_v: float | None = Field(description="Supply voltage on AIN3 (V).")
     motion_g: float | None = Field(description="Accelerometer magnitude (g). No axis or gyroscope value is acquired.")
     motion_samples: int = Field(ge=0)
+    beat_bpm: float | None = Field(
+        description="Bench beat rate over 30 s (per minute); null: no contact or refused. Not validated."
+    )
+    beat_quality: float | None = Field(description="Regularity of those beats, 0 to 1.")
+    beats_30s: int = Field(ge=0, description="Beats found in the last 30 s.")
 
 
 class UsbRawSamples(ContractModel):

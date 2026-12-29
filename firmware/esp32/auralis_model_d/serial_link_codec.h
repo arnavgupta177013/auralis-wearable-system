@@ -117,6 +117,8 @@ typedef struct {
     float temp_c, supply_v;
     float motion_g;
     uint16_t motion_n;
+    float hr_bpm, hr_q;                       /* bench beat rate over the last 30 s; NAN: the beat rule refused it */
+    uint16_t hr_n;                            /* beats found in those 30 s */
 } slk_raw;
 
 #define SLK_RAW_LINE_MAX 320u
@@ -128,7 +130,7 @@ static inline void slk_raw_reset(slk_raw *r) {
 
 static inline void slk_raw_init(slk_raw *r) {
     memset(r, 0, sizeof *r);
-    r->node_v = r->ref_v = r->raw_us = r->eda_us = r->temp_c = r->supply_v = r->motion_g = NAN;
+    r->node_v = r->ref_v = r->raw_us = r->eda_us = r->temp_c = r->supply_v = r->motion_g = r->hr_bpm = r->hr_q = NAN;
     slk_raw_reset(r);
 }
 
@@ -154,21 +156,27 @@ static inline void slk_raw_motion(slk_raw *r, float g) {
     if (r->motion_n < 0xFFFFu) r->motion_n++;
 }
 
+/* The beat rate for the bench display only: never part of a record, never a model input. */
+static inline void slk_raw_beat(slk_raw *r, float bpm, float quality, int beats) {
+    r->hr_bpm = bpm; r->hr_q = quality; r->hr_n = (uint16_t)(beats < 0 ? 0 : beats);
+}
+
 /* Writes the line (with '\n') and returns its length, or 0 when out is too small. Non-finite values print "nan". */
 static inline size_t slk_format_raw(char *out, size_t cap, uint32_t ms, const slk_raw *r) {
-    char f[8][24];
-    const float v[8] = {r->node_v, r->ref_v, r->raw_us, r->eda_us, r->temp_c, r->supply_v, r->motion_g, 0.0f};
-    const int dig[7] = {4, 4, 4, 4, 2, 3, 4};
-    for (int i = 0; i < 7; i++) {
+    char f[9][24];
+    const float v[9] = {r->node_v, r->ref_v, r->raw_us, r->eda_us, r->temp_c, r->supply_v, r->motion_g, r->hr_bpm, r->hr_q};
+    const int dig[9] = {4, 4, 4, 4, 2, 3, 4, 1, 2};
+    for (int i = 0; i < 9; i++) {
         if (isfinite(v[i])) snprintf(f[i], sizeof f[i], "%.*f", dig[i], (double)v[i]);
         else snprintf(f[i], sizeof f[i], "nan");
     }
     int n = snprintf(out, cap,
                      "AURL R ms=%lu ir=%u ir_min=%u ir_max=%u ir_n=%u node_v=%s ref_v=%s raw_us=%s eda_us=%s eda_inv=%lx "
-                     "eda_n=%u temp_c=%s supply_v=%s motion_g=%s motion_n=%u\n",
+                     "eda_n=%u temp_c=%s supply_v=%s motion_g=%s motion_n=%u hr_bpm=%s hr_q=%s hr_n=%u\n",
                      (unsigned long)ms, (unsigned)(r->ir_n ? r->ir_last : 0), (unsigned)(r->ir_n ? r->ir_min : 0),
                      (unsigned)(r->ir_n ? r->ir_max : 0), (unsigned)r->ir_n, f[0], f[1], f[2], f[3],
-                     (unsigned long)r->eda_invalid, (unsigned)r->eda_n, f[4], f[5], f[6], (unsigned)r->motion_n);
+                     (unsigned long)r->eda_invalid, (unsigned)r->eda_n, f[4], f[5], f[6], (unsigned)r->motion_n, f[7], f[8],
+                     (unsigned)r->hr_n);
     if (n <= 0 || (size_t)n >= cap) return 0;
     return (size_t)n;
 }
