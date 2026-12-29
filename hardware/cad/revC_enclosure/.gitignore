@@ -1,0 +1,4 @@
+out/_dummy_*.stl
+out/dims.json
+__pycache__/
+.venv/
