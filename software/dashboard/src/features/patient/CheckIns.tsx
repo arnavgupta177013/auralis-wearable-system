@@ -152,7 +152,7 @@ function CheckInForm() {
           <legend className="mb-2.5 text-[13.5px] font-medium text-ink">Overall</legend>
           <div className="flex flex-wrap gap-2">
             {([5, 4, 3, 2, 1] as Feeling[]).map((f) => (
-              <label key={f} className={cx("cursor-pointer rounded-full border px-4 py-2.5 text-[14px] transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-teal", feeling === f ? "border-ink bg-ink text-paper" : "border-ink/15 bg-surface/70 text-ink hover:bg-surface")}>
+              <label key={f} className={cx("cursor-pointer rounded-full border px-4 py-2.5 text-[14px] transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-teal", feeling === f ? "border-brand-deep bg-brand-deep text-white" : "border-ink/15 bg-surface/70 text-ink hover:bg-surface")}>
                 <input type="radio" name="feeling" className="sr-only" checked={feeling === f} onChange={() => setFeeling(f)} />
                 {FEELING_LABEL[f]}
               </label>
@@ -222,7 +222,7 @@ function Gad7Dialog({ open, onClose }: { open: boolean; onClose: () => void }) {
                   </legend>
                   <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
                     {GAD7_OPTIONS.map((o, v) => (
-                      <label key={o} className={cx("cursor-pointer rounded-[10px] border px-3 py-2 text-center text-[13px] leading-5 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-teal", ans[i] === v ? "border-ink bg-ink text-paper" : "border-line text-ink-2 hover:bg-surface-2")}>
+                      <label key={o} className={cx("cursor-pointer rounded-[10px] border px-3 py-2 text-center text-[13px] leading-5 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-teal", ans[i] === v ? "border-brand-deep bg-brand-deep text-white" : "border-line text-ink-2 hover:bg-surface-2")}>
                         <input type="radio" name={`gad-${i}`} className="sr-only" checked={ans[i] === v} onChange={() => setAns((a) => a.map((x, k) => (k === i ? v : x)))} />
                         {o}
                       </label>

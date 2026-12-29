@@ -103,6 +103,23 @@
 #else
 #define BLE_ONLY(x)
 #endif
+// USB bench link (serial_link_esp32.h): a second, wired transport of the same link layer, for bench tests of the data
+// path with the diagnostic build's bench-only configuration. Off unless AURALIS_SERIAL_LINK=1.
+#ifndef AURALIS_SERIAL_LINK
+#define AURALIS_SERIAL_LINK 0
+#endif
+#if AURALIS_SERIAL_LINK
+#if !AURALIS_BLE_ENABLED
+#error "AURALIS_SERIAL_LINK needs the link layer: build with --ble (AURALIS_BLE_ENABLED=1)"
+#endif
+#if !(defined(AURALIS_DIAGNOSTIC_BUILD) && AURALIS_DIAGNOSTIC_BUILD)
+#error "AURALIS_SERIAL_LINK (USB bench link) is for the diagnostic build only"
+#endif
+#include "serial_link_esp32.h"
+#define SER_ONLY(x) x
+#else
+#define SER_ONLY(x)
+#endif
 #if AURALIS_P4_FAMILY
 #include "driver/gpio.h"
 #include "driver/ledc.h"
@@ -639,6 +656,7 @@ void ppgService(int64_t now) {
     }
     for (int i = 0; i < fs.available; i++) ppgRaw[i] = max30100_decode_ir(b + 4 * i);
     n = fs.available;
+    SER_ONLY(serRawPpg(ppgRaw, n));                                      // bench raw-sample line: a copy
     ppgLastSampleUs = tRead;
     rsh_data_ok(&REL.ppg);                                             // samples flow: healthy (clears a fault)
   }
@@ -711,6 +729,7 @@ void adsService(int64_t now) {
         float r = afe_ntc_ohm(code * AFE_ADS_LSB_V, supplyV, R_NTC_FIXED_OHM);
         tempC = afe_ntc_celsius(r, NTC_R0_OHM, NTC_BETA_K, NTC_T0_C) + TEMP_OFFSET_C;
         needTemp = false;
+        SER_ONLY(serRawTemp(tempC, supplyV));                          // bench raw-sample line: a copy
       }
     }
   }
@@ -780,7 +799,10 @@ void motionService(int64_t nowUs) {                    // every loop pass, only 
   if (nowUs - tImu >= 20000) {
     tImu = nowUs;
     float g;
-    if (ms_sample(&MOT, nowMs, &g)) ip_push_motion(&IP, g);   // +-4 g range: 8192 LSB/g
+    if (ms_sample(&MOT, nowMs, &g)) {
+      ip_push_motion(&IP, g);                          // +-4 g range: 8192 LSB/g
+      SER_ONLY(serRawMotion(g));                       // bench raw-sample line: a copy
+    }
   }
   REL.imu_read_errors = ms_error_count(&MOT);          // counted, never gating
   if (MOT.state != motLastState) {
@@ -1017,6 +1039,7 @@ static void bleOfferStatus(int snapshot) {
   uint8_t body[BLP_MAX_BODY];
   uint16_t n = blr_status_body(body, sizeof body, &REL, &IP, &AM, &PW, &wd, bleLastWindow, ms, &dm, &hw);
   if (n) blk_offer_status(&BLE_LINK, body, n, snapshot, ms);
+  SER_ONLY(if (n) blk_offer_status(&SER_LINK, body, n, snapshot, ms));
 }
 
 // Existing command paths only (the same calls as the serial 'c' and 'd' commands). Reached only when the link layer
@@ -1042,6 +1065,7 @@ static void bleStates(void *, uint8_t *rel, uint8_t *am) { *rel = (uint8_t)REL.s
 [[maybe_unused]] static void bleOnButton(const eb_event &e) {
   blr_event ev; ev.kind = BLP_EV_BUTTON; ev.a = e.kind; ev.b = 0; ev.detail = e.seq; ev.t_ms = e.t_ms;
   blk_offer_event(&BLE_LINK, &ev, millis());
+  SER_ONLY(blk_offer_event(&SER_LINK, &ev, millis()));
 }
 
 static void bleOpenPairing() {
@@ -1093,7 +1117,9 @@ static void bleStart(uint32_t bootId) {
   hal.clear_subscription = bleHalClearSubscription; hal.lock = bleLock; hal.unlock = bleUnlock;
   hal.execute = bleExecute; hal.states = bleStates; hal.ctx = nullptr;
   blk_init(&BLE_LINK, &hal, ok, millis());
+  BLE_LINK.diag_build = AURALIS_DIAGNOSTIC_BUILD ? 1 : 0;   // records carry DIAG_BUILD like DEVICE_INFO (diag build)
   if (ok) blk_set_info(&BLE_LINK, body, n, millis());
+  SER_ONLY(serStart(body, n, bleStates, millis()));   // independent of the BLE stack: works when BLE failed
   Serial.printf("BLE: %s (protocol %d.%d, Bluedroid, core library BLE %s)%s\n", ok ? "advertising as \"" BLP_DEVICE_NAME "\"" : "INITIALISATION FAILED",
                 BLP_PROTO_MAJOR, BLP_PROTO_MINOR, ESP_ARDUINO_VERSION_STR,
                 ok ? "" : " - BLE stays off; monitoring and safety behaviour are unaffected");
@@ -1104,12 +1130,13 @@ static void bleStart(uint32_t bootId) {
 static void bleService() {
   uint32_t ms = millis();
   blk_service(&BLE_LINK, ms);
-  if (!BLE_LINK.init_ok) return;
+  SER_ONLY(serService(ms));
+  if (!BLE_LINK.init_ok SER_ONLY(&& !SER_LINK.init_ok)) return;
   blr_event ev[BLR_WATCH_MAX];
   int n = blr_watch_poll(&bleWatch, &REL, &AM, AURALIS_P4_FAMILY ? PWR.reasons : 0u,
                          blp_code(BLP_ACT_FAULT_NAMES, 5, actuatorFaultId()), ms, ev);
-  for (int i = 0; i < n; i++) blk_offer_event(&BLE_LINK, &ev[i], ms);
-  if (n || blk_wants_status(&BLE_LINK)) bleOfferStatus(n == 0);
+  for (int i = 0; i < n; i++) { blk_offer_event(&BLE_LINK, &ev[i], ms); SER_ONLY(blk_offer_event(&SER_LINK, &ev[i], ms)); }
+  if (n || blk_wants_status(&BLE_LINK) SER_ONLY(|| blk_wants_status(&SER_LINK))) bleOfferStatus(n == 0);
 }
 #endif
 
@@ -1195,6 +1222,7 @@ void handleCommand(char c, int64_t now) {
 // handed to the alert manager, reported, and the actuator command is updated at once.
 void pushEdaSample(const eda_sample *e, int64_t t, const ip_ppg_status *ps) {
   DIAG(int64_t t0 = esp_timer_get_time());
+  SER_ONLY(serRawEda(e));                              // bench raw-sample line: a copy
   int got = ip_push_eda(&IP, e, t, ps, &st);
   wristLastValid = (uint8_t)(e->invalid == 0 && isfinite(e->conductance_us));
   uint32_t ms = millis();
@@ -1208,6 +1236,7 @@ void pushEdaSample(const eda_sample *e, int64_t t, const ip_ppg_status *ps) {
     report(st);
     reliabilityService(esp_timer_get_time());          // every window updates the actuator command
     BLE_ONLY(blk_offer_inference(&BLE_LINK, &st, millis()));   // a copy of the published record; nothing waits
+    SER_ONLY(blk_offer_inference(&SER_LINK, &st, millis()));   // the same record on the USB bench link
     DIAG(diagOnWindow(st, pushUs));
   }
 }

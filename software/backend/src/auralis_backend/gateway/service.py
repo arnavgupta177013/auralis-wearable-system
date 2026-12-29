@@ -26,7 +26,10 @@ connection follows the documented sequence on every connection, through ``Device
   through the gate, then record the closed connection. Every await on the transport is time-limited.
 
 Physical collection is not authorised in this release: ``GatewayService`` refuses a physical transport (as
-``ble.commands`` refuses actuator commands). Only synthetic transports run.
+``ble.commands`` refuses actuator commands). Only synthetic transports run, with one bench exception: the USB serial
+bench transport (``gateway.usb_serial_bench``), and only when the gateway is built with the explicit bench
+authorisation (the ``bench_usb_serial`` setting). That transport admits only the diagnostic bench firmware; physical
+BLE stays refused whatever the setting.
 """
 
 from __future__ import annotations
@@ -637,8 +640,12 @@ class GatewayService:
         rng: random.Random | None = None,
         monotonic: Callable[[], float] = time.monotonic,
         utc_now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        bench_authorised: bool = False,
     ) -> None:
-        if transport.kind is TransportKind.PHYSICAL_BLE and not PHYSICAL_COLLECTION_AUTHORISED:
+        # The bench exception needs both: the explicit bench setting, and a transport that declares itself the USB
+        # serial bench transport (a class constant of that transport; no other transport carries it).
+        bench = bench_authorised and getattr(transport, "bench_usb_serial", False) is True
+        if transport.kind is TransportKind.PHYSICAL_BLE and not PHYSICAL_COLLECTION_AUTHORISED and not bench:
             raise GatewayRefusedError(
                 "physical_collection_not_authorised", "physical BLE collection is not authorised in this release"
             )

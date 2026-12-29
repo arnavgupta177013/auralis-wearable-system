@@ -1,30 +1,52 @@
 import { StaleStatusNotice } from "../../components/StaleStatus";
 import { useEffect, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Bluetooth, Cpu, Droplets, HeartPulse, Laptop, Move, Radio, Server, Watch } from "lucide-react";
 import { ApiError } from "../../data/adapter";
-import type { DeviceStatus } from "../../domain/contracts";
+import type { DeviceStatus, FeatureAvailability } from "../../domain/contracts";
 import { useApp, useNow, useStream } from "../../state/context";
-import { CAPABILITIES, CONNECTION_STATES, FAULTS, FINDINGS, SENSOR_STATUS, describe } from "../../domain/codes";
+import { CAPABILITIES, CONNECTION_STATES, ERROR_CODES, FAULTS, FINDINGS, SENSOR_STATUS, describe } from "../../domain/codes";
+import { DeviceManager } from "./DeviceManager";
 import { Button, Dialog, ErrorNotice, KeyValues, Mono, Notice, PageHeader, Panel, PanelHeader, Pill, Skeleton, cx } from "../../components/ui";
 import { age, clock, humanize } from "../../lib/format";
 import { gatewayLink } from "../../state/stream";
 
 export function Device() {
-  const { source, deviceId, prefs } = useApp();
+  const { source, deviceId, prefs, liveProblem, session } = useApp();
+  const qc = useQueryClient();
   const now = useNow();
   const state = useStream((s) => s);
-  const device = useQuery({ queryKey: ["device", deviceId], queryFn: () => source.rest.get_device(deviceId) });
-  const caps = useQuery({ queryKey: ["capabilities", deviceId], queryFn: () => source.rest.get_device_capabilities(deviceId) });
-  const link = useQuery({ queryKey: ["link", deviceId], queryFn: () => source.rest.get_link_diagnostics(deviceId), refetchInterval: 10000 });
-  const features = useQuery({ queryKey: ["features"], queryFn: () => source.rest.list_feature_availability() });
+  const backend = source.kind === "http";
+  // Re-read while the page is open: identity and firmware come from the device's DEVICE_INFO, recorded at connection.
+  const device = useQuery({ queryKey: ["device", deviceId], queryFn: () => source.rest.get_device(deviceId!), enabled: deviceId !== null, refetchInterval: 10_000 });
+  const caps = useQuery({ queryKey: ["capabilities", deviceId], queryFn: () => source.rest.get_device_capabilities(deviceId!), enabled: deviceId !== null });
+  // Link diagnostics are planned in the gateway, not served: backend mode does not ask for them.
+  const link = useQuery({ queryKey: ["link", deviceId], queryFn: () => source.rest.get_link_diagnostics(deviceId!), refetchInterval: 10000, enabled: deviceId !== null && !backend });
+  const features = useQuery({ queryKey: ["features"], queryFn: () => source.rest.list_feature_availability(), refetchInterval: 30_000 });
+  const discovery = useQuery({ queryKey: ["discovery"], queryFn: () => source.rest.get_discovery(), enabled: backend && deviceId === null, refetchInterval: 15000 });
+  const transport = useQuery({ queryKey: ["transport"], queryFn: () => source.rest.get_transport(), enabled: backend, staleTime: 60_000 });
+  const usbBench = transport.data?.link === "usb_serial_bench";
   const [pairing, setPairing] = useState(false);
   const info = device.data?.last_device_info;
   const st = state.status;
   const compat = state.compatibility;
   const gw = gatewayLink(state, now);
-  const reconnect = useMutation({ mutationFn: () => source.rest.request_connection(deviceId) });
+  const reconnect = useMutation({ mutationFn: () => source.rest.request_connection(deviceId!) });
+  // Removing a device is an admin operation of the gateway: offered only to a browser enrolled with administration.
+  const admin = backend && Boolean(session?.scopes.includes("admin"));
+  const [removing, setRemoving] = useState(false);
+  const remove = useMutation({
+    mutationFn: () => source.rest.revoke_device(deviceId!, crypto.randomUUID()),
+    onSuccess: () => {
+      setRemoving(false);
+      void qc.invalidateQueries({ queryKey: ["devices"] });
+      void qc.invalidateQueries({ queryKey: ["device", deviceId] });
+    },
+  });
+  // The latest window's own signal measurements: shown even when the window was withheld, never derived.
+  const lastSignal = state.windows.at(-1)?.window.signal ?? null;
+  const fx = (v: number | null | undefined, d: number, unit: string) => (v === null || v === undefined || !Number.isFinite(v) ? null : `${v.toFixed(d)} ${unit}`);
   const heldForConsent = state.connection === "disconnected" && state.connectionReason?.includes("consent");
 
   return (
@@ -35,6 +57,56 @@ export function Device() {
         actions={<Button onClick={() => setPairing(true)}>Pair a device</Button>}
       />
 
+      {(usbBench || state.benchOnly) && (
+        <div className="mb-5">
+          <Notice tone="amber" title="Bench only: never connect a person">
+            {usbBench ? "The gateway runs the USB bench link. " : ""}
+            {state.benchOnly
+              ? "This wearable runs its bench-only configuration: the electrodes are excited for resistor fixtures without the battery-only interlock. "
+              : "Only the diagnostic bench firmware is accepted on this link. "}
+            Connect test fixtures (a resistor on the electrode terminals, a reflective target over the pulse sensor). The values are bench
+            measurements of those fixtures, not physiological data.
+          </Notice>
+        </div>
+      )}
+      {backend && deviceId === null && (
+        <div className="mb-5">
+          <Notice tone="quiet" title="No device registered with the gateway">
+            Live values appear only from a registered device, and the gateway decides what counts as one.
+            {discovery.data && (
+              <>
+                {" "}
+                Device adapter: <strong className="font-medium">{humanize(discovery.data.adapter)}</strong>.{" "}
+                {discovery.data.guidance.join(" ")}
+              </>
+            )}
+            {discovery.error && <> {describe(ERROR_CODES, discovery.error instanceof ApiError ? discovery.error.code : "internal_error").detail}</>}
+          </Notice>
+        </div>
+      )}
+      {liveProblem && (
+        <div className="mb-5">
+          <ErrorNotice error={liveProblem} />
+        </div>
+      )}
+      {backend && deviceId !== null && !heldForConsent && (state.connection === "disconnected" || state.connection === "faulted") && (
+        <div className="mb-5">
+          <Notice
+            tone="amber"
+            title={state.connection === "faulted" ? "Connection problem" : "Wearable disconnected"}
+            action={
+              <Button size="sm" variant="primary" disabled={reconnect.isPending} onClick={() => reconnect.mutate()}>
+                {reconnect.isPending ? "Connecting…" : "Connect"}
+              </Button>
+            }
+          >
+            The gateway is not connected to this device. Asking it to connect needs the storage consent; the time while
+            disconnected stays a gap.
+            {reconnect.data && !reconnect.data.accepted && <> The gateway did not start a connection{reconnect.data.reason ? ` (${humanize(reconnect.data.reason)})` : ""}.</>}
+            {reconnect.error != null && <> {describe(ERROR_CODES, reconnect.error instanceof ApiError ? reconnect.error.code : "internal_error").detail}</>}
+          </Notice>
+        </div>
+      )}
       {heldForConsent && (
         <div className="mb-5">
           <Notice
@@ -59,6 +131,24 @@ export function Device() {
         </div>
       )}
 
+      <Dialog
+        open={removing}
+        onClose={() => { setRemoving(false); remove.reset(); }}
+        title="Remove this device?"
+        footer={
+          <Button variant="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>
+            {remove.isPending ? "Removing…" : "Remove device"}
+          </Button>
+        }
+      >
+        <div className="space-y-3 text-[14px] leading-6 text-ink-2">
+          <p>The gateway disconnects the wearable and refuses its connections from now on. Its stored records are kept until you delete them. To use it again, pair it as a new device.</p>
+          {remove.error && <ErrorNotice error={remove.error} />}
+        </div>
+      </Dialog>
+
+      <DeviceManager />
+
       <HardwareOverview info={info} st={st} connection={state.connection} />
 
       <StaleStatusNotice />
@@ -66,7 +156,7 @@ export function Device() {
         <PanelHeader id="dev-path" title="Data path" sub="The browser never talks to the wearable directly; the local gateway owns BLE, decoding and compatibility." />
         <div className="grid items-stretch gap-3 px-5 pb-5 md:grid-cols-[1fr_auto_1fr_auto_1fr]">
           <Node icon={Watch} title="Wearable" sub={info ? `${humanize(info.hw_revision)}, firmware ${info.fw_version}` : "—"} />
-          <Hop label={`BLE ${info ? `${info.protocol_major}.${info.protocol_minor}` : ""}, LE Secure Connections`} tone={state.connection ? CONNECTION_STATES[state.connection].tone : "quiet"} state={state.connection ? CONNECTION_STATES[state.connection].label : "Unknown"} />
+          <Hop label={usbBench ? `USB bench link, protocol ${info ? `${info.protocol_major}.${info.protocol_minor}` : ""} (wired, not encrypted)` : `BLE ${info ? `${info.protocol_major}.${info.protocol_minor}` : ""}, LE Secure Connections`} tone={state.connection ? CONNECTION_STATES[state.connection].tone : "quiet"} state={state.connection ? CONNECTION_STATES[state.connection].label : "Unknown"} />
           <Node icon={Server} title="Local gateway" sub="Validates, stores, serves records" />
           <Hop label="Realtime connection" tone={gw === "connected" ? "teal" : gw === "unreachable" ? "amber" : "quiet"} state={gw === "connected" ? "Connected" : gw === "unreachable" ? "Unreachable" : humanize(gw)} />
           <Node icon={Laptop} title="This app" sub={`Last message ${state.lastMessageSentAt ? age(state.lastMessageSentAt, now) : "—"}`} />
@@ -75,7 +165,23 @@ export function Device() {
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-2">
         <Panel aria-labelledby="dev-id">
-          <PanelHeader id="dev-id" title="Identity" sub={device.data?.display_name} aside={device.data && <Pill tone="quiet">Registered</Pill>} />
+          <PanelHeader
+            id="dev-id"
+            title="Identity"
+            sub={device.data?.display_name}
+            aside={
+              device.data && (
+                <span className="flex items-center gap-2">
+                  <Pill tone={device.data.revoked ? "red" : "quiet"}>{device.data.revoked ? "Removed" : "Registered"}</Pill>
+                  {admin && !device.data.revoked && (
+                    <Button size="sm" variant="danger" onClick={() => setRemoving(true)}>
+                      Remove
+                    </Button>
+                  )}
+                </span>
+              )
+            }
+          />
           <div className="px-5 pb-5">
             {device.isLoading ? (
               <Skeleton className="h-64" />
@@ -99,7 +205,7 @@ export function Device() {
                 ]}
               />
             ) : (
-              <p className="text-[13.5px] text-ink-3">Never connected.</p>
+              <p className="text-[13.5px] text-ink-3">{deviceId === null ? "No device registered." : "Never connected."}</p>
             )}
           </div>
         </Panel>
@@ -153,10 +259,11 @@ export function Device() {
           <div className="px-5 pb-5">
             {st ? (
               <ul className="divide-y divide-line">
-                <SensorRow name="Pulse sensor" part="MAX30100, I²C" status={st.sensors.ppg.status} detail={`${st.sensors.ppg.comm_errors} comm errors, ${st.sensors.ppg.recoveries} recoveries`} />
-                <SensorRow name="Skin conductance" part="ADS1115, wrist electrodes" status={st.sensors.eda.status} detail={`${st.sensors.eda.comm_errors} comm errors`} />
-                <SensorRow name="Motion sensor" part="MPU6500" status={st.sensors.imu.status} detail="Spread of acceleration in g; diagnostics only, not validated" />
-                <SensorRow name="Skin temperature" part="Thermistor on the ADS1115" status={st.diagnostic_measurements?.skin_temp_status === "uncalibrated_beta" ? "present_unvalidated" : "not_present"} detail="Uncalibrated; diagnostic_measurements.skin_temp_c" />
+                <SensorRow name="Pulse sensor" part="MAX30100, I²C" status={st.sensors.ppg.status} detail={[lastSignal && `Last window: quality ${fx(lastSignal.ppg_quality, 2, "") ?? "—"}, ${lastSignal.ppg_beats ?? "—"} beats${lastSignal.ppg_rate_hz != null ? `, sampled at ${lastSignal.ppg_rate_hz.toFixed(0)} Hz` : ""}`, `${st.sensors.ppg.comm_errors} comm errors, ${st.sensors.ppg.recoveries} recoveries`].filter(Boolean).join(". ")} />
+                <SensorRow name="Skin conductance" part="ADS1115, wrist electrodes" status={st.sensors.eda.status} detail={[lastSignal && `Last window: mean ${fx(lastSignal.eda_mean_us, 2, "µS") ?? "—"}, range ${fx(lastSignal.eda_range_us, 3, "µS") ?? "—"}`, `${st.sensors.eda.comm_errors} comm errors`].filter(Boolean).join(". ")} />
+                <SensorRow name="Motion sensor" part="MPU6500" status={st.sensors.imu.status} detail={`${lastSignal ? `Last window: ${fx(lastSignal.motion_sd_g, 3, "g") ?? "—"} spread of acceleration. ` : ""}Accelerometer only; diagnostics, not validated`} />
+                <SensorRow name="Skin temperature" part="Thermistor on the ADS1115" status={st.diagnostic_measurements?.skin_temp_status === "uncalibrated_beta" ? "present_unvalidated" : "not_present"} detail={`${fx(st.diagnostic_measurements?.skin_temp_c, 1, "°C") ?? "No reading"}, uncalibrated; diagnostic_measurements.skin_temp_c`} />
+                {st.diagnostic_measurements?.supply_v != null && <SensorRow name="Supply voltage" part="Measured by the firmware" status="present_unvalidated" detail={`${fx(st.diagnostic_measurements.supply_v, 2, "V")}; diagnostic_measurements.supply_v, not a battery level`} />}
                 <SensorRow name="Vibration alert" part="No actuator configured" status="not_present" detail="Not available on this board; the wearable cannot vibrate" overrideLabel="Not available" />
                 <SensorRow name="Battery" part="No battery-sensing circuit" status="not_present" detail="Battery reading unavailable" overrideLabel="Unavailable" />
               </ul>
@@ -202,7 +309,7 @@ export function Device() {
         </Panel>
 
         <Panel aria-labelledby="dev-link">
-          <PanelHeader id="dev-link" title="BLE link" aside={<Bluetooth className="size-4 text-ink-3" aria-hidden />} />
+          <PanelHeader id="dev-link" title={usbBench ? "USB bench link" : "BLE link"} aside={<Bluetooth className="size-4 text-ink-3" aria-hidden />} />
           <div className="px-5 pb-5">
             {link.data ? (
               <KeyValues
@@ -215,6 +322,8 @@ export function Device() {
                   ["Reconnects", String(link.data.reconnects)],
                 ]}
               />
+            ) : backend || deviceId === null ? (
+              <p className="text-[13.5px] text-ink-3">{backend ? "Link diagnostics are not served by the gateway in this version." : "No device registered."}</p>
             ) : (
               <Skeleton className="h-48" />
             )}
@@ -225,7 +334,7 @@ export function Device() {
                   <time className="w-16 shrink-0 text-ink-3">{clock(c.at, prefs.timeFormat, true)}</time>
                   <span className="text-ink-2">
                     {CONNECTION_STATES[c.to].label}
-                    {c.attempt ? `, attempt ${c.attempt}` : ""} <span className="text-ink-3">({c.reason})</span>
+                    {c.attempt ? `, attempt ${c.attempt}` : ""} {c.reason && <span className="text-ink-3">({c.reason})</span>}
                   </span>
                 </li>
               ))}
@@ -239,7 +348,7 @@ export function Device() {
             {caps.data ? (
               <ul className="divide-y divide-line text-[13px]">
                 {caps.data.declared.map((c) => {
-                  const refused = caps.data.refused.find((r) => r.capability === c);
+                  const refused = caps.data.refused.find((r) => r.capability === c) ?? (caps.data.supported_by_gateway[c] === "not_supported" ? { capability: c, reason: "Not supported by the gateway." } : undefined);
                   return (
                     <li key={c} className="flex items-start justify-between gap-4 py-2">
                       <div>
@@ -253,6 +362,8 @@ export function Device() {
                   );
                 })}
               </ul>
+            ) : deviceId === null ? (
+              <p className="text-[13.5px] text-ink-3">No device registered.</p>
             ) : (
               <Skeleton className="h-48" />
             )}
@@ -269,8 +380,8 @@ export function Device() {
                 <div className="font-medium text-ink">{f.feature}</div>
                 <div className="text-ink-3">{f.detail}</div>
               </div>
-              <Pill tone={f.status === "available" ? "teal" : f.status === "unsupported" ? "quiet" : "amber"} icon={false}>
-                {f.status === "available" ? "Available" : f.status === "unsupported" ? "Not supported" : f.status === "diagnostic_only" ? "Diagnostics only" : "Needs verification"}
+              <Pill tone={f.status === "available" ? "teal" : f.status === "roadmap" || f.status === "requires_firmware" ? "quiet" : "amber"} icon={false}>
+                {FEATURE_STATUS_LABEL[f.status]}
               </Pill>
             </div>
           )) ?? <Skeleton className="h-40 md:col-span-2" />}
@@ -282,6 +393,15 @@ export function Device() {
   );
 }
 
+/** Feature-availability statuses as the device integration guide (section 3) says to show them. */
+const FEATURE_STATUS_LABEL: Record<FeatureAvailability["status"], string> = {
+  available: "Available",
+  requires_backend: "Not available yet",
+  requires_firmware: "Not provided by this device",
+  requires_physical_verification: "Not verified on hardware",
+  roadmap: "Not available on this hardware",
+};
+
 /** The four parts of the as-built P4, with what each reports now. */
 function HardwareOverview({ info, st, connection }: { info: { fw_version: string; protocol_major: number; protocol_minor: number; board: string } | null | undefined; st: DeviceStatus | null; connection: string | null }) {
   const status = (s: string | undefined) => (s ? SENSOR_STATUS[s]?.label ?? humanize(s) : "No status yet");
@@ -292,33 +412,33 @@ function HardwareOverview({ info, st, connection }: { info: { fw_version: string
   ];
   return (
     <div className="mb-5 grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-      <section aria-labelledby="hw-ctrl" className="flex flex-col justify-between rounded-[28px] bg-brand-deep p-6 text-white">
+      <section aria-labelledby="hw-ctrl" className="flex flex-col justify-between rounded-[28px] bg-surface text-ink ring-1 ring-inset ring-line shadow-[var(--shadow-card)] p-6">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="text-[13px] text-white/75">Controller</p>
+            <p className="text-[13px] text-ink-3">Controller</p>
             <h2 id="hw-ctrl" className="mt-1 font-serif text-[30px] leading-tight">XIAO ESP32-C3</h2>
           </div>
-          <Cpu className="size-6 text-white/80" aria-hidden />
+          <Cpu className="size-6 text-brand" aria-hidden />
         </div>
         <dl className="mt-6 grid grid-cols-2 gap-3 text-[13px]">
           <div>
-            <dt className="text-white/70">Firmware</dt>
+            <dt className="text-ink-3">Firmware</dt>
             <dd className="mt-0.5 font-medium">{info?.fw_version ?? "—"}</dd>
           </div>
           <div>
-            <dt className="text-white/70">Protocol</dt>
+            <dt className="text-ink-3">Protocol</dt>
             <dd className="mt-0.5 font-medium">{info ? `${info.protocol_major}.${info.protocol_minor}` : "—"}</dd>
           </div>
           <div>
-            <dt className="text-white/70">Link</dt>
+            <dt className="text-ink-3">Link</dt>
             <dd className="mt-0.5 font-medium">{connection ? CONNECTION_STATES[connection as keyof typeof CONNECTION_STATES]?.label ?? humanize(connection) : "Unknown"}</dd>
           </div>
           <div>
-            <dt className="text-white/70">Battery</dt>
+            <dt className="text-ink-3">Battery</dt>
             <dd className="mt-0.5 font-medium">Reading unavailable</dd>
           </div>
         </dl>
-        <p className="mt-5 border-t border-white/15 pt-4 text-[12.5px] leading-5 text-white/75">Perfboard P4, as built. Vibration output is not fitted, so no alert can vibrate.</p>
+        <p className="mt-5 border-t border-line pt-4 text-[12.5px] leading-5 text-ink-3">Perfboard P4, as built. Vibration output is not fitted, so no alert can vibrate.</p>
       </section>
       <ul className="grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-3">
         {parts.map(({ name, role, reports, bg, ink, Icon, status: stx }) => (
@@ -380,7 +500,103 @@ function SensorRow({ name, part, status, detail, overrideLabel }: { name: string
 }
 
 /** Guided pairing (discovery, compatibility, connection). Gateway operations are planned; this runs on fixtures. */
-function PairingDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+function PairingDialog(props: { open: boolean; onClose: () => void }) {
+  const { source } = useApp();
+  return source.kind === "http" ? <BackendPairingDialog {...props} /> : <DemoPairingDialog {...props} />;
+}
+
+/**
+ * Backend mode: discovery, registration and connection are the gateway's own operations (device integration guide
+ * sections 4 to 6). Each step shows what the gateway answered; nothing is simulated.
+ */
+function BackendPairingDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { source } = useApp();
+  const queryClient = useQueryClient();
+  const [error, setError] = useState<unknown>(null);
+  const [scanning, setScanning] = useState(false);
+  const discovery = useQuery({ queryKey: ["discovery"], queryFn: () => source.rest.get_discovery(), enabled: open, refetchInterval: scanning ? 1500 : false });
+  useEffect(() => {
+    if (scanning && discovery.data && !discovery.data.scanning) setScanning(false);
+  }, [scanning, discovery.data]);
+  useEffect(() => {
+    if (!open) {
+      setError(null);
+      setScanning(false);
+    }
+  }, [open]);
+  const scan = useMutation({
+    mutationFn: () => source.rest.start_scan(10),
+    onMutate: () => setError(null),
+    onSuccess: (d) => {
+      queryClient.setQueryData(["discovery"], d);
+      setScanning(d.scanning);
+    },
+    onError: setError,
+  });
+  const register = useMutation({
+    mutationFn: (candidateId: string) => source.rest.register_device({ candidate_id: candidateId }, crypto.randomUUID()),
+    onMutate: () => setError(null),
+    onSuccess: async (d) => {
+      await queryClient.invalidateQueries({ queryKey: ["devices"] });
+      await source.rest.request_connection(d.device_id).catch(setError);
+    },
+    onError: setError,
+  });
+  const d = discovery.data;
+
+  return (
+    <Dialog open={open} onClose={onClose} title="Pair a device" wide footer={<Button variant="primary" disabled={scan.isPending || scanning} onClick={() => scan.mutate()}>{scanning ? "Scanning…" : "Scan for devices"}</Button>}>
+      <Notice title="Runs on the gateway">Discovery, registration and connection are done by the local gateway. This dialog shows what it reports, including when it cannot reach a device.</Notice>
+      {error != null && (
+        <div className="mt-4">
+          <ErrorNotice error={error} />
+        </div>
+      )}
+      {d && (
+        <div className="mt-4 space-y-3 text-[13.5px] text-ink-2">
+          <p>
+            Device adapter: <strong className="font-medium text-ink">{humanize(d.adapter)}</strong>
+            {d.scanning && d.scan_ends_at ? `, scanning until ${clock(d.scan_ends_at, "24h", true)}` : ""}.
+          </p>
+          {d.guidance.length > 0 && (
+            <ul className="list-disc space-y-1 pl-5">
+              {d.guidance.map((g) => (
+                <li key={g}>{g}</li>
+              ))}
+            </ul>
+          )}
+          {d.candidates.length > 0 ? (
+            <ul className="divide-y divide-line">
+              {d.candidates.map((c) => (
+                <li key={c.candidate_id} className="flex items-center justify-between gap-4 py-3">
+                  <div>
+                    <div className="text-[14px] font-medium text-ink">{c.advertised_name}</div>
+                    <div className="text-[12.5px] text-ink-3 tabular">
+                      {c.service_uuid_present ? "AURALIS service present" : "No AURALIS service"}
+                      {c.rssi_dbm != null ? `, signal ${c.rssi_dbm} dBm` : ""}
+                      {c.already_registered_device_id ? ", already registered" : ""}
+                    </div>
+                  </div>
+                  {c.service_uuid_present && !c.already_registered_device_id ? (
+                    <Button size="sm" variant="primary" disabled={register.isPending} onClick={() => register.mutate(c.candidate_id)}>
+                      Register
+                    </Button>
+                  ) : (
+                    <Pill tone="quiet">{c.service_uuid_present ? "Registered" : "Not supported"}</Pill>
+                  )}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            !d.scanning && <p className="text-ink-3">No devices found.</p>
+          )}
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+function DemoPairingDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [step, setStep] = useState<"intro" | "scanning" | "results" | "connecting" | "done">("intro");
   const [progress, setProgress] = useState(0);
   useEffect(() => {

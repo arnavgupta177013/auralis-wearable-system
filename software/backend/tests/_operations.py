@@ -93,6 +93,7 @@ class World:
             "create_session_annotation": lambda: NOTE,
             "replace_retention": lambda: {"records_days": 3650, "logs_days": 30},
             "grant_consent": lambda: {"purpose": "export", "policy_version": "export-1"},
+            "select_usb_port": lambda: {"port": None},
         }.get(operation, lambda: None)()
         headers = dict(BROWSER) if operation in BROWSER_OPERATIONS else bearer(self.session)
         if operation in ("register_device", "revoke_device", "create_session_annotation"):

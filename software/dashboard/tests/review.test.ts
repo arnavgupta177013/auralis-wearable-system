@@ -40,7 +40,7 @@ describe("review build", () => {
     await source.rest.withdraw_consent("local_storage");
     await expect(source.rest.request_connection("dev")).rejects.toMatchObject({ code: "consent_required" });
     await source.rest.grant_consent({ purpose: "local_storage", policy_version: "local-storage-1" });
-    await expect(source.rest.request_connection("dev")).resolves.toEqual({ accepted: true });
+    await expect(source.rest.request_connection("dev")).resolves.toEqual({ device_id: "dev_0000000000simp4wearable01", accepted: true, state: "connecting", reason: null });
     const summary = await source.rest.get_privacy_summary();
     expect(summary.consents).toHaveLength(3);
   });

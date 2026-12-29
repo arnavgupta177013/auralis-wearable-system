@@ -12,6 +12,8 @@ import { age } from "../lib/format";
 import { NOTIFICATION_TEXT } from "../features/alerts/notificationText";
 import { CommandPalette } from "./CommandPalette";
 import { REVIEW, REVIEW_HIDDEN_SCENARIOS } from "./scope";
+import { originLabel } from "../domain/origin";
+import { DEMO, MODE_SWITCHABLE, leaveDemo } from "./dataMode";
 
 type NavItem = { to: string; label: string; short?: string; icon: typeof Gauge; end?: boolean; badge?: "alerts" };
 type NavGroup = { label: string; items: NavItem[] };
@@ -29,9 +31,11 @@ const PATIENT_NAV: NavGroup[] = [
     label: "Monitoring",
     items: [
       { to: "/app/now", label: "Right now", icon: Gauge },
+      { to: "/app/dashboard", label: "Live dashboard", short: "Dashboard", icon: LayoutDashboard },
       { to: "/app/live", label: "Live monitoring", short: "Live", icon: Activity },
       { to: "/app/alerts", label: "Alerts and events", short: "Alerts", icon: Bell },
       { to: "/app/sessions", label: "Sessions", icon: History },
+      { to: "/app/recording", label: "Latest recording", short: "Recording", icon: FileText },
     ],
   },
   {
@@ -44,6 +48,7 @@ const PATIENT_NAV: NavGroup[] = [
   {
     label: "About",
     items: [
+      { to: "/app/consent", label: "Consent and privacy", short: "Consent", icon: ShieldCheck },
       { to: "/app/research", label: "Research and evidence", short: "Research", icon: FlaskConical },
       { to: "/app/settings", label: "Settings and help", short: "Settings", icon: Settings2 },
     ],
@@ -141,20 +146,40 @@ export function Shell({ variant = "patient" }: { variant?: Role }) {
 
 /** Shown at the foot of every screen. */
 export function AppFooter() {
+  const { source } = useApp();
   return (
     <footer className="mt-14 flex flex-wrap items-start justify-between gap-x-6 gap-y-2 border-t border-line pt-5 text-[12.5px] leading-5 text-ink-3">
       <p className="max-w-[72ch]">
-        <strong className="font-semibold text-ink-2">Research prototype, not a medical device.</strong> Auralis indicates stress-like patterns resembling a laboratory stressor response. It does not diagnose any condition. Every value in this build is simulated.
+        <strong className="font-semibold text-ink-2">Research prototype, not a medical device.</strong> Auralis indicates stress-like patterns resembling a laboratory stressor response. It does not diagnose any condition. {source.kind === "mock" ? "Every value in this build is simulated." : "Values come from the local gateway; the strip at the top says whether they are simulated or from the wearable."}
       </p>
       <p>Dept. of Medical Electronics Engineering, DSCE Bengaluru</p>
     </footer>
   );
 }
 
+/** Backend mode: the same strip, saying where the records on screen come from (their provenance origin). */
+function BackendStrip({ label }: { label: ReturnType<typeof originLabel> }) {
+  const tone = label.tone === "teal" ? "bg-teal-soft text-teal border-teal/20" : label.tone === "quiet" ? "bg-surface-2 text-ink-2 border-line" : "bg-sand-soft text-sand border-sand/20";
+  return (
+    <div className={cx("sticky top-0 z-30", tone.split(" ").slice(0, 2).join(" "))}>
+      <div className={cx("flex h-9 items-center gap-3 overflow-hidden border-b px-4 text-[12.5px] sm:px-6", tone.split(" ")[2])}>
+        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2.5 py-0.5 font-semibold">
+          <span className="size-1.5 rounded-full bg-current" aria-hidden />
+          {label.chip}
+        </span>
+        <p className="min-w-0 flex-1 truncate text-ink-2">{label.line}</p>
+      </div>
+    </div>
+  );
+}
+
 function SourceStrip({ onOpenControls, variant }: { onOpenControls: () => void; variant: Role }) {
   const demo = useDemo();
   const origin = useStream((s) => s.origin);
-  if (!demo) return null;
+  const diagnosticBuild = useStream((s) => s.diagnosticBuild);
+  const benchOnly = useStream((s) => s.benchOnly);
+  const { source } = useApp();
+  if (!demo) return <BackendStrip label={originLabel(source.kind, origin, { diagnosticBuild, benchOnly })} />;
   const meta = scenarioMeta(demo.scenario);
   return (
     <div className="sticky top-0 z-30 bg-sand-soft text-sand">
@@ -189,6 +214,11 @@ function SourceStrip({ onOpenControls, variant }: { onOpenControls: () => void; 
           <SlidersHorizontal className="size-3.5" aria-hidden />
           <span className="hidden sm:inline">Simulator</span> controls
         </button>
+        {MODE_SWITCHABLE && (
+          <button type="button" onClick={leaveDemo} className="inline-flex h-7 shrink-0 items-center rounded-full bg-surface px-3 font-medium text-ink hover:bg-surface/80">
+            Leave<span className="hidden sm:inline">&nbsp;demonstration</span>
+          </button>
+        )}
       </div>
     </div>
   );
@@ -198,8 +228,10 @@ function Sidebar({ open, onClose, variant }: { open: boolean; onClose: () => voi
   const { signOut, switchRole } = useApp();
   const nav = useNavigate();
   const groups = REVIEW ? REVIEW_NAV : variant === "clinician" ? CLINIC_NAV : PATIENT_NAV;
-  const { session } = useApp();
+  const { session, source } = useApp();
   const me = IDENTITIES[variant];
+  // Backend mode has one local identity (ADR-B11), so the fictional demo names are not shown.
+  const local = REVIEW || source.kind === "http";
   const other: Role = variant === "clinician" ? "patient" : "clinician";
   return (
     <>
@@ -243,7 +275,7 @@ function Sidebar({ open, onClose, variant }: { open: boolean; onClose: () => voi
           ))}
         </nav>
         <div className="border-t border-line p-4">
-          {!REVIEW && (
+          {!REVIEW && source.kind === "mock" && (
           <button
             type="button"
             onClick={() => {
@@ -263,11 +295,11 @@ function Sidebar({ open, onClose, variant }: { open: boolean; onClose: () => voi
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2.5">
               <span className={cx("grid size-9 shrink-0 place-items-center rounded-full text-[12.5px] font-semibold", variant === "clinician" ? "bg-brand-deep text-white" : "bg-hr-soft text-hr")}>
-                {variant === "clinician" ? <Stethoscope className="size-4" aria-hidden /> : REVIEW ? <ShieldCheck className="size-4" aria-hidden /> : me.name.split(" ").map((x) => x[0]).join("")}
+                {variant === "clinician" ? <Stethoscope className="size-4" aria-hidden /> : local ? <ShieldCheck className="size-4" aria-hidden /> : me.name.split(" ").map((x) => x[0]).join("")}
               </span>
               <div className="min-w-0">
-                <div className="truncate text-[13px] font-medium text-ink">{REVIEW ? (session?.clientLabel ?? "This browser") : me.name}</div>
-                <div className="truncate text-[11.5px] text-ink-3">{REVIEW ? "Enrolled with the local gateway" : `${me.title}, fictional`}</div>
+                <div className="truncate text-[13px] font-medium text-ink">{local ? (session?.clientLabel ?? "This browser") : me.name}</div>
+                <div className="truncate text-[11.5px] text-ink-3">{local ? "Enrolled with the local gateway" : `${me.title}, fictional`}</div>
               </div>
             </div>
             <button type="button" onClick={() => signOut("user")} className="grid size-9 place-items-center rounded-md text-ink-3 hover:bg-surface-2 hover:text-ink" aria-label="Sign out">
@@ -282,7 +314,7 @@ function Sidebar({ open, onClose, variant }: { open: boolean; onClose: () => voi
 
 function AlertBadge() {
   const cohort = useCohort();
-  const n = cohort.allAlerts().filter((a) => a.status === "new").length;
+  const n = DEMO ? cohort.allAlerts().filter((a) => a.status === "new").length : 0;
   if (!n) return null;
   return <span className="grid min-w-5 place-items-center rounded-full bg-amber px-1.5 text-[11px] leading-5 font-semibold text-surface tabular">{n}</span>;
 }
@@ -324,7 +356,7 @@ function TopBar({ onMenu, onCommand, variant }: { onMenu: () => void; onCommand:
           {variant === "clinician" ? "Find a patient or screen" : "Jump to…"}
           <kbd className="ml-2 rounded border border-line px-1.5 text-[11px]">Ctrl K</kbd>
         </button>
-        {REVIEW ? null : variant === "clinician" ? <ClinicBell /> : <Notifications />}
+        {REVIEW || !DEMO ? null : variant === "clinician" ? <ClinicBell /> : <Notifications />}
       </div>
       <div className="border-t border-line px-4 py-2 sm:hidden">{variant === "clinician" ? <ClinicStatus /> : <ConnectionPills />}</div>
     </div>
@@ -334,6 +366,12 @@ function TopBar({ onMenu, onCommand, variant }: { onMenu: () => void; onCommand:
 function ClinicStatus() {
   const cohort = useCohort();
   const now = useNow(15000);
+  if (!DEMO)
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <Pill tone="quiet">No patients: awaiting backend roles and consent</Pill>
+      </div>
+    );
   const online = cohort.patients.filter((p) => ["live", "monitoring"].includes(cohort.status(p.id))).length;
   return (
     <div className="flex flex-wrap items-center gap-2">

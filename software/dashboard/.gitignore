@@ -2,4 +2,7 @@ node_modules/
 dist/
 dist-full/
 dist-single/
+dist-demo/
+dist-full-demo/
 *.tsbuildinfo
+dist-review

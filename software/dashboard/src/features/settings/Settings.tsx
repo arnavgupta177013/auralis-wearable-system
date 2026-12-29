@@ -3,11 +3,12 @@ import { useLocation } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApp } from "../../state/context";
 import { Button, Dialog, Disclosure, ErrorNotice, KeyValues, Notice, PageHeader, Panel, PanelHeader, Segmented, Skeleton, Switch } from "../../components/ui";
-import type { AppNotification, ConsentPurpose, DeletionRequest, Preferences } from "../../domain/contracts";
-import { bytes, date, humanize } from "../../lib/format";
+import type { AppNotification, AuthClient, ConsentPurpose, DeletionRequest, Preferences } from "../../domain/contracts";
+import { bytes, date, dateTime, humanize } from "../../lib/format";
 import { ApiError } from "../../data/adapter";
 
 const SECTIONS = [
+  ["account", "Account"],
   ["display", "Display"],
   ["goal", "Wear-time goal"],
   ["notifications", "Notifications"],
@@ -41,6 +42,7 @@ export function Settings() {
           </ul>
         </nav>
         <div className="max-w-3xl space-y-5">
+          <AccountSection />
           <DisplaySection />
           <GoalSection />
           <NotificationSection />
@@ -73,6 +75,72 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
       </div>
       {children}
     </div>
+  );
+}
+
+/** Who this browser is to the gateway, and (with administration) every browser enrolled with it. */
+function AccountSection() {
+  const { source, session, signOut } = useApp();
+  const qc = useQueryClient();
+  const admin = Boolean(session?.scopes.includes("admin"));
+  const clients = useQuery({ queryKey: ["auth-clients"], queryFn: () => source.rest.list_auth_clients(), enabled: source.kind === "http" && admin });
+  const revoke = useMutation({ mutationFn: (id: string) => source.rest.revoke_auth_client(id), onSuccess: () => qc.invalidateQueries({ queryKey: ["auth-clients"] }) });
+  const [pending, setPending] = useState<AuthClient | null>(null);
+  if (source.kind === "mock")
+    return (
+      <Section id="account" title="Account" sub="Demonstration: a fictional participant, signed in without a gateway.">
+        <Row label="Signed in as" hint="Fictional; no account exists.">
+          <Button size="sm" onClick={() => signOut("user")}>Sign out</Button>
+        </Row>
+      </Section>
+    );
+  return (
+    <Section id="account" title="Account" sub="The gateway on this computer has one identity, the participant. Each browser that signs in is an enrolled client of it.">
+      <Row label={session?.clientLabel ?? "This browser"} hint={`Can ${(session?.scopes ?? []).join(", ")}. The session renews itself while the gateway's cookie is valid.`}>
+        <Button size="sm" onClick={() => signOut("user")}>Sign out</Button>
+      </Row>
+      {!admin ? (
+        <p className="border-t border-line pt-3 text-[13px] leading-5 text-ink-3">To remove devices, revoke other browsers or change retention, sign out and enrol again with “Also let this browser administer the gateway”. The gateway console shows that request beside the code.</p>
+      ) : clients.isLoading ? (
+        <Skeleton className="h-24" />
+      ) : clients.error ? (
+        <ErrorNotice error={clients.error} onRetry={() => clients.refetch()} />
+      ) : (
+        <>
+          <h3 className="mt-3 mb-1 text-[13px] font-semibold text-ink">Browsers enrolled with this gateway</h3>
+          {revoke.error && <ErrorNotice error={revoke.error} />}
+          <ul className="divide-y divide-line border-t border-line">
+            {(clients.data ?? []).map((c) => (
+              <li key={c.client_id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-[13.5px]">
+                <span className="min-w-0">
+                  <span className="font-medium text-ink">{c.label}</span>
+                  <span className="block text-[12px] text-ink-3">
+                    {c.state === "active" ? `Active, last renewed ${dateTime(c.refreshed_at)}` : c.state === "revoked" ? `Revoked (${humanize(c.revoke_reason ?? "revoked").toLowerCase()})` : "Expired"}. {c.scopes.join(", ")}. {c.origin}
+                  </span>
+                </span>
+                {c.state === "active" && (
+                  <Button size="sm" variant="danger" disabled={revoke.isPending} onClick={() => setPending(c)}>
+                    Revoke
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <Dialog
+        open={pending !== null}
+        onClose={() => setPending(null)}
+        title={`Revoke “${pending?.label ?? ""}”?`}
+        footer={
+          <Button variant="danger" onClick={() => { if (pending) revoke.mutate(pending.client_id); setPending(null); }}>
+            Revoke
+          </Button>
+        }
+      >
+        <p className="text-[14px] leading-6 text-ink-2">That browser is signed out and must enrol again with a new code from the gateway console. If it is this browser, you are signed out too.</p>
+      </Dialog>
+    </Section>
   );
 }
 
@@ -118,7 +186,8 @@ const KINDS: { kind: AppNotification["kind"]; label: string; hint: string }[] = 
 function NotificationSection() {
   const { source } = useApp();
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ["preferences"], queryFn: () => source.rest.get_preferences() });
+  // Notification preferences are a planned gateway operation (not served yet): backend mode does not ask for them.
+  const q = useQuery({ queryKey: ["preferences"], queryFn: () => source.rest.get_preferences(), enabled: source.kind === "mock" });
   const m = useMutation({
     mutationFn: (p: Preferences) => source.rest.replace_preferences(p, p.revision),
     onSuccess: (p) => qc.setQueryData(["preferences"], p),
@@ -129,7 +198,9 @@ function NotificationSection() {
   const p = q.data;
   return (
     <Section id="notifications" title="Notifications" sub="Messages in this app. They never change the wearable's own vibration alert.">
-      {q.isLoading ? (
+      {source.kind === "http" ? (
+        <p className="text-[13.5px] leading-5 text-ink-2">Notification preferences are not served by the gateway yet, so there is nothing to switch on or off here. The wearable's events are listed under Alerts and events.</p>
+      ) : q.isLoading ? (
         <Skeleton className="h-48" />
       ) : q.error ? (
         <ErrorNotice error={q.error} onRetry={() => q.refetch()} />
@@ -155,8 +226,9 @@ const CONSENT_TEXT: Record<ConsentPurpose, { label: string; hint: string }> = {
 };
 
 function PrivacySection() {
-  const { source, signOut } = useApp();
+  const { source, signOut, session } = useApp();
   const qc = useQueryClient();
+  const admin = source.kind === "mock" || Boolean(session?.scopes.includes("admin"));
   const consents = useQuery({ queryKey: ["consents"], queryFn: () => source.rest.list_consents() });
   const summary = useQuery({ queryKey: ["privacy"], queryFn: () => source.rest.get_privacy_summary() });
   const toggle = useMutation({
@@ -207,7 +279,9 @@ function PrivacySection() {
       ) : (
         <Skeleton className="h-40" />
       )}
-      <Row label="Keep records for" hint="Older records are deleted by the gateway.">
+      <Row label="Keep records for" hint={admin ? "Older records are deleted by the gateway." : "Changing it needs a browser enrolled with administration (see Account)."}>
+        {retention.error && <ErrorNotice error={retention.error} />}
+        <fieldset disabled={!admin || retention.isPending} className="disabled:opacity-60">
         <Segmented
           label="Retention"
           value={String(summary.data?.retention.records_days ?? "none")}
@@ -219,14 +293,15 @@ function PrivacySection() {
             { value: "none", label: "Until deleted" },
           ]}
         />
+        </fieldset>
       </Row>
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-sm)] border border-red/30 bg-red-soft/40 p-4">
         <div>
           <div className="text-[14px] font-medium text-ink">Delete all personal data</div>
-          <div className="text-[13px] text-ink-3">Removes devices, sessions, records and exports from the gateway, and clears this app's cache.</div>
+          <div className="text-[13px] text-ink-3">{source.kind === "http" ? "Deletion requests are not served by the gateway yet. Until then the gateway's own storage tools remove data (backend README, storage commands)." : "Removes devices, sessions, records and exports from the gateway, and clears this app's cache."}</div>
         </div>
-        <Button variant="danger" onClick={() => setDeleting(true)}>
-          Delete all data
+        <Button variant="danger" onClick={() => setDeleting(true)} disabled={source.kind === "http"}>
+          {source.kind === "http" ? "Not served yet" : "Delete all data"}
         </Button>
       </div>
       <Dialog
@@ -302,6 +377,7 @@ function TroubleshootingSection() {
 }
 
 function AboutSection() {
+  const { source } = useApp();
   return (
     <Section id="about" title="About AURALIS">
       <p className="text-[14px] leading-6 text-ink-2">
@@ -310,11 +386,11 @@ function AboutSection() {
       <KeyValues
         className="mt-4"
         rows={[
-          ["App", "0.4.0, simulated-data scope"],
-          ["Contract baseline", "main @ 72ed46a"],
+          ["App", `0.6.0, ${source.kind === "mock" ? "demonstration (simulated data)" : "backend mode (local gateway)"}`],
+          ["Contract baseline", "main @ 8172814"],
           ["Hardware", "Perfboard P4, hardware code 4"],
           ["Firmware", "0.6.0"],
-          ["BLE protocol", "1.2"],
+          ["BLE protocol", "1.3"],
           ["Reference client", "1.2.0"],
         ]}
       />

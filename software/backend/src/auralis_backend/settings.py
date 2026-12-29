@@ -124,6 +124,20 @@ class Settings(BaseSettings):
     ingest_queue_capacity: int = Field(default=1024, ge=16, le=65_536)
     ingest_batch_max_records: int = Field(default=64, ge=1, le=1024)
     ingest_flush_interval_ms: int = Field(default=250, ge=1, le=5000)
+    bench_usb_serial: bool = Field(
+        default=False,
+        description=(
+            "BENCH ONLY. Start the gateway with the USB serial bench transport: a wearable running the diagnostic "
+            "bench firmware on its USB cable, with test fixtures and never a person. Needs the encrypted store and "
+            "pyserial (requirements/bench.txt). Physical BLE stays refused."
+        ),
+    )
+    bench_usb_serial_port: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Optional, with bench_usb_serial: the one serial port to use (as the OS names it, e.g. COM5). "
+        "Default: probe the Espressif USB ports.",
+    )
 
     @field_validator("bind_host")
     @classmethod
@@ -162,6 +176,21 @@ class Settings(BaseSettings):
         if unknown:
             raise ValueError(f"unknown configuration variables: {unknown}")
         return data
+
+    @field_validator("bench_usb_serial_port")
+    @classmethod
+    def _bench_port_is_a_name(cls, v: str | None) -> str | None:
+        if v is not None and (not v or any(c.isspace() or not c.isprintable() for c in v)):
+            raise ValueError("bench_usb_serial_port must be a port name such as COM5 or /dev/ttyACM0")
+        return v
+
+    @model_validator(mode="after")
+    def _bench_link_needs_the_store(self) -> Settings:
+        if self.bench_usb_serial_port is not None and not self.bench_usb_serial:
+            raise ValueError("bench_usb_serial_port is set but bench_usb_serial is not enabled")
+        if self.bench_usb_serial and not self.storage_enabled:
+            raise ValueError("bench_usb_serial needs the encrypted store (storage_enabled)")
+        return self
 
     @model_validator(mode="after")
     def _loopback_only_and_tls_files_consistent(self) -> Settings:

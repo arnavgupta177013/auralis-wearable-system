@@ -1,0 +1,214 @@
+{
+  "$defs": {
+    "UsbRawSample": {
+      "additionalProperties": false,
+      "description": "One bench raw-sample line of the diagnostic firmware (serial_link_codec.h ``AURL R``): the latest values its\nacquisition already held, once a second. Diagnostic copies for the bench operator: never part of a record, never\nstored, never a model input. null: a value the firmware did not hold.",
+      "properties": {
+        "eda_frames": {
+          "minimum": 0,
+          "title": "Eda Frames",
+          "type": "integer"
+        },
+        "eda_invalid": {
+          "description": "EDA_INVALID_* bits of the last frame; 0: valid.",
+          "minimum": 0,
+          "title": "Eda Invalid",
+          "type": "integer"
+        },
+        "eda_us": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Skin conductance as fed to the model (uS); null when the frame is invalid.",
+          "title": "Eda Us"
+        },
+        "ir_last": {
+          "description": "MAX30100 infrared raw count; 0 when no sample arrived.",
+          "maximum": 65535,
+          "minimum": 0,
+          "title": "Ir Last",
+          "type": "integer"
+        },
+        "ir_max": {
+          "maximum": 65535,
+          "minimum": 0,
+          "title": "Ir Max",
+          "type": "integer"
+        },
+        "ir_min": {
+          "maximum": 65535,
+          "minimum": 0,
+          "title": "Ir Min",
+          "type": "integer"
+        },
+        "ir_samples": {
+          "description": "Infrared samples since the previous line. No red value is acquired.",
+          "minimum": 0,
+          "title": "Ir Samples",
+          "type": "integer"
+        },
+        "motion_g": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Accelerometer magnitude (g). No axis or gyroscope value is acquired.",
+          "title": "Motion G"
+        },
+        "motion_samples": {
+          "minimum": 0,
+          "title": "Motion Samples",
+          "type": "integer"
+        },
+        "node_v": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADS1115 EDA node voltage of the last frame (V).",
+          "title": "Node V"
+        },
+        "raw_us": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Divider conductance before the zero step (uS).",
+          "title": "Raw Us"
+        },
+        "received_at": {
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+          "title": "Received At",
+          "type": "string"
+        },
+        "ref_v": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADS1115 reference (AIN3) voltage of the last frame (V).",
+          "title": "Ref V"
+        },
+        "supply_v": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Supply voltage on AIN3 (V).",
+          "title": "Supply V"
+        },
+        "temp_c": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "NTC thermistor temperature, uncalibrated beta (degrees C).",
+          "title": "Temp C"
+        },
+        "uptime_ms": {
+          "minimum": 0,
+          "title": "Uptime Ms",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "received_at",
+        "uptime_ms",
+        "ir_last",
+        "ir_min",
+        "ir_max",
+        "ir_samples",
+        "node_v",
+        "ref_v",
+        "raw_us",
+        "eda_us",
+        "eda_invalid",
+        "eda_frames",
+        "temp_c",
+        "supply_v",
+        "motion_g",
+        "motion_samples"
+      ],
+      "title": "UsbRawSample",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "connected": {
+      "description": "The gateway holds the port open for a connection now.",
+      "title": "Connected",
+      "type": "boolean"
+    },
+    "enabled": {
+      "description": "False unless the gateway runs the USB bench link (bench mode).",
+      "title": "Enabled",
+      "type": "boolean"
+    },
+    "port": {
+      "anyOf": [
+        {
+          "maxLength": 64,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Port"
+    },
+    "samples": {
+      "description": "The current connection's lines, oldest first (at most 120).",
+      "items": {
+        "$ref": "#/$defs/UsbRawSample"
+      },
+      "title": "Samples",
+      "type": "array"
+    },
+    "synthetic": {
+      "description": "The device declared SYNTHETIC data (an emulator or test firmware).",
+      "title": "Synthetic",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "enabled",
+    "connected",
+    "synthetic",
+    "port",
+    "samples"
+  ],
+  "title": "UsbRawSamples",
+  "type": "object"
+}

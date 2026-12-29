@@ -10,6 +10,9 @@
                                                      # recorded as "explicit_override" in the manifest
     python firmware/esp32/tools/firmware_build.py --ble                   # BLE communication compiled in (AURALIS_BLE_ENABLED=1)
                                                      # into build/<board>-ble; the default builds stay BLE-free
+    python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p4_as_built --mode diagnostic --ble --serial-link
+                                                     # BENCH ONLY: the USB bench link (AURALIS_SERIAL_LINK=1) as well,
+                                                     # diagnostic build only, into build/<board>-ble-serial
     python firmware/esp32/tools/firmware_build.py --digest                # print the source digest only
     python firmware/esp32/tools/firmware_build.py --list-ports            # arduino-cli board list (read-only)
     python firmware/esp32/tools/firmware_build.py --print-upload-command --mode diagnostic --port COM5
@@ -379,6 +382,7 @@ def classify_warnings(lines, sketch: Path = SKETCH) -> dict:
 
 
 BLE_DEFINE = "AURALIS_BLE_ENABLED=1"
+SERIAL_DEFINE = "AURALIS_SERIAL_LINK=1"  # the USB bench link (serial_link_esp32.h): diagnostic build with BLE only
 
 
 def ble_configuration(enabled: bool, protocol_text: str, core_version: str) -> dict:
@@ -416,18 +420,20 @@ def firmware_version(identity_text: str) -> str:
     return re.search(r'#define AURALIS_FIRMWARE_VERSION\s+"([^"]+)"', identity_text).group(1)
 
 
-def build_dir(board: str, mode: str, custom: bool = False, ble: bool = False) -> Path:
+def build_dir(board: str, mode: str, custom: bool = False, ble: bool = False, serial: bool = False) -> Path:
     """Build folder; explicit overrides build into custom/<board> so they never replace the default artifacts;
-    BLE builds go to <board>-ble so the BLE-free default artifacts stay untouched."""
-    return (BUILD_ROOT / "custom" if custom else BUILD_ROOT) / (board + ("-ble" if ble else "")) / mode
+    BLE builds go to <board>-ble so the BLE-free default artifacts stay untouched; USB bench link builds go to
+    <board>-ble-serial."""
+    suffix = "-ble-serial" if serial else "-ble" if ble else ""
+    return (BUILD_ROOT / "custom" if custom else BUILD_ROOT) / (board + suffix) / mode
 
 
-def upload_command(cli: str, config, board: str, mode: str, port: str, ble: bool = False) -> list:
+def upload_command(cli: str, config, board: str, mode: str, port: str, ble: bool = False, serial: bool = False) -> list:
     cmd = [cli]
     if config:
         cmd += ["--config-file", str(config)]
-    return cmd + ["upload", "--fqbn", fqbn(board), "--port", port, "--input-dir", str(build_dir(board, mode, ble=ble)),
-                  str(SKETCH)]
+    return cmd + ["upload", "--fqbn", fqbn(board), "--port", port, "--input-dir",
+                  str(build_dir(board, mode, ble=ble, serial=serial)), str(SKETCH)]
 
 
 # ---------------------------------------------------------------- toolchain
@@ -558,8 +564,8 @@ def source_date_epoch() -> int:
 
 
 def compile_mode(cli, config, board, mode, digest32, pins, probe, clean=False, epoch=0, defines=(), custom=False,
-                 ble=False) -> dict:
-    out_dir = build_dir(board, mode, custom, ble)
+                 ble=False, serial=False) -> dict:
+    out_dir = build_dir(board, mode, custom, ble, serial)
     cmd = cli_base(cli, config) + ["compile", "--fqbn", fqbn(board), "--warnings", "all", "--build-path", str(out_dir),
                                    "--build-property", f"build.defines={build_defines(mode, digest32, defines)}"]
     cmd += (["--clean"] if clean else []) + [str(SKETCH)]
@@ -593,6 +599,9 @@ def main(argv=None) -> int:
     ap.add_argument("--allow-toolchain-mismatch", action="store_true")
     ap.add_argument("--ble", action="store_true",
                     help="compile the BLE communication subsystem in (AURALIS_BLE_ENABLED=1); builds into <board>-ble")
+    ap.add_argument("--serial-link", action="store_true",
+                    help="BENCH ONLY: also compile the USB bench link (AURALIS_SERIAL_LINK=1); needs --ble and "
+                         "--mode diagnostic; builds into <board>-ble-serial")
     ap.add_argument("--define", action="append", default=[], metavar="AURALIS_NAME=INT",
                     help="explicit compile-only override (e.g. a confirmation flag); builds into custom/<board>")
     a = ap.parse_args(argv)
@@ -603,8 +612,13 @@ def main(argv=None) -> int:
             ap.error(f"--define must be AURALIS_NAME=integer, got {x!r}")
         if x.startswith("AURALIS_BLE_ENABLED="):
             ap.error("use --ble instead of --define AURALIS_BLE_ENABLED=...")
+        if x.startswith("AURALIS_SERIAL_LINK="):
+            ap.error("use --serial-link instead of --define AURALIS_SERIAL_LINK=...")
+    if a.serial_link and not (a.ble and a.mode == "diagnostic"):
+        ap.error("--serial-link (USB bench link) needs --ble and --mode diagnostic")
     custom = bool(a.define)
-    defines = board_defines(a.board, ([BLE_DEFINE] if a.ble else []) + a.define)
+    defines = board_defines(a.board, ([BLE_DEFINE] if a.ble else []) + ([SERIAL_DEFINE] if a.serial_link else [])
+                            + a.define)
 
     files = source_files()
     digest, per_file = source_digest(files)
@@ -623,7 +637,8 @@ def main(argv=None) -> int:
         if custom:
             print("# refused: explicit-override builds are compile-only and have no upload command")
             return 2
-        print(" ".join(f'"{c}"' if " " in str(c) else str(c) for c in upload_command(cli, config, a.board, mode, a.port, a.ble)))
+        print(" ".join(f'"{c}"' if " " in str(c) else str(c) for c in upload_command(cli, config, a.board, mode, a.port, a.ble,
+                                                                               a.serial_link)))
         return 0
 
     tc = toolchain_info(cli, config, a.board)
@@ -658,7 +673,9 @@ def main(argv=None) -> int:
                           "physical_verification": "not performed by this tool", "authorisation": NOT_ESTABLISHED,
                           "board_defines": board_defines(a.board), "overrides": list(a.define),
                           "note": "explicit overrides are compile-only checks; they confirm no hardware"},
-        "communication": ble_configuration(a.ble, (SKETCH / "ble_protocol.h").read_text(encoding="utf-8"), tc.get("core_version")),
+        "communication": {**ble_configuration(a.ble, (SKETCH / "ble_protocol.h").read_text(encoding="utf-8"), tc.get("core_version")),
+                          **({"usb_bench_link": "compiled in (AURALIS_SERIAL_LINK=1): diagnostic build, bench use "
+                                                "only, never a person"} if a.serial_link else {})},
         "hardware": hardware_probe(gxx, board_macro, defines, pmode, a.define),
         "source_digest": digest, "source_digest32": digest32, "source_files": per_file,
         "model": {"config": "D", "features": ["hr_mean", "eda_slope_rel", "scr_count_rel"], "window_s": 30, "step_s": 5,
@@ -683,9 +700,11 @@ def main(argv=None) -> int:
     for mode in modes:
         print(f"compiling {mode} ...", flush=True)
         mprobe = actuator_probe(gxx, board_macro, a.board, defines, mode) if mode == "diagnostic" else probe
-        b = compile_mode(cli, config, a.board, mode, digest32, pins, mprobe, a.clean, epoch, defines, custom, a.ble)
+        b = compile_mode(cli, config, a.board, mode, digest32, pins, mprobe, a.clean, epoch, defines, custom, a.ble,
+                         a.serial_link)
         if b["returncode"] == 0:
-            b["model_symbols"] = nm_model_symbols(gcc, build_dir(a.board, mode, custom, a.ble) / "auralis_model_d.ino.elf")
+            b["model_symbols"] = nm_model_symbols(gcc, build_dir(a.board, mode, custom, a.ble, a.serial_link)
+                                                  / "auralis_model_d.ino.elf")
         b["hardware"] = hardware_probe(gxx, board_macro, defines, mode, a.define)
         manifest["builds"][mode] = b
         state = "OK" if b["returncode"] == 0 and b["warnings"] == 0 else "FAILED"
@@ -698,7 +717,7 @@ def main(argv=None) -> int:
             print("   ", w)
         if b["returncode"] != 0:
             print(b.get("error_tail", ""))
-    out = build_dir(a.board, "normal", custom, a.ble).parent / "build_manifest.json"
+    out = build_dir(a.board, "normal", custom, a.ble, a.serial_link).parent / "build_manifest.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     if a.mode != "both" and out.is_file():                 # keep the other build's entry
         old = json.loads(out.read_text(encoding="utf-8"))

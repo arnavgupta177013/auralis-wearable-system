@@ -22,6 +22,8 @@
  *   t            temperature (NTC) and motion (MPU6500) interface readings
  *   f <fault>    guided PHYSICAL fault step: ppg_unplug, ppg_contact, eda_open, eda_short, ads_unplug
  *   s [minutes]  continuous-operation soak (default 120 min), x stops it
+ *   (USB bench link builds, AURALIS_SERIAL_LINK=1: lines starting "AURL" belong to the link, serial_link_codec.h;
+ *    a gateway subscription starts the same live run as 's' and its end stops it)
  *   w            watchdog and reset-reason report (task watchdog configuration, progress watchdog, reset history)
  *   W            watchdog stall bench test: 10 s live, then acquisition stops while the loop keeps running; the
  *                progress watchdog withholds its feed and the task watchdog must reset the device (~5-7.5 s)
@@ -159,13 +161,22 @@ static char lineBuf[64]; static int lineLen = 0;
 static bool readLine() {
   while (Serial.available()) {
     char c = (char)Serial.read();
-    if (c == '\r' || c == '\n') { if (lineLen == 0) continue; lineBuf[lineLen] = 0; lineLen = 0; return true; }
+    if (c == '\r' || c == '\n') {
+      if (lineLen == 0) continue;
+      lineBuf[lineLen] = 0; lineLen = 0;
+      SER_ONLY(if (serLine(lineBuf)) continue;)        // USB bench link line: handled there, never a menu command
+      return true;
+    }
     if (lineLen < (int)sizeof lineBuf - 1) lineBuf[lineLen++] = c;
   }
   return false;
 }
 
-static bool stopRequested() { return readLine() && (lineBuf[0] == 'x' || lineBuf[0] == 'X'); }
+static bool stopRequested() {
+  if (readLine() && (lineBuf[0] == 'x' || lineBuf[0] == 'X')) return true;
+  SER_ONLY(if (serLiveShouldStop()) return true;)      // the bench link's host unsubscribed, closed or went away
+  return false;
+}
 
 static void emitMemory(const char *when) {
   dv_begin(&dvo, "memory");
@@ -635,6 +646,25 @@ static void emitHealth(const char *type, bool completed) {
   dv_end(&dvo);
 }
 
+static void soak(long minutes);
+#if AURALIS_SERIAL_LINK
+// USB bench link: a subscription is the request for a live run. It uses the soak loop (telemetry and device-status
+// evidence lines as with 's') and runs while the gateway stays subscribed; a run that reaches its length restarts.
+#ifndef AURALIS_SERIAL_LINK_RUN_MINUTES
+#define AURALIS_SERIAL_LINK_RUN_MINUTES 120
+#endif
+static void serialBenchRun() {
+  serLiveBegin();
+  Serial.println(AURALIS_P4_BENCH_ONLY
+                   ? "*** USB bench link: live run while the gateway is subscribed. Resistor fixtures only: NEVER connect a person. ***"
+                   : "USB bench link: live run while the gateway is subscribed (the power interlock still applies).");
+  do { soak(AURALIS_SERIAL_LINK_RUN_MINUTES); } while (sensorsOk && serStillSubscribed());
+  serLiveEnd();
+  if (liveActive) { liveActive = false; watchdogStop(); }
+  Serial.println("USB bench link: live run ended");
+}
+#endif
+
 static void soak(long minutes) {
   if (!needSensors()) return;
   if (minutes <= 0) minutes = 120;
@@ -832,6 +862,7 @@ static void emitBleRecord() {
 void diagLoop() {
   setAlertOutput(false);
   BLE_ONLY(bleService());                             // idle between commands: the link keeps advertising / serving
+  SER_ONLY(if (serWantsLive()) { serialBenchRun(); return; })
   if (!readLine()) { delay(5); return; }
   const char *arg = lineBuf + 1; while (*arg == ' ') arg++;
   long f = 0;

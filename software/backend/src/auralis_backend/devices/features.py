@@ -29,7 +29,8 @@ class DeploymentFacts:
     store_open: bool
     #: "none": no transport (the default deployment: physical BLE is not authorised); "simulated": a synthetic
     #: transport injected by the test or demonstration harness.
-    transport: Literal["none", "simulated"]
+    #: "usb_serial_bench": the USB serial bench transport (explicit bench setting, diagnostic bench firmware only).
+    transport: Literal["none", "simulated", "usb_serial_bench"]
     #: Whether the local user consents to local storage, and to analytics. A consent that cannot be established is none.
     storage_consent: bool = False
     analytics_consent: bool = False
@@ -47,6 +48,10 @@ NO_TRANSPORT: Final = (
     "Physical BLE discovery, pairing and connection are not authorised in this release; no transport is configured."
 )
 SIMULATED_TRANSPORT: Final = "Runs over a synthetic transport: every record is labelled simulated, never device data."
+BENCH_TRANSPORT: Final = (
+    "BENCH ONLY: the wearable's USB bench link with the diagnostic bench firmware and test fixtures, never a person. "
+    "Physical BLE stays refused."
+)
 
 #: Session history, served whenever the encrypted store is open.
 _HISTORY: Final = (
@@ -127,6 +132,8 @@ def feature_matrix(facts: DeploymentFacts) -> list[Feature]:
     transport: tuple[FeatureStatus, str] = (
         ("available", SIMULATED_TRANSPORT)
         if facts.transport == "simulated"
+        else ("available", BENCH_TRANSPORT)
+        if facts.transport == "usb_serial_bench"
         else ("requires_physical_verification", NO_TRANSPORT)
     )
     connection = transport if registry[0] == "available" else registry

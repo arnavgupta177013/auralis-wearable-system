@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { DataSource } from "../data/adapter";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import type { ApiError, DataSource } from "../data/adapter";
 import type { DemoController } from "../data/mock/mockSource";
 import { StreamStore, type StreamState } from "./stream";
 import { SIM_DEVICE_ID } from "../data/mock/simulator";
@@ -19,8 +19,8 @@ export interface LocalPrefs {
   density: "comfortable" | "compact";
   wearGoalHours: number;
 }
-const PREF_KEY = "auralis.display-preferences.v2";
-const defaultPrefs: LocalPrefs = { theme: "system", motion: "system", temperatureUnit: "celsius", timeFormat: "24h", density: "comfortable", wearGoalHours: 8 };
+const PREF_KEY = "auralis.display-preferences.v3"; // v3: white theme by default
+const defaultPrefs: LocalPrefs = { theme: "light", motion: "system", temperatureUnit: "celsius", timeFormat: "24h", density: "comfortable", wearGoalHours: 8 };
 
 function loadPrefs(): LocalPrefs {
   try {
@@ -49,13 +49,20 @@ export interface Session {
   expiresAt: number;
   /** Name this browser was enrolled under with the gateway (review build). */
   clientLabel?: string;
+  /** What the gateway lets this client do (ADR-B11 scopes); admin only when it was asked for at enrolment. */
+  scopes: ("read" | "write" | "export" | "admin")[];
 }
 
 interface AppCtx {
   source: DataSource;
   demo: DemoController | null;
   store: StreamStore;
-  deviceId: string;
+  /** The device the screens show: the simulated one in demo mode; in backend mode the first registered, not revoked device (null when none). */
+  deviceId: string | null;
+  /** Why the live feed cannot be read right now (backend mode), or null. */
+  liveProblem: ApiError | null;
+  /** True while a reload checks the gateway's refresh cookie for a session. */
+  restoring: boolean;
   prefs: LocalPrefs;
   setPrefs: (p: Partial<LocalPrefs>) => void;
   session: Session | null;
@@ -71,11 +78,13 @@ const Ctx = createContext<AppCtx | null>(null);
 export function AppProvider({ source, demo, children }: { source: DataSource; demo: DemoController | null; children: ReactNode }) {
   const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { staleTime: 10_000, retry: (n, e) => n < 2 && (e as { retryable?: boolean }).retryable === true, refetchOnWindowFocus: false } } }));
   const storeRef = useRef<StreamStore | null>(null);
-  if (!storeRef.current) storeRef.current = new StreamStore(SIM_DEVICE_ID);
+  if (!storeRef.current) storeRef.current = new StreamStore(source.kind === "mock" ? SIM_DEVICE_ID : null);
   const store = storeRef.current;
   const [cohort] = useState(() => new CohortStore());
   const [prefs, setPrefsState] = useState<LocalPrefs>(loadPrefs);
   const [session, setSession] = useState<Session | null>(null);
+  const [restoring, setRestoring] = useState(Boolean(source.auth));
+  const [liveProblem, setLiveProblem] = useState<ApiError | null>(null);
   const [signedOutReason, setSignedOutReason] = useState<"user" | "expired" | null>(null);
   const [systemDark, setSystemDark] = useState(() => typeof matchMedia !== "undefined" && matchMedia("(prefers-color-scheme: dark)").matches);
 
@@ -106,30 +115,60 @@ export function AppProvider({ source, demo, children }: { source: DataSource; de
 
   const signIn = useCallback(async (role: Role = "patient", clientLabel?: string) => {
     const id = await source.rest.get_local_identity();
-    // Synthetic in-memory credential (mock identity). Real flow: ADR-B11 enrollment + refresh cookie.
-    const token = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
-    setSession({ role, subject: id.subject, token, expiresAt: Date.parse(id.token_expires_at), ...(clientLabel ? { clientLabel } : {}) });
+    // Backend mode: the access credential stays inside the HTTP adapter (memory only, ADR-B11); the app never holds it.
+    // Demo mode: a synthetic in-memory value stands in for it.
+    const token = source.auth ? "" : Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+    const expiresAt = id.token_expires_at ? Date.parse(id.token_expires_at) : Date.now() + 15 * 60_000;
+    setSession({ role, subject: id.mode, token, expiresAt, scopes: id.scopes, ...(clientLabel ? { clientLabel } : {}) });
     setSignedOutReason(null);
   }, [source]);
 
   const signOut = useCallback(
     (reason: "user" | "expired" = "user") => {
-      // Clear sensitive cached state on logout/expiry.
+      // Clear sensitive cached state on logout/expiry. Backend mode also ends the session at the gateway.
+      if (reason === "user" && source.auth) void source.rest.end_session().catch(() => undefined);
       queryClient.clear();
-      store.reset(SIM_DEVICE_ID);
+      store.reset(source.kind === "mock" ? SIM_DEVICE_ID : null);
       setSession(null);
       setSignedOutReason(reason);
     },
-    [queryClient, store],
+    [queryClient, store, source],
   );
 
-  // Realtime connection lives as long as the session.
+  // Backend mode: after a reload the refresh cookie may still hold a session; the gateway ending it signs out here.
   useEffect(() => {
-    if (!session) return;
-    store.reset(SIM_DEVICE_ID);
-    const close = source.realtime.connect(SIM_DEVICE_ID, (batch) => store.ingestBatch(batch, source.now()));
+    const auth = source.auth;
+    if (!auth) return;
+    let live = true;
+    auth
+      .restore()
+      .then((ok) => (ok && live ? signIn("patient") : undefined))
+      .catch(() => undefined)
+      .finally(() => live && setRestoring(false));
+    const off = auth.onEnded(() => signOut("expired"));
+    return () => {
+      live = false;
+      off();
+    };
+  }, [source, signIn, signOut]);
+
+  // Backend mode: the device comes from the gateway's registry, re-read so a newly registered one is picked up.
+  const devices = useQuery({
+    queryKey: ["devices"],
+    queryFn: () => source.rest.list_devices(),
+    enabled: Boolean(session) && source.kind === "http",
+    refetchInterval: 15_000,
+  }, queryClient);
+  const deviceId = source.kind === "mock" ? SIM_DEVICE_ID : (devices.data?.items.find((d) => !d.revoked)?.device_id ?? null);
+
+  // The live feed lives as long as the session, for one device.
+  useEffect(() => {
+    store.reset(deviceId);
+    setLiveProblem(null);
+    if (!session || !deviceId) return;
+    const close = source.realtime.connect(deviceId, (batch) => store.ingestBatch(batch, source.now()), setLiveProblem);
     return close;
-  }, [session, source, store]);
+  }, [session, source, store, deviceId]);
 
   // A new simulator scenario is a new record stream: drop the previous one from the live view.
   useEffect(() => {
@@ -151,7 +190,10 @@ export function AppProvider({ source, demo, children }: { source: DataSource; de
   }, [closed, session, signOut]);
 
   const switchRole = useCallback((role: Role) => setSession((s) => (s ? { ...s, role } : s)), []);
-  const value = useMemo<AppCtx>(() => ({ source, demo, store, deviceId: SIM_DEVICE_ID, prefs, setPrefs, session, signIn, switchRole, signOut, signedOutReason, resolvedTheme }), [source, demo, store, prefs, setPrefs, session, signIn, switchRole, signOut, signedOutReason, resolvedTheme]);
+  const value = useMemo<AppCtx>(
+    () => ({ source, demo, store, deviceId, liveProblem, restoring, prefs, setPrefs, session, signIn, switchRole, signOut, signedOutReason, resolvedTheme }),
+    [source, demo, store, deviceId, liveProblem, restoring, prefs, setPrefs, session, signIn, switchRole, signOut, signedOutReason, resolvedTheme],
+  );
   return (
     <QueryClientProvider client={queryClient}>
       <Ctx.Provider value={value}>

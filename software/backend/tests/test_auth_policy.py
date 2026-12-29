@@ -33,6 +33,10 @@ IMPLEMENTED = {
     "update_device",
     "revoke_device",
     "request_connection",
+    "disconnect_device",
+    "list_usb_ports",
+    "select_usb_port",
+    "list_usb_raw_samples",
     "get_device_health",
     "get_device_capabilities",
     "get_device_compatibility",
@@ -84,7 +88,9 @@ def test_the_matrix_covers_the_planned_contract_exactly_with_its_scopes():
 
 
 def test_every_operation_has_exactly_one_policy_and_the_served_ones_are_marked():
-    assert len(P.OPERATION_POLICIES) == 50  # 44 operations of the contract and 6 authentication operations
+    # 44 operations of the contract, 6 authentication operations and 4 of the USB bench link (disconnect_device,
+    # list_usb_ports, select_usb_port, list_usb_raw_samples; 50 before them)
+    assert len(P.OPERATION_POLICIES) == 54
     assert {k for k, v in P.OPERATION_POLICIES.items() if v.status == "implemented"} == IMPLEMENTED
     keys = [(p.method, p.path) for p in P.OPERATION_POLICIES.values()]
     assert len(keys) == len(set(keys))

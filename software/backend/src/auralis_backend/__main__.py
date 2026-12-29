@@ -93,7 +93,24 @@ def serve(settings: Settings) -> int:
         sys.stdout.write(message)
         sys.stdout.flush()
 
-    app = create_app(settings, enrolment_console=show_on_console, dedicated_process=True)
+    transport = None
+    if settings.bench_usb_serial:
+        # BENCH ONLY (explicit setting): the wearable's USB bench link with the diagnostic bench firmware.
+        from .gateway.transport import TransportError
+        from .gateway.usb_serial_bench import UsbSerialBenchTransport
+
+        try:
+            transport = UsbSerialBenchTransport(port=settings.bench_usb_serial_port)
+        except TransportError as e:
+            sys.stderr.write(f"refused: {e} (install requirements/bench.txt)\n")
+            return EXIT_INVALID_CONFIGURATION
+        sys.stdout.write(
+            "BENCH MODE: USB serial bench link enabled. Diagnostic bench firmware and test fixtures only: "
+            "NEVER connect a person. Physical BLE stays refused.\n"
+        )
+        sys.stdout.flush()
+
+    app = create_app(settings, enrolment_console=show_on_console, dedicated_process=True, transport=transport)
     config = uvicorn.Config(
         app,
         host=settings.bind_host,

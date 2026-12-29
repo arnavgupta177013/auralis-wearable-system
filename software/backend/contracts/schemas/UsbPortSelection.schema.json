@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "port": {
+      "anyOf": [
+        {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "A port from the list, or null to probe every Espressif USB port again. Not kept across restarts.",
+      "title": "Port"
+    }
+  },
+  "required": [
+    "port"
+  ],
+  "title": "UsbPortSelection",
+  "type": "object"
+}

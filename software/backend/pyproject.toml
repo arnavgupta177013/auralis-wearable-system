@@ -6,6 +6,8 @@
 #     (checked by tests/test_packaging.py).
 #   * requirements/ble.in (optional physical BLE adapter) restates [project.optional-dependencies].ble; its lock
 #     requirements/ble.txt is resolved against runtime.txt and installed on top of it.
+#   * requirements/bench.in (optional USB serial bench transport) restates [project.optional-dependencies].bench; its
+#     lock requirements/bench.txt is resolved against runtime.txt and installed on top of it.
 #   * requirements/runtime.txt and requirements/development.txt are the hash-locked resolutions (pip-compile
 #     --generate-hashes --allow-unsafe), installed with pip --require-hashes.
 #   * auralis-ble-reference-client is the repository's own BLE decoder (software/ble-reference-client); it is not on
@@ -36,6 +38,10 @@ dependencies = [
 # collection is not authorised in this release and nothing imports bleak unless a physical adapter is built.
 # Lock: requirements/ble.txt (resolved against requirements/runtime.txt).
 ble = ["bleak==0.22.3"]
+# The USB serial bench transport's library (gateway/usb_serial_bench.py). Optional: needed only by a gateway started
+# with the explicit bench setting (AURALIS_BACKEND_BENCH_USB_SERIAL); nothing imports it otherwise.
+# Lock: requirements/bench.txt (resolved against requirements/runtime.txt).
+bench = ["pyserial==3.5"]
 dev = [
     "bandit>=1.7.10",
     "coverage[toml]>=7.6",
@@ -139,7 +145,7 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 # the synthetic wearable used by tools/ is test support (tests/, not on the mypy path)
-module = ["_synthetic", "_wire", "_harness", "_store", "_devices", "_auth", "_sessions", "_analytics"]
+module = ["_synthetic", "_wire", "_harness", "_store", "_devices", "_auth", "_sessions", "_analytics", "_usb_bench"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

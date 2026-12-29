@@ -122,6 +122,7 @@ class AppRuntime:
         devices = DeviceService(
             transport=transport,
             storage_enabled=settings.storage_enabled,
+            bench_usb_serial=settings.bench_usb_serial,
             gateway_config=gateway_config,
             gate_limits=gate_limits,
         )
@@ -194,13 +195,18 @@ class AppRuntime:
         """Re-read the states that change at run time (storage, ingestion, authentication, device management)."""
         self.telemetry.report(self.components)
         if self.devices.transport is not None:
-            # Only code-level injection (tests, the synthetic demonstration) supplies a transport; never ``serve``.
+            # Code-level injection (tests, the synthetic demonstration) supplies a transport; ``serve`` only the USB
+            # serial bench transport, and only with the explicit bench setting.
+            link = getattr(self.devices.transport, "link", None)
+            bench = link == "usb_serial_bench"
             self.components.set(
                 "ble_transport",
                 ComponentStatus.READY,
                 required=False,
-                detail=f"{self.devices.transport.kind.value} transport injected (no physical BLE)",
-                state=self.devices.transport.kind.value,
+                detail="BENCH: USB serial bench link (diagnostic bench firmware only; physical BLE not authorised)"
+                if bench
+                else f"{self.devices.transport.kind.value} transport injected (no physical BLE)",
+                state="usb_serial_bench" if bench else self.devices.transport.kind.value,
             )
         status, detail, state = self.devices.readiness()
         self.components.set("device_management", ComponentStatus(status), required=False, detail=detail, state=state)

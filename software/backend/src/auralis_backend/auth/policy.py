@@ -137,6 +137,11 @@ _OPERATIONS: Final = (
     _op("update_device", "PATCH", "/devices/{device_id}", _W, (_DEV,), status="implemented"),
     _op("revoke_device", "POST", "/devices/{device_id}/revocation", _A, (_DEV,), status="implemented"),
     _op("request_connection", "POST", "/devices/{device_id}/connection-attempts", _W, (_DEV,), status="implemented"),
+    _op("disconnect_device", "POST", "/devices/{device_id}/disconnection", _W, (_DEV,), status="implemented"),
+    # USB bench link (bench mode): the serial ports of this computer, and which one discovery probes
+    _op("list_usb_ports", "GET", "/bench/usb/ports", _R, status="implemented"),
+    _op("select_usb_port", "PUT", "/bench/usb/port", _W, status="implemented"),
+    _op("list_usb_raw_samples", "GET", "/bench/usb/raw", _R, status="implemented"),
     _op("get_device_health", "GET", "/devices/{device_id}/status", _R, (_DEV,), status="implemented"),
     _op("get_device_capabilities", "GET", "/devices/{device_id}/capabilities", _R, (_DEV,), status="implemented"),
     _op("get_device_compatibility", "GET", "/devices/{device_id}/compatibility", _R, (_DEV,), status="implemented"),

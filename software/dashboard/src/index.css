@@ -6,8 +6,8 @@
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 /*
- * Design tokens. Soft wellness palette (reference: pastel health app): warm off-white,
- * white rounded cards, serif headings and figures, deep indigo-navy accent.
+ * Design tokens. White healthcare palette: white page and cards, light grey secondary surfaces,
+ * charcoal text, indigo brand accent; serif headings and figures.
  * Every colour used for state also has a text label and an icon or pattern.
  */
 /* Colours are inlined so a nested data-theme (e.g. a dark hero band) re-resolves them locally. */
@@ -60,16 +60,17 @@
 }
 
 :root {
-  /* Soft wellness palette: warm off-white page, white cards, deep indigo-navy accent,
-     lavender / blush / blue / peach tints. Every colour used for state also has a text label. */
-  --paper: #f6f4f0;
+  /* White healthcare palette: pure white page and cards, light neutral grey secondary surfaces, charcoal text,
+     the indigo brand accent, and the lavender / blush / blue / peach tints that code each measurement.
+     Every colour used for state also has a text label. */
+  --paper: #ffffff;
   --surface: #ffffff;
-  --surface-2: #f1eee9;
-  --ink: #1f1d38;
-  --ink-2: #4b4963;
-  --ink-3: #66647b;
-  --line: #ebe7e0;
-  --line-strong: #d8d3ca;
+  --surface-2: #f5f6f8;
+  --ink: #1d2127;
+  --ink-2: #474e58;
+  --ink-3: #5d6571;
+  --line: #e5e7eb;
+  --line-strong: #d1d5db;
   --brand: #4f4a8c;
   --brand-deep: #2d2a52;
   --brand-soft: #ecebf7;
@@ -83,7 +84,7 @@
   --red-soft: #fbe7e4;
   --quiet: #75738a;
   --quiet-soft: #efedf1;
-  --chart-grid: #efebe5;
+  --chart-grid: #eceef1;
   /* One colour per measurement, used identically on every screen. */
   --m-hr: #b0385a;
   --m-hr-soft: #f9e7ec;
@@ -95,8 +96,8 @@
   --m-sand-soft: #f8ebdf;
   --m-motion: #5a52ab;
   --m-motion-soft: #ecebf8;
-  --shadow-card: 0 1px 2px rgba(31, 29, 56, 0.04), 0 14px 34px -22px rgba(31, 29, 56, 0.24);
-  --hatch: rgba(31, 29, 56, 0.16);
+  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04), 0 8px 24px -16px rgba(16, 24, 40, 0.16);
+  --hatch: rgba(29, 33, 39, 0.16);
   color-scheme: light;
 }
 

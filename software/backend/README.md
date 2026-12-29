@@ -15,8 +15,11 @@ contains:
   browser CSRF and cookie protections, rate limits and WebSocket ticket admission; the eight authentication
   operations are served
 - **device management and live telemetry:** feature availability, discovery, registration, listing, rename,
-  revocation, connection requests, device health, capabilities, compatibility and the live snapshot (thirteen
-  operations), behind the same authentication; they need the encrypted store
+  revocation, connection requests, disconnection, device health, capabilities, compatibility and the live snapshot
+  (fourteen operations), behind the same authentication; they need the encrypted store
+- **USB bench link management (bench only):** the serial port list with each port's last probe, the port selection
+  and the last raw sensor lines from the connected bench board (three operations, `/api/v1/bench/usb/...`); outside
+  bench mode they report the link as off and list nothing
 - **session history and annotations:** the session list and detail with coverage, stored inference windows, device
   status, events and gaps, and user annotations (eight operations), behind the same authentication; they need the
   encrypted store
@@ -303,6 +306,45 @@ py -3.11 -m venv $ble
 
 Installing it enables nothing: the gateway still refuses a physical transport.
 
+### USB bench link (bench only)
+
+**Bench only: diagnostic bench firmware, test fixtures, never a person.** With `AURALIS_BACKEND_BENCH_USB_SERIAL=true`,
+`serve` starts the gateway with the USB serial bench transport (`gateway/usb_serial_bench.py`). It reads a wearable
+that runs the diagnostic firmware's USB bench link (`firmware_build.py --mode diagnostic --ble --serial-link`). The
+bytes on the cable are the BLE protocol's own messages, so the gate, compatibility check, validation, storage and API
+are those of the BLE path. The gateway admits this one transport only with the setting, and the transport admits only
+DEVICE_INFO with the diagnostic-build flag. Physical BLE stays refused. It needs the encrypted store and `pyserial`,
+hash-locked on top of the environment (`requirements\bench.txt`):
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install --require-hashes --no-deps -r requirements\bench.txt
+$env:AURALIS_BACKEND_STORAGE_ENABLED = "true"
+$env:AURALIS_BACKEND_BENCH_USB_SERIAL = "true"
+# $env:AURALIS_BACKEND_BENCH_USB_SERIAL_PORT = "COM5"   # only to pick one of several Espressif boards
+.\.venv\Scripts\python.exe -m auralis_backend serve
+```
+
+On Windows, `scripts\windows\Start-Auralis.ps1 -Mode Bench` (from the repository root) sets these settings, and the website's CORS origin, for
+the gateway's own window, starts the website beside it and waits for both; `Setup-Auralis.ps1` makes the environment
+including `bench.txt`, and `Check-Auralis.ps1 -Ports` lists the serial ports.
+
+The transport opens only Espressif USB ports (vendor 0x303A, or the one configured or selected port). It offers a
+port as a candidate only after a valid DEVICE_INFO came back on it, and it never toggles DTR/RTS (that resets the
+ESP32-C3). The website's Device Manager uses three bench operations: `GET /api/v1/bench/usb/ports` (`read`; every
+serial port with its last probe outcome `auralis`, `busy` or `not_auralis`, and which one is selected or held),
+`PUT /api/v1/bench/usb/port` (`write`; one port, or `null` for every Espressif port; 409 `bench_mode_off` for a named
+port outside bench mode, 404 for an unknown one) and `GET /api/v1/bench/usb/raw` (`read`; the last 120 `AURL R` raw
+lines of the connected board, kept in memory only: never stored, never passed to the gate or the model).
+`POST /api/v1/devices/{device_id}/disconnection` (`write`) ends a connection without revoking the device. It reports a lost link
+when the port fails, when the device restarts or when the device stays silent. The whole procedure, with the firmware
+build, flashing and the physical acceptance steps, is in
+[usb-bench-link.md](../../documentation/setup-guides/usb-bench-link.md).
+
+For developing the dashboard without a wearable, `tools\frontend_dev_gateway.py` serves the real application with a
+scripted synthetic wearable and prints the enrolment codes. On POSIX it can also run the USB bench transport against
+an emulated bench link on a pseudo-terminal (`--usb-bench-emulator`). Its records are labelled simulated or
+device_synthetic, never device data.
+
 ### Runtime-only environment
 
 The development environment above contains test and analysis tools. To run the server with the runtime lock only,
@@ -379,5 +421,8 @@ device and session services account for it, and a shutdown that could not wait f
 
 ## Safety boundaries
 
-The backend sends no command to the device and has no actuator, acquisition or firmware-update path.
+The backend sends no command to the device and has no actuator, acquisition or firmware-update path. On the USB bench link it sends only the link's own control lines (identity request, open, subscribe,
+unsubscribe, close), the counterparts of a BLE connection, INFO read and subscription; the firmware has no line for a
+COMMAND write. The raw `AURL R` lines it receives are bench diagnostics: parsed with fixed bounds, held in memory,
+served only to an authenticated `read` client in bench mode, and never stored or scored.
 Its outputs describe physiological patterns from the device. They are not diagnoses and are not medical advice.

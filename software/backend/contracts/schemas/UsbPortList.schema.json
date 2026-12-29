@@ -1,0 +1,188 @@
+{
+  "$defs": {
+    "UsbPort": {
+      "additionalProperties": false,
+      "description": "A serial port as the operating system lists it, with what the USB bench transport knows about it. Listing\nopens nothing; a port is probed only by a discovery scan.",
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Description"
+        },
+        "device": {
+          "description": "The OS name of the port, for example COM5.",
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Device",
+          "type": "string"
+        },
+        "espressif": {
+          "description": "USB vendor 0x303A (the XIAO ESP32-C3's own USB): probed by a scan.",
+          "title": "Espressif",
+          "type": "boolean"
+        },
+        "in_use_by_gateway": {
+          "description": "The gateway holds the port open for a connection.",
+          "title": "In Use By Gateway",
+          "type": "boolean"
+        },
+        "last_probe": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UsbPortProbe"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "manufacturer": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Manufacturer"
+        },
+        "pid": {
+          "anyOf": [
+            {
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Pid"
+        },
+        "selected": {
+          "description": "Discovery is restricted to this port.",
+          "title": "Selected",
+          "type": "boolean"
+        },
+        "serial_number": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Serial Number"
+        },
+        "vid": {
+          "anyOf": [
+            {
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Vid"
+        }
+      },
+      "required": [
+        "device",
+        "description",
+        "manufacturer",
+        "serial_number",
+        "vid",
+        "pid",
+        "espressif",
+        "selected",
+        "in_use_by_gateway",
+        "last_probe"
+      ],
+      "title": "UsbPort",
+      "type": "object"
+    },
+    "UsbPortProbe": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+          "title": "At",
+          "type": "string"
+        },
+        "outcome": {
+          "description": "auralis: the port answered with the bench firmware's DEVICE_INFO; busy: it could not be opened (another program holds it, or it vanished); not_auralis: it opened but did not answer as the bench link.",
+          "enum": [
+            "auralis",
+            "busy",
+            "not_auralis"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        }
+      },
+      "required": [
+        "outcome",
+        "at"
+      ],
+      "title": "UsbPortProbe",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "enabled": {
+      "description": "False unless the gateway runs the USB bench link (bench mode).",
+      "title": "Enabled",
+      "type": "boolean"
+    },
+    "guidance": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Guidance",
+      "type": "array"
+    },
+    "ports": {
+      "items": {
+        "$ref": "#/$defs/UsbPort"
+      },
+      "title": "Ports",
+      "type": "array"
+    },
+    "selected_port": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "null: a scan probes every Espressif USB port.",
+      "title": "Selected Port"
+    }
+  },
+  "required": [
+    "enabled",
+    "selected_port",
+    "ports",
+    "guidance"
+  ],
+  "title": "UsbPortList",
+  "type": "object"
+}

@@ -135,6 +135,20 @@ def test_the_optional_ble_adapter_dependency_is_declared_pinned_and_hash_locked(
     assert "bleak" not in _lock("development.txt")
 
 
+def test_the_optional_bench_transport_dependency_is_declared_pinned_and_hash_locked() -> None:
+    project = _pyproject()["project"]
+    assert isinstance(project, dict)
+    declared = _declared(project["optional-dependencies"]["bench"])
+    assert _in_file("bench.in") == declared == {"pyserial": "==3.5"}
+    assert "-c runtime.txt" in (REQUIREMENTS / "bench.in").read_text(encoding="utf-8").splitlines()
+    bench, runtime = _lock("bench.txt"), _lock("runtime.txt")
+    assert bench["pyserial"] == "3.5"
+    shared = set(bench) & set(runtime)
+    assert {k: bench[k] for k in shared} == {k: runtime[k] for k in shared}  # installable on top of the runtime lock
+    assert "pyserial" not in runtime  # never part of the runtime environment: bench only
+    assert "pyserial" not in _lock("development.txt")
+
+
 def _in_file_at(path: Path) -> dict[str, str]:
     out: dict[str, str] = {}
     for raw in path.read_text(encoding="utf-8").splitlines():

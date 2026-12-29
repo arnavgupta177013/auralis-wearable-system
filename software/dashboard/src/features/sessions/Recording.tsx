@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { EChartsCoreOption } from "echarts/core";
 import { Clock3, Droplets, HeartPulse, Move, Sparkles } from "lucide-react";
 import { useApp } from "../../state/context";
+import { useHistoryOrigin } from "../../data/gatewayHistory";
 import { EChart, type ChartTokens } from "../../components/Chart";
 import { ErrorNotice, KeyValues, Mono, Notice, Panel, PanelHeader, Pill, Skeleton, cx } from "../../components/ui";
 import { CoverageBar } from "./Sessions";
@@ -14,11 +15,17 @@ import type { RecordingSession, SessionAnalytics, SessionTimeline } from "../../
 /**
  * One stored recording: its windows over time (heart rate, skin conductance, motion), stress-like pattern episodes,
  * coverage, withheld reasons and provenance. Uses list_sessions, get_session, list_session_inferences and
- * get_session_analytics (which needs the analytics consent). Values are simulated.
+ * get_session_analytics (which needs the analytics consent). Values come from the data source of the build: the
+ * gateway in backend mode, the simulator in demo mode; the strip and the origin chip say which.
  */
 export function Recording() {
   const { source } = useApp();
-  const list = useQuery({ queryKey: ["sessions"], queryFn: () => source.rest.list_sessions() });
+  // The gateway lists device_live sessions unless another origin is named. When the records on screen are simulated
+  // or synthetic (their provenance origin, or the gateway's transport before any record arrived), the recording of
+  // that origin is the one asked for, and labelled as such.
+  const origin = useHistoryOrigin();
+  const named = source.kind === "http" && origin !== "device_live" ? origin : undefined;
+  const list = useQuery({ queryKey: ["sessions", named ?? "device_live"], queryFn: () => source.rest.list_sessions(named ? { origin: named } : {}) });
   const chosen = list.data?.items.find((s) => !s.open) ?? null;
   const id = chosen?.session_id ?? "";
   const session = useQuery({ queryKey: ["session", id], queryFn: () => source.rest.get_session(id), enabled: Boolean(id) });

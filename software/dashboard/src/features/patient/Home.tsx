@@ -62,7 +62,7 @@ export function PatientHome() {
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
         {/* Monitoring card: honest analogue of a "wellness score": today's valid wear against a goal */}
-        <section data-theme="dark" aria-label="Monitoring today" className="relative overflow-hidden rounded-[24px] bg-[#16263a] p-5 text-ink sm:p-6">
+        <section aria-label="Monitoring today" className="relative overflow-hidden rounded-[24px] bg-surface text-ink ring-1 ring-inset ring-line shadow-[var(--shadow-card)] p-5 sm:p-6">
           <div aria-hidden className="pointer-events-none absolute -top-24 -right-16 size-72 rounded-full bg-teal/25 blur-[70px]" />
           <div className="relative flex items-center justify-between gap-4">
             <div className="min-w-0">
@@ -76,10 +76,10 @@ export function PatientHome() {
                 Hours with a good enough signal to read. {lv.kind === "no_pattern" || lv.kind === "pattern" || lv.kind === "withheld" ? "Your wearable is connected." : lv.headline + "."}
               </p>
             </div>
-            <div className="relative grid place-items-center text-ink">
+            <div className="relative grid place-items-center text-teal">
               <Ring value={validToday / goal} label={`${Math.round((validToday / goal) * 100)} percent of today's wear goal`} />
               <span className="absolute text-center">
-                <span className="block font-serif text-[26px] leading-none tabular">{Math.min(100, Math.round((validToday / goal) * 100))}%</span>
+                <span className="block font-serif text-[26px] leading-none text-ink tabular">{Math.min(100, Math.round((validToday / goal) * 100))}%</span>
                 <span className="text-[11px] text-ink-3">of goal</span>
               </span>
             </div>
@@ -225,9 +225,9 @@ function TodayChart() {
     >
       <div className="flex flex-wrap gap-2 px-5">
         {(["hr", "hrv", "eda"] as Metric[]).map((m) => (
-          <button key={m} type="button" aria-pressed={metric === m} onClick={() => setMetric(m)} className={cx("inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium transition-colors", metric === m ? "bg-ink text-paper" : "border border-line text-ink-2 hover:text-ink")}>
+          <button key={m} type="button" aria-pressed={metric === m} onClick={() => setMetric(m)} className={cx("inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium transition-colors", metric === m ? "bg-brand-deep text-white" : "border border-line text-ink-2 hover:text-ink")}>
             {METRICS[m].label}
-            {METRICS[m].simulated && <SimTag className={metric === m ? "border-paper/50 text-paper" : ""} />}
+            {METRICS[m].simulated && <SimTag className={metric === m ? "border-white/50 text-white" : ""} />}
           </button>
         ))}
       </div>

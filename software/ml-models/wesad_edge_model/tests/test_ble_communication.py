@@ -684,9 +684,23 @@ class BleStaticSafety(unittest.TestCase):
         self.assertIn("#if AURALIS_BLE_ENABLED", tr)
 
     def test_link_send_requires_encryption_secure_connections_and_subscription(self):
+        # A BLE session needs an encrypted LE Secure Connections link. The one exception is the wired USB bench link
+        # (serial_link_esp32.h): `wired` is set only there, that header compiles only with AURALIS_SERIAL_LINK, which
+        # the sketch allows only in the diagnostic build, and a wired link still never accepts a COMMAND write.
         txt = (FW / "ble_link.h").read_text(encoding="utf-8")
-        self.assertRegex(txt, r"blk__link_authorized\(const ble_link \*l\) \{ return l->connected && l->encrypted && l->sc; \}")
+        self.assertRegex(txt, r"blk__link_authorized\(const ble_link \*l\) \{ return l->connected && \(\(l->encrypted && l->sc\) \|\| l->wired\); \}")
         self.assertRegex(txt, r"int ready = l->connected && blk__link_authorized\(l\) && l->subscribed;")
+        self.assertRegex(txt, r"if \(!l->encrypted\) \{ l->c\.unauthorized_requests\+\+; return; \}")  # no command write unencrypted
+        self.assertRegex(txt, r"!l->encrypted && !l->wired && \(uint32_t\)\(now_ms - l->connected_ms\) >= BLK_SECURE_TIMEOUT_MS")
+        setters = {p.name for p in FW.glob("*.h") if re.search(r"\.wired\s*=", p.read_text(encoding="utf-8"))}
+        setters |= {p.name for p in FW.glob("*.ino") if re.search(r"\.wired\s*=", p.read_text(encoding="utf-8"))}
+        self.assertEqual(setters, {"serial_link_esp32.h"})
+        glue = (FW / "serial_link_esp32.h").read_text(encoding="utf-8")
+        self.assertIn("#if AURALIS_BLE_ENABLED && AURALIS_SERIAL_LINK", glue)
+        self.assertNotIn("BLK_EV_WRITE", glue)        # the wired link posts no command writes
+        self.assertNotIn("BLK_EV_AUTH", glue)         # and never claims an encrypted or bonded link
+        ino = (FW / "auralis_model_d.ino").read_text(encoding="utf-8")
+        self.assertRegex(ino, r"#if !\(defined\(AURALIS_DIAGNOSTIC_BUILD\) && AURALIS_DIAGNOSTIC_BUILD\)\s*\n#error \"AURALIS_SERIAL_LINK")
 
 
 # ======================================================================================================== build tool

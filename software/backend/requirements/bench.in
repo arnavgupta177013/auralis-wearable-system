@@ -1,0 +1,6 @@
+# Optional, BENCH ONLY: the USB serial bench transport's library (gateway/usb_serial_bench.py). Not part of the
+# runtime: only a gateway started with AURALIS_BACKEND_BENCH_USB_SERIAL=true imports it. Must equal
+# [project.optional-dependencies].bench in ../pyproject.toml. Lock: requirements/bench.txt, resolved against the
+# runtime lock (-c), installed on top of it with pip --require-hashes (see ../README.md, "USB bench link").
+-c runtime.txt
+pyserial==3.5

@@ -96,7 +96,7 @@ export function Trends() {
             {METRICS[m].simulated && <SimTag />}
           </button>
         ))}
-        <button type="button" role="tab" aria-selected={compareAll} onClick={() => setCompareAll(true)} className={cx("inline-flex h-10 items-center rounded-full px-4 text-[14px] font-medium", compareAll ? "bg-ink text-paper" : "border border-line text-ink-2 hover:text-ink")}>
+        <button type="button" role="tab" aria-selected={compareAll} onClick={() => setCompareAll(true)} className={cx("inline-flex h-10 items-center rounded-full px-4 text-[14px] font-medium", compareAll ? "bg-brand-deep text-white" : "border border-line text-ink-2 hover:text-ink")}>
           All three together
         </button>
       </div>

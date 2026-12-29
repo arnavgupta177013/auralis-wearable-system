@@ -7,6 +7,7 @@ import { Ribbon, RibbonLegend } from "../../components/Ribbon";
 import { Sparkline } from "../../components/Sparkline";
 import { Button, Notice, Panel, PanelHeader, Pill, Segmented, cx } from "../../components/ui";
 import { classify, liveView } from "../../domain/view";
+import { originLabel } from "../../domain/origin";
 import type { WindowRow } from "../../state/stream";
 import { age, bpm, clock, microSiemens, temperature } from "../../lib/format";
 import { WITHHELD_REASONS, describe } from "../../domain/codes";
@@ -63,7 +64,7 @@ export function LiveDashboard() {
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
         <AlertStateCard v={v} lastAt={state.lastInferenceAt} now={now} actuatorConfigured={actuatorConfigured} />
         <div className="grid grid-cols-2 gap-4">
-          <Tile kind="hr" title="Heart rate" icon={<HeartPulse className="size-5" aria-hidden />} value={valid ? bpm(w!.features.hr_mean_bpm) : "—"} unit="bpm" stale={!live} note={valid ? "MAX30100 pulse sensor" : "Shown for valid windows only"}>
+          <Tile kind="hr" title="Heart rate" icon={<HeartPulse className="size-5" aria-hidden />} value={valid ? bpm(w!.features.hr_mean_bpm) : "—"} unit="bpm" stale={!live} note={valid ? "MAX30100 pulse sensor" : w && w.signal.ppg_beats != null ? `Valid windows only; ${w.signal.ppg_beats} pulse beats detected in this one` : "Shown for valid windows only"}>
             <Sparkline values={recent.map((x) => (x.window.inference.state === "valid" ? x.window.features.hr_mean_bpm : null))} tone="current" className="h-8 text-hr" stale={!live} />
           </Tile>
           <Tile kind="eda" title="Skin conductance" icon={<Droplets className="size-5" aria-hidden />} value={w ? microSiemens(w.signal.eda_mean_us) : "—"} unit="µS" stale={!live} note="Wrist electrodes, ADS1115">
@@ -205,25 +206,30 @@ function SmallCard({ icon, title, tag, children }: { icon: ReactNode; title: str
 
 function AlertStateCard({ v, lastAt, now, actuatorConfigured }: { v: ReturnType<typeof liveView>; lastAt: string | null; now: number; actuatorConfigured: boolean }) {
   const pattern = v.kind === "pattern";
+  const { source } = useApp();
+  const origin = useStream((s) => s.origin);
+  const diagnosticBuild = useStream((s) => s.diagnosticBuild);
+  const benchOnly = useStream((s) => s.benchOnly);
+  const label = originLabel(source.kind, origin, { diagnosticBuild, benchOnly });
   return (
-    <section aria-labelledby="alert-state" aria-live="polite" className="relative flex min-h-[392px] flex-col justify-between overflow-hidden rounded-[28px] bg-brand-deep p-6 text-white sm:p-8">
-      <div aria-hidden className={cx("pointer-events-none absolute -top-24 -right-20 size-80 rounded-full blur-[80px] transition-colors duration-700", pattern ? "bg-[#f2b98a]/45" : "bg-[#a9a3f2]/35")} />
+    <section aria-labelledby="alert-state" aria-live="polite" className="relative flex min-h-[392px] flex-col justify-between overflow-hidden rounded-[28px] bg-surface text-ink ring-1 ring-inset ring-line shadow-[var(--shadow-card)] p-6 sm:p-8">
+      <div aria-hidden className={cx("pointer-events-none absolute -top-24 -right-20 size-80 rounded-full blur-[80px] transition-colors duration-700", pattern ? "bg-sand-soft" : "bg-brand-soft")} />
       <div className="relative flex items-center justify-between gap-3">
-        <h2 id="alert-state" className="text-[14px] font-medium text-white/80">
+        <h2 id="alert-state" className="text-[14px] font-medium text-ink-2">
           Alert state
         </h2>
-        <span className="rounded-full bg-white/12 px-2.5 py-0.5 text-[12px] font-medium">Simulated</span>
+        <span className={cx("rounded-full px-2.5 py-0.5 text-[12px] font-medium", label.tone === "teal" ? "bg-teal-soft text-teal" : label.tone === "quiet" ? "bg-surface-2 text-ink-2" : "bg-sand-soft text-sand")}>{label.chip === "Simulated data" ? "Simulated" : label.chip}</span>
       </div>
       <div className="relative mt-6 flex items-end justify-between gap-6">
         <div className="min-w-0">
           <p className="font-serif text-[36px] leading-[1.05] sm:text-[44px]">{v.headline}</p>
-          <p className="mt-3 max-w-[46ch] text-[14px] leading-6 text-white/80">{v.detail}</p>
+          <p className="mt-3 max-w-[46ch] text-[14px] leading-6 text-ink-2">{v.detail}</p>
         </div>
         <StateRing kind={v.kind} />
       </div>
-      <div className="relative mt-8 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-white/15 pt-4 text-[12.5px] text-white/80">
+      <div className="relative mt-8 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line pt-4 text-[12.5px] text-ink-2">
         <span className="flex items-center gap-2">
-          <span className={cx("size-2 rounded-full", v.showLiveValues ? "bg-[#7fe0b0]" : "bg-white/40")} aria-hidden />
+          <span className={cx("size-2 rounded-full", v.showLiveValues ? "bg-teal" : "bg-quiet")} aria-hidden />
           {lastAt ? `Last window ${age(lastAt, now)}` : "No window yet"}
         </span>
         <span>{actuatorConfigured ? "Vibration output configured" : "Vibration: not available on this board"}</span>
@@ -238,9 +244,9 @@ function StateRing({ kind }: { kind: string }) {
   const ok = kind === "no_pattern";
   return (
     <svg viewBox="0 0 120 120" className="hidden size-28 shrink-0 sm:block" aria-hidden>
-      <circle cx="60" cy="60" r="50" fill="none" stroke="white" strokeOpacity="0.16" strokeWidth="9" />
-      <circle cx="60" cy="60" r="50" fill="none" stroke={pattern ? "#f6c39b" : ok ? "#a9e7c8" : "#c9c5f5"} strokeWidth="9" strokeLinecap="round" strokeDasharray={pattern ? "250 400" : ok ? "314 400" : "60 400"} transform="rotate(-90 60 60)" />
-      <path d="M38 64h10l5-12 7 22 6-16 4 6h12" fill="none" stroke="white" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="60" cy="60" r="50" fill="none" stroke="var(--line)" strokeWidth="9" />
+      <circle cx="60" cy="60" r="50" fill="none" stroke={pattern ? "var(--m-sand)" : ok ? "var(--teal)" : "var(--brand)"} strokeWidth="9" strokeLinecap="round" strokeDasharray={pattern ? "250 400" : ok ? "314 400" : "60 400"} transform="rotate(-90 60 60)" />
+      <path d="M38 64h10l5-12 7 22 6-16 4 6h12" fill="none" stroke="var(--brand-deep)" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

@@ -6,6 +6,7 @@
 import { ApiError, type DataSource, type Page, type RestClient } from "../adapter";
 import type {
   AppNotification,
+  UserAnnotation,
   ConsentPurpose,
   ConsentRecord,
   DeletionRequest,
@@ -64,12 +65,12 @@ const FEATURES: FeatureAvailability[] = [
   { feature: "Skin conductance (EDA)", status: "available", detail: "µS from the ADS1115, wrist electrodes." },
   { feature: "Signal quality", status: "available", detail: "Pulse quality index (0 to 1) and the wearable's own window checks." },
   { feature: "Stress-like pattern decision", status: "available", detail: "Model D decides each eligible window; smoothed over 4 of 5 windows. Not a diagnosis." },
-  { feature: "Motion", status: "diagnostic_only", detail: "MPU6500, spread of acceleration in g. Not validated; never gates a decision." },
-  { feature: "Skin temperature", status: "diagnostic_only", detail: "Thermistor on the ADS1115, uncalibrated. Diagnostics only." },
-  { feature: "Battery", status: "unsupported", detail: "Battery reading unavailable: this board has no battery-sensing circuit." },
-  { feature: "Vibration alert", status: "unsupported", detail: "No actuator is configured on the as-built P4, so the wearable cannot vibrate." },
-  { feature: "Blood oxygen (SpO₂)", status: "unsupported", detail: "Not provided by this firmware." },
-  { feature: "History recovery after disconnection", status: "unsupported", detail: "The wearable does not buffer records; periods out of range are lost." },
+  { feature: "Motion", status: "requires_physical_verification", detail: "MPU6500, spread of acceleration in g. Not validated; never gates a decision." },
+  { feature: "Skin temperature", status: "requires_physical_verification", detail: "Thermistor on the ADS1115, uncalibrated. Diagnostics only." },
+  { feature: "Battery", status: "roadmap", detail: "Battery reading unavailable: this board has no battery-sensing circuit." },
+  { feature: "Vibration alert", status: "roadmap", detail: "No actuator is configured on the as-built P4, so the wearable cannot vibrate." },
+  { feature: "Blood oxygen (SpO₂)", status: "requires_firmware", detail: "Not provided by this firmware." },
+  { feature: "History recovery after disconnection", status: "requires_firmware", detail: "The wearable does not buffer records; periods out of range are lost." },
 ];
 
 const LIMITATIONS = (invalid: number, observed: number, unobservedMs: number) => [
@@ -335,10 +336,14 @@ export function createMockSource(seed = 1, initial: ScenarioId = "typical_sessio
     };
   };
 
+  const annotations: UserAnnotation[] = [];
   const rest: RestClient = {
     async get_local_identity() {
       await lat();
-      return { mode: "local_single_user", authenticated: true, subject: "synthetic-user-01", scopes: ["read", "write", "export", "admin"], token_expires_at: iso(nowFn() + 15 * 60000) };
+      return { mode: "local_single_user", authenticated: true, scopes: ["read", "write", "export"], token_expires_at: iso(nowFn() + 15 * 60000) };
+    },
+    async end_session() {
+      await lat();
     },
     async list_devices() {
       await lat();
@@ -356,16 +361,56 @@ export function createMockSource(seed = 1, initial: ScenarioId = "typical_sessio
         last_seen_at: iso(nowFn()),
         revoked: false,
         last_device_info: scenario === "incompatible_device" ? { ...SIM_DEVICE_INFO, board: "xiao_esp32c3_revc", hw_revision: "rev_c", pin_profile: "rev_c_provisional", fw_version: "0.4.2", protocol_minor: 1, source_digest32: "3e91a0c4" } : SIM_DEVICE_INFO,
+        connection_state: scenario === "incompatible_device" ? "incompatible" : "streaming",
+        data_origin: "simulated",
+        last_compatibility: null,
+        reauthorisation_required: false,
       } satisfies RegisteredDevice;
+    },
+    async update_device(id, body) {
+      const d = await rest.get_device(id);
+      return { ...d, display_name: body.display_name };
+    },
+    async get_device_compatibility(id) {
+      await lat();
+      if (id !== SIM_DEVICE_ID) throw new ApiError("device_not_found", 404, "req_dev", false);
+      throw new ApiError("not_assessed", 409, "demo:compat", false); // demo mode reports compatibility on its stream
+    },
+    async get_device_health(id) {
+      await lat();
+      if (id !== SIM_DEVICE_ID) throw new ApiError("device_not_found", 404, "req_dev", false);
+      return { device_id: id, connection_state: "streaming", freshness: "unavailable", last_seen_at: iso(nowFn()), status: null, status_received_at: null, battery_mv_uncalibrated: null, compatibility: null };
+    },
+    async get_live_snapshot() {
+      await lat();
+      throw new ApiError("not_served", 404, "demo:live", false); // demo mode feeds the live view from its own stream
+    },
+    async get_transport() {
+      await lat();
+      return { link: "simulated" as const };
+    },
+    async get_discovery() {
+      await lat();
+      return { scanning: false, scan_ends_at: null, adapter: "simulated", candidates: [], guidance: ["Demo mode: discovery is simulated."] };
+    },
+    async start_scan() {
+      await lat();
+      return { scanning: true, scan_ends_at: iso(nowFn() + 4000), adapter: "simulated", candidates: [], guidance: ["Demo mode: discovery is simulated."] };
+    },
+    async register_device() {
+      await lat();
+      throw new ApiError("candidate_not_found", 404, "demo:register", false);
     },
     async get_device_capabilities() {
       await lat();
       return {
         declared: SIM_DEVICE_INFO.capabilities,
-        supported_by_gateway: SIM_DEVICE_INFO.capabilities.filter((c) => c !== "cmd_recalibrate"),
+        supported_by_gateway: Object.fromEntries(SIM_DEVICE_INFO.capabilities.map((c) => [c, c === "cmd_recalibrate" ? "not_supported" : c.startsWith("cmd_") ? "state_command" : "mandatory"])),
         refused: [{ capability: "cmd_recalibrate", reason: "Remote recalibration is not offered; calibration is started on the wearable." }],
         record_types: ["session_start", "device_info", "inference", "device_status", "event", "comm_diag"],
         negotiated: false,
+        device_id: SIM_DEVICE_ID,
+        assessed_at: iso(nowFn()),
       };
     },
     async get_link_diagnostics() {
@@ -401,6 +446,50 @@ export function createMockSource(seed = 1, initial: ScenarioId = "typical_sessio
       const h = history.find((x) => x.session.session_id === id);
       if (!h || deleted) throw new ApiError("session_not_found", 404, "req_ses", false);
       return sessionTimeline(h);
+    },
+    async list_session_gaps(id) {
+      await lat();
+      if (deleted || (!history.some((x) => x.session.session_id === id) && openSession()?.session_id !== id)) throw new ApiError("session_not_found", 404, "req_ses", false);
+      return [];
+    },
+    async list_session_annotations(id) {
+      await lat();
+      return annotations.filter((a) => a.session_id === id);
+    },
+    async create_session_annotation(id, body) {
+      await lat();
+      requireConsent("local_storage");
+      const a = { annotation_id: `ann_${Math.random().toString(36).slice(2).padEnd(20, "0")}`, session_id: id, created_at: iso(nowFn()), occurred_at: body.occurred_at, category: body.category, text: body.text.slice(0, 500) };
+      annotations.push(a);
+      return a;
+    },
+    async list_auth_clients() {
+      await lat();
+      return [{ client_id: "cli_demo0000000000000001", label: "Review laptop", scopes: ["read", "write", "export"], origin: location.origin, created_at: iso(bootNow), refreshed_at: iso(nowFn()), refresh_expires_at: iso(nowFn() + 7 * 86400000), state: "active", revoke_reason: null }];
+    },
+    async revoke_auth_client() {
+      await lat();
+      throw new ApiError("forbidden", 403, "demo:clients", false);
+    },
+    async disconnect_device(id) {
+      await lat();
+      return { device_id: id, accepted: false, state: "streaming", reason: "busy" }; // the simulated wearable stays on
+    },
+    async list_usb_ports() {
+      await lat();
+      return { enabled: false, selected_port: null, ports: [], guidance: ["Demonstration: no USB port is used. The wearable and its readings are simulated in this browser."] };
+    },
+    async list_usb_raw_samples() {
+      await lat();
+      return { enabled: false, connected: false, synthetic: true, port: null, samples: [] };
+    },
+    async select_usb_port() {
+      await lat();
+      throw new ApiError("conflict", 409, "demo:usb", false);
+    },
+    async revoke_device() {
+      await lat();
+      throw new ApiError("forbidden", 403, "demo:revoke", false);
     },
     async request_enrolment_code({ label }) {
       await lat();
@@ -508,7 +597,7 @@ export function createMockSource(seed = 1, initial: ScenarioId = "typical_sessio
       await lat();
       requireConsent("local_storage");
       sim?.reconnectAfterConsent();
-      return { accepted: true };
+      return { device_id: SIM_DEVICE_ID, accepted: true, state: "connecting", reason: null };
     },
     async get_privacy_summary() {
       await lat();

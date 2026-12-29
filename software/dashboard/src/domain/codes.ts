@@ -108,6 +108,8 @@ export const FINDINGS: Record<string, CodeText> = {
   gatt_characteristic_missing: { title: "BLE characteristic missing", detail: "A required GATT characteristic is not present." },
   gatt_property_missing: { title: "BLE characteristic property missing", detail: "A GATT characteristic lacks a required property." },
   gatt_command_channel_unavailable: { title: "Command channel unavailable", detail: "The command characteristic is not available; status queries are limited." },
+  diagnostic_build: { title: "Diagnostic firmware", detail: "The wearable runs the diagnostic build: the alert output is held off, and its records are bench data, not monitoring." },
+  synthetic_device_data: { title: "Synthetic device data", detail: "The device declares SYNTHETIC test data. It is kept apart from measurements and never shown as one." },
   inconsistent_security_declaration: { title: "Security declaration inconsistent", detail: "The declared BLE security level does not match the observed link.", action: "Remove the pairing in the OS Bluetooth settings and pair again." },
   identity_conflict: { title: "Identity conflict", detail: "This device's identity conflicts with another registered device." },
   invalid_identity_combination: { title: "Invalid identity combination", detail: "The board, hardware revision and pin profile do not form a known combination." },
@@ -193,6 +195,12 @@ export const ERROR_CODES: Record<string, CodeText> = {
   deletion_in_progress: { title: "Deletion in progress", detail: "A deletion request is running. Try again when it finishes." },
   subscription_limit_reached: { title: "Too many live connections", detail: "At most 4 live connections and 8 devices are allowed." },
   service_unavailable: { title: "Gateway unavailable", detail: "The gateway cannot serve requests right now." },
+  // Raised by this app, not by the gateway.
+  gateway_unreachable: { title: "Gateway unreachable", detail: "Nothing answered at the gateway address. Start the gateway (python -m auralis_backend serve) and keep this page on http://127.0.0.1." },
+  not_served: { title: "Not available in this version", detail: "The gateway does not serve this operation yet, so nothing is shown in its place." },
+  response_validation_failed: { title: "Unexpected answer from the gateway", detail: "The gateway's answer did not match the contract this app was built for, so none of it is shown." },
+  live_read_failed: { title: "Live data could not be read", detail: "Reading the latest window from the gateway failed. The last values are kept with their age." },
+  device_required: { title: "No device", detail: "Register a device first." },
 };
 
 /** Device capabilities declared in DEVICE_INFO, with what the app does with each. */

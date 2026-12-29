@@ -33,6 +33,8 @@ export function Consent() {
     qc.invalidateQueries({ queryKey: ["consents"] });
     qc.invalidateQueries({ queryKey: ["privacy"] });
     qc.invalidateQueries({ queryKey: ["analytics"] });
+    qc.invalidateQueries({ queryKey: ["features"] }); // what the gateway serves depends on these decisions
+    qc.invalidateQueries({ queryKey: ["gateway-range"] });
   };
   const decide = useMutation({
     mutationFn: ({ c, agree }: { c: ConsentRecord; agree: boolean }) => (agree ? source.rest.grant_consent({ purpose: c.purpose, policy_version: c.policy_version }) : source.rest.withdraw_consent(c.purpose)),

@@ -113,9 +113,14 @@ typedef struct {
     blk_hal hal;
     blk_state state;
     uint8_t init_ok, adv_active, state_commands_enabled, synthetic;
+    uint8_t diag_build;                        /* set once by the sketch in the diagnostic build: every message the
+                                                  link builds carries DIAG_BUILD, as DEVICE_INFO does (the gateway
+                                                  faults a session whose records disagree with its DEVICE_INFO) */
     uint32_t adv_next_ms, adv_backoff_ms;
     /* connection and security */
     uint8_t connected, subscribed, encrypted, bonded, mitm, sc;
+    uint8_t wired;                             /* set once by a wired transport (USB bench link, serial_link_esp32.h):
+                                                  a point-to-point cable instead of a radio. 0 for BLE, always   */
     uint16_t conn, mtu;
     uint32_t connected_ms;
     uint32_t pair_until_ms; uint8_t pair_open;
@@ -182,7 +187,9 @@ static inline void blk_init(ble_link *l, const blk_hal *hal, int init_ok, uint32
     blk__set_state(l);
 }
 
-static inline uint8_t blk__flags(const ble_link *l) { return (uint8_t)(l->synthetic ? BLP_F_SYNTHETIC : 0u); }
+static inline uint8_t blk__flags(const ble_link *l) {
+    return (uint8_t)((l->synthetic ? BLP_F_SYNTHETIC : 0u) | (l->diag_build ? BLP_F_DIAG_BUILD : 0u));
+}
 
 /* DEVICE_INFO message, built once at start-up (static content) and re-sent at every session start / request. */
 static inline int blk_set_info(ble_link *l, const uint8_t *body, uint16_t n, uint32_t now_ms) {
@@ -349,7 +356,10 @@ static inline void blk__respond(ble_link *l, uint16_t req, uint8_t cmd, uint8_t 
     }
 }
 
-static inline int blk__link_authorized(const ble_link *l) { return l->connected && l->encrypted && l->sc; }
+/* A session needs an LE Secure Connections link, or the wired bench link (physical access to the cable, the same
+   access the serial console has). A wired link is never "encrypted" and never bonded: commands that need either
+   (every COMMAND write and every state-changing command) stay refused on it. */
+static inline int blk__link_authorized(const ble_link *l) { return l->connected && ((l->encrypted && l->sc) || l->wired); }
 
 /* Policy for one decoded command (order: authorization, rate, duplicate, command class, configuration, security
    strength, state-command rate, execution). Returns the result code; *detail receives the executor's detail. */
@@ -538,7 +548,7 @@ static inline void blk_service(ble_link *l, uint32_t now_ms) {
             l->adv_backoff_ms = l->adv_backoff_ms >= BLK_ADV_BACKOFF_MAX_MS / 2 ? BLK_ADV_BACKOFF_MAX_MS : l->adv_backoff_ms * 2u;
         }
     }
-    if (l->connected && !l->encrypted && (uint32_t)(now_ms - l->connected_ms) >= BLK_SECURE_TIMEOUT_MS) {
+    if (l->connected && !l->encrypted && !l->wired && (uint32_t)(now_ms - l->connected_ms) >= BLK_SECURE_TIMEOUT_MS) {
         l->c.security_failures++; l->connected_ms = now_ms; blk__disconnect_now(l);
     }
     int ready = l->connected && blk__link_authorized(l) && l->subscribed;

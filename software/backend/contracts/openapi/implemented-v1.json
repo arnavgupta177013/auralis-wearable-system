@@ -4384,6 +4384,426 @@
         "title": "TrendBucket",
         "type": "object"
       },
+      "UsbPort": {
+        "additionalProperties": false,
+        "description": "A serial port as the operating system lists it, with what the USB bench transport knows about it. Listing\nopens nothing; a port is probed only by a discovery scan.",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "device": {
+            "description": "The OS name of the port, for example COM5.",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Device",
+            "type": "string"
+          },
+          "espressif": {
+            "description": "USB vendor 0x303A (the XIAO ESP32-C3's own USB): probed by a scan.",
+            "title": "Espressif",
+            "type": "boolean"
+          },
+          "in_use_by_gateway": {
+            "description": "The gateway holds the port open for a connection.",
+            "title": "In Use By Gateway",
+            "type": "boolean"
+          },
+          "last_probe": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UsbPortProbe"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "manufacturer": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manufacturer"
+          },
+          "pid": {
+            "anyOf": [
+              {
+                "maximum": 65535.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pid"
+          },
+          "selected": {
+            "description": "Discovery is restricted to this port.",
+            "title": "Selected",
+            "type": "boolean"
+          },
+          "serial_number": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Serial Number"
+          },
+          "vid": {
+            "anyOf": [
+              {
+                "maximum": 65535.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vid"
+          }
+        },
+        "required": [
+          "device",
+          "description",
+          "manufacturer",
+          "serial_number",
+          "vid",
+          "pid",
+          "espressif",
+          "selected",
+          "in_use_by_gateway",
+          "last_probe"
+        ],
+        "title": "UsbPort",
+        "type": "object"
+      },
+      "UsbPortList": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "description": "False unless the gateway runs the USB bench link (bench mode).",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "guidance": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Guidance",
+            "type": "array"
+          },
+          "ports": {
+            "items": {
+              "$ref": "#/components/schemas/UsbPort"
+            },
+            "title": "Ports",
+            "type": "array"
+          },
+          "selected_port": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: a scan probes every Espressif USB port.",
+            "title": "Selected Port"
+          }
+        },
+        "required": [
+          "enabled",
+          "selected_port",
+          "ports",
+          "guidance"
+        ],
+        "title": "UsbPortList",
+        "type": "object"
+      },
+      "UsbPortProbe": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "At",
+            "type": "string"
+          },
+          "outcome": {
+            "description": "auralis: the port answered with the bench firmware's DEVICE_INFO; busy: it could not be opened (another program holds it, or it vanished); not_auralis: it opened but did not answer as the bench link.",
+            "enum": [
+              "auralis",
+              "busy",
+              "not_auralis"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "at"
+        ],
+        "title": "UsbPortProbe",
+        "type": "object"
+      },
+      "UsbPortSelection": {
+        "additionalProperties": false,
+        "properties": {
+          "port": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A port from the list, or null to probe every Espressif USB port again. Not kept across restarts.",
+            "title": "Port"
+          }
+        },
+        "required": [
+          "port"
+        ],
+        "title": "UsbPortSelection",
+        "type": "object"
+      },
+      "UsbRawSample": {
+        "additionalProperties": false,
+        "description": "One bench raw-sample line of the diagnostic firmware (serial_link_codec.h ``AURL R``): the latest values its\nacquisition already held, once a second. Diagnostic copies for the bench operator: never part of a record, never\nstored, never a model input. null: a value the firmware did not hold.",
+        "properties": {
+          "eda_frames": {
+            "minimum": 0.0,
+            "title": "Eda Frames",
+            "type": "integer"
+          },
+          "eda_invalid": {
+            "description": "EDA_INVALID_* bits of the last frame; 0: valid.",
+            "minimum": 0.0,
+            "title": "Eda Invalid",
+            "type": "integer"
+          },
+          "eda_us": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Skin conductance as fed to the model (uS); null when the frame is invalid.",
+            "title": "Eda Us"
+          },
+          "ir_last": {
+            "description": "MAX30100 infrared raw count; 0 when no sample arrived.",
+            "maximum": 65535.0,
+            "minimum": 0.0,
+            "title": "Ir Last",
+            "type": "integer"
+          },
+          "ir_max": {
+            "maximum": 65535.0,
+            "minimum": 0.0,
+            "title": "Ir Max",
+            "type": "integer"
+          },
+          "ir_min": {
+            "maximum": 65535.0,
+            "minimum": 0.0,
+            "title": "Ir Min",
+            "type": "integer"
+          },
+          "ir_samples": {
+            "description": "Infrared samples since the previous line. No red value is acquired.",
+            "minimum": 0.0,
+            "title": "Ir Samples",
+            "type": "integer"
+          },
+          "motion_g": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Accelerometer magnitude (g). No axis or gyroscope value is acquired.",
+            "title": "Motion G"
+          },
+          "motion_samples": {
+            "minimum": 0.0,
+            "title": "Motion Samples",
+            "type": "integer"
+          },
+          "node_v": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ADS1115 EDA node voltage of the last frame (V).",
+            "title": "Node V"
+          },
+          "raw_us": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Divider conductance before the zero step (uS).",
+            "title": "Raw Us"
+          },
+          "received_at": {
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$",
+            "title": "Received At",
+            "type": "string"
+          },
+          "ref_v": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ADS1115 reference (AIN3) voltage of the last frame (V).",
+            "title": "Ref V"
+          },
+          "supply_v": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Supply voltage on AIN3 (V).",
+            "title": "Supply V"
+          },
+          "temp_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "NTC thermistor temperature, uncalibrated beta (degrees C).",
+            "title": "Temp C"
+          },
+          "uptime_ms": {
+            "minimum": 0.0,
+            "title": "Uptime Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "received_at",
+          "uptime_ms",
+          "ir_last",
+          "ir_min",
+          "ir_max",
+          "ir_samples",
+          "node_v",
+          "ref_v",
+          "raw_us",
+          "eda_us",
+          "eda_invalid",
+          "eda_frames",
+          "temp_c",
+          "supply_v",
+          "motion_g",
+          "motion_samples"
+        ],
+        "title": "UsbRawSample",
+        "type": "object"
+      },
+      "UsbRawSamples": {
+        "additionalProperties": false,
+        "properties": {
+          "connected": {
+            "description": "The gateway holds the port open for a connection now.",
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "False unless the gateway runs the USB bench link (bench mode).",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "port": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Port"
+          },
+          "samples": {
+            "description": "The current connection's lines, oldest first (at most 120).",
+            "items": {
+              "$ref": "#/components/schemas/UsbRawSample"
+            },
+            "title": "Samples",
+            "type": "array"
+          },
+          "synthetic": {
+            "description": "The device declared SYNTHETIC data (an emulator or test firmware).",
+            "title": "Synthetic",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "connected",
+          "synthetic",
+          "port",
+          "samples"
+        ],
+        "title": "UsbRawSamples",
+        "type": "object"
+      },
       "UserAnnotation": {
         "additionalProperties": false,
         "description": "Application-level annotation entered by the user (application-api-contract.md). Not a label used\nby the device or the model; never a diagnosis.",
@@ -5651,6 +6071,375 @@
         "x-authentication": "refresh_cookie",
         "x-implementation-status": "implemented",
         "x-rate-class": "refresh"
+      }
+    },
+    "/api/v1/bench/usb/port": {
+      "put": {
+        "description": "Takes effect at the next discovery scan. A registered device keeps its own port reference. The choice is not\nkept across a restart of the gateway (the bench port setting applies again).",
+        "operationId": "select_usb_port",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UsbPortSelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsbPortList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "not_found (the port is not in the operating system's list)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "conflict (a port was named, but the gateway is not in bench mode)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable (storage disabled or unavailable)"
+          }
+        },
+        "security": [
+          {
+            "localBearer": [
+              "write"
+            ]
+          }
+        ],
+        "summary": "Restrict discovery to one serial port, or probe every Espressif USB port",
+        "tags": [
+          "bench"
+        ],
+        "x-authentication": "bearer",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "write",
+        "x-required-scope": "write"
+      }
+    },
+    "/api/v1/bench/usb/ports": {
+      "get": {
+        "description": "Reads the operating system's port list; opens no port. Outside bench mode ``enabled`` is false and the list is\nempty. ``last_probe`` is the outcome of the last discovery scan on that port.",
+        "operationId": "list_usb_ports",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsbPortList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable (storage disabled or unavailable)"
+          }
+        },
+        "security": [
+          {
+            "localBearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "The serial ports of this computer, for the USB bench link",
+        "tags": [
+          "bench"
+        ],
+        "x-authentication": "bearer",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "read",
+        "x-required-scope": "read"
+      }
+    },
+    "/api/v1/bench/usb/raw": {
+      "get": {
+        "description": "The diagnostic firmware sends one raw-sample line a second while the gateway is subscribed. They are kept in\nmemory for the current connection only (the last 120), never stored and never passed to the gate or the model.\nOutside bench mode ``enabled`` is false and the list is empty.",
+        "operationId": "list_usb_raw_samples",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsbRawSamples"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable (storage disabled or unavailable)"
+          }
+        },
+        "security": [
+          {
+            "localBearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "The bench firmware's raw sensor values of the current USB connection (memory only)",
+        "tags": [
+          "bench"
+        ],
+        "x-authentication": "bearer",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "read",
+        "x-required-scope": "read"
       }
     },
     "/api/v1/consents": {
@@ -7018,6 +7807,143 @@
           }
         ],
         "summary": "Ask the gateway to connect now, within its reconnect policy",
+        "tags": [
+          "devices"
+        ],
+        "x-authentication": "bearer",
+        "x-implementation-status": "implemented",
+        "x-rate-class": "write",
+        "x-required-scope": "write"
+      }
+    },
+    "/api/v1/devices/{device_id}/disconnection": {
+      "post": {
+        "description": "Idempotent. Nothing reconnects by itself afterwards: ``request_connection`` starts the gateway's connection\nagain. The registration, stored records and consent are unchanged; the time while disconnected is a gap.\n``accepted: false`` with ``reason`` ``still_closing``: the connection is ending but has not ended yet.",
+        "operationId": "disconnect_device",
+        "parameters": [
+          {
+            "description": "Device identifier.",
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "description": "Device identifier.",
+              "pattern": "^dev_[0-9a-z]{20,40}$",
+              "title": "Device Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionAttempt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "malformed_request, untrusted_host"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "unauthenticated (WWW-Authenticate: Bearer)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "device_not_found"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "payload_too_large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "request_validation_failed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "rate_limited (Retry-After)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "internal_error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "service_unavailable (storage disabled or unavailable)"
+          }
+        },
+        "security": [
+          {
+            "localBearer": [
+              "write"
+            ]
+          }
+        ],
+        "summary": "Close the connection and stop managing the device until a connection is requested again",
         "tags": [
           "devices"
         ],

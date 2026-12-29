@@ -8,10 +8,16 @@ import { Notice, cx } from "../../components/ui";
 import { useApp, type Role } from "../../state/context";
 import { ArrowRight, HeartPulse, Stethoscope } from "lucide-react";
 import { REVIEW } from "../../app/scope";
+import { DEMO, MODE_SWITCHABLE, leaveDemo } from "../../app/dataMode";
 import { EnrolSignIn } from "./Enrol";
+import { DoctorSignIn } from "./DoctorSignIn";
 
 export function SignIn() {
-  return REVIEW ? <EnrolSignIn /> : <RoleSignIn />;
+  const [params] = useSearchParams();
+  // Backend mode always enrols with the gateway: it has one local identity, and a role picked here grants nothing.
+  // A doctor is sent to the doctor sign-in, which explains why the gateway cannot sign a doctor in yet.
+  if (!DEMO && !REVIEW && (params.get("role") === "clinician" || params.get("next")?.startsWith("/clinic"))) return <DoctorSignIn />;
+  return REVIEW || !DEMO ? <EnrolSignIn /> : <RoleSignIn />;
 }
 
 function RoleSignIn() {
@@ -64,7 +70,7 @@ function RoleSignIn() {
                 onClick={() => go(c.role)}
                 className={cx("group flex w-full items-start gap-4 rounded-[var(--radius-lg)] border bg-surface p-4 text-left transition-colors hover:border-ink disabled:opacity-60", wanted === c.role ? "border-ink" : "border-line")}
               >
-                <span className={cx("grid size-11 shrink-0 place-items-center rounded-full", c.role === "patient" ? "bg-hr-soft text-hr" : "bg-ink text-paper")}>
+                <span className={cx("grid size-11 shrink-0 place-items-center rounded-full", c.role === "patient" ? "bg-hr-soft text-hr" : "bg-brand-soft text-brand")}>
                   <c.icon className="size-5" aria-hidden />
                 </span>
                 <span className="min-w-0 flex-1">
@@ -78,8 +84,13 @@ function RoleSignIn() {
               </button>
             ))}
             <p className="pt-1 text-[12.5px] leading-5 text-ink-3">
-              Demo mode on synthetic data. Enrollment with a real gateway, refresh cookies and realtime tickets follow the approved design (ADR-B11). Credentials are kept in memory only, so reloading the page signs you out.
+              Demonstration on synthetic data: the people, readings and alerts are fictional and are never sent to or read from a gateway. Credentials are kept in memory only, so reloading the page signs you out.
             </p>
+            {MODE_SWITCHABLE && (
+              <button type="button" onClick={leaveDemo} className="text-[13px] font-medium text-teal-ink hover:underline">
+                Leave the demonstration and sign in to your gateway
+              </button>
+            )}
           </div>
         </main>
       </div>
@@ -91,7 +102,7 @@ function SignInVisual() {
   const { state, now } = useHeroStream();
   const v = liveView(state, now);
   return (
-    <aside data-theme="dark" className="relative hidden overflow-hidden bg-paper text-ink lg:flex lg:flex-col lg:justify-between lg:p-12">
+    <aside className="relative hidden overflow-hidden bg-surface-2 text-ink lg:flex lg:flex-col lg:justify-between lg:p-12">
       <div aria-hidden className="pointer-events-none absolute -top-40 -right-40 h-[520px] w-[620px] rounded-full bg-teal/20 blur-[120px]" />
       <Link to="/" aria-label="AURALIS home" className="relative">
         <Logo />

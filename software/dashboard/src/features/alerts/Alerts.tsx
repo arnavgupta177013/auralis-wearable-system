@@ -28,7 +28,8 @@ export function Alerts() {
   const gaps = useStream((s) => s.gaps);
   const st = useStream((s) => s.status);
   const [filter, setFilter] = useState<Filter>("all");
-  const notes = useQuery({ queryKey: ["notifications"], queryFn: () => source.rest.list_notifications(), refetchInterval: 4000 });
+  // App notifications are a planned gateway operation (not served yet): backend mode does not ask for them.
+  const notes = useQuery({ queryKey: ["notifications"], queryFn: () => source.rest.list_notifications(), refetchInterval: 4000, enabled: source.kind === "mock" });
 
   const lines = useMemo<Line[]>(() => {
     const ev: Line[] = events.map((e) => {
@@ -118,6 +119,7 @@ export function Alerts() {
                 );
               }) ?? null}
               {notes.data && notes.data.items.length === 0 && <li className="py-4 text-[13.5px] text-ink-3">No notifications.</li>}
+              {source.kind === "http" && <li className="py-4 text-[13.5px] leading-5 text-ink-3">App notifications are not served by the gateway yet. The wearable's own alert and every event it sent are listed here.</li>}
             </ul>
           </Panel>
         </div>

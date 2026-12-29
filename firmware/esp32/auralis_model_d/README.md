@@ -39,6 +39,8 @@ compatibility is not physical validation. Full design, gating rules and verifica
 | `ble_records.h` | BLE message bodies built from the existing records (read-only, `const` inputs) and the state-transition detector for events |
 | `ble_link.h` | BLE connection / session state machine, bounded queues, scheduling, notification credits, command policy (no stack calls) |
 | `ble_transport_esp32.h` | **only with `AURALIS_BLE_ENABLED=1`**: GATT server, LE Secure Connections security, stack callbacks into the link's bounded inbox |
+| `serial_link_esp32.h` | **only with `AURALIS_SERIAL_LINK=1`** (diagnostic build with BLE, bench only): the USB bench link, a second, wired transport of `ble_link.h` on the USB CDC port; a gateway subscription starts the live run. Never a person |
+| `serial_link_codec.h` | line framing of the USB bench link (`AURL HELLO/OPEN/SUB/UNSUB/CLOSE`, `AURL I/F/S`); no command channel |
 | `firmware_identity.h` | firmware version, source digest (set by the build tool) and model digest (`f52d357a`) |
 | `diagnostic_firmware.h` | **diagnostic build only**: serial menu for verification, benchmarks, sensor diagnostics, physical faults and the soak run; actuator held off |
 | `device_verification.h` | **diagnostic build only** (and host test): parity harness, end-to-end synthetic scenarios, latency benchmarks, evidence records |
@@ -137,7 +139,13 @@ python firmware/esp32/tools/firmware_build.py --board esp32_devkit --clean  # le
 python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p4_as_built --clean   # P4 perfboard as built
 python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p4_as_built --define AURALIS_P4_AS_BUILT_WIRING_CONFIRMED=1 ...
                                                                             # compile-only check of flag sets
+python firmware/esp32/tools/firmware_build.py --board xiao_esp32c3_p4_as_built --mode diagnostic --ble --serial-link --clean
+                                                                            # BENCH ONLY: USB bench link (build/<board>-ble-serial)
 ```
+The USB bench link (`--serial-link`) carries the BLE protocol's own messages over the USB cable to the gateway in
+bench mode. Procedure, with the hardware owner's confirmation flags, flashing and the acceptance steps:
+`documentation/setup-guides/usb-bench-link.md`. Its host tests are `test/serial_link_tests.c`
+(`gcc -std=c99 -Wall -Wextra -Werror test/serial_link_tests.c -lm`).
 `--define` builds go to `firmware/esp32/build/custom/<board>/`, are labelled `explicit_override` in their manifest and
 never print an upload command; a flashable configuration is set in `board_config.h`.
 This builds both configurations with `--warnings all` and a fully pinned FQBN into

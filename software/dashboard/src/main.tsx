@@ -4,12 +4,15 @@ import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
 import "./index.css";
 import { AppProvider, useApp } from "./state/context";
 import { createMockSource } from "./data/mock/mockSource";
+import { createHttpSource } from "./data/http";
+import { API_BASE, DEMO } from "./app/dataMode";
 import { Shell } from "./app/Shell";
 import { Landing } from "./features/landing/Landing";
 import { SignIn } from "./features/auth/SignIn";
 import { Overview } from "./features/overview/Overview";
 import { PatientHome } from "./features/patient/Home";
 import { REVIEW } from "./app/scope";
+import { DoctorSignIn } from "./features/auth/DoctorSignIn";
 
 const Live = lazy(() => import("./features/live/Live").then((m) => ({ default: m.Live })));
 const Device = lazy(() => import("./features/device/Device").then((m) => ({ default: m.Device })));
@@ -29,12 +32,17 @@ const ClinicReports = lazy(() => import("./features/clinic/Reports").then((m) =>
 const LiveDashboard = lazy(() => import("./features/live/LiveDashboard").then((m) => ({ default: m.LiveDashboard })));
 const Recording = lazy(() => import("./features/sessions/Recording").then((m) => ({ default: m.Recording })));
 const Consent = lazy(() => import("./features/consent/Consent").then((m) => ({ default: m.Consent })));
+const GatewayHome = lazy(() => import("./features/patient/GatewayHome").then((m) => ({ default: m.GatewayHome })));
+const GatewayTrends = lazy(() => import("./features/patient/GatewayTrends").then((m) => ({ default: m.GatewayTrends })));
+const GatewayCheckIns = lazy(() => import("./features/patient/GatewayCheckIns").then((m) => ({ default: m.GatewayCheckIns })));
 
-// Demo mode: synthetic fixtures. Swap for createHttpSource() per operation as the gateway serves it.
-const { source, demo } = createMockSource(1, "typical_session");
+// The data source is decided once per page load (src/app/dataMode.ts): the gateway, or the demonstration the user
+// chose explicitly. Backend mode never falls back to simulated data.
+const { source, demo } = DEMO ? createMockSource(1, "typical_session") : { source: createHttpSource({ baseUrl: API_BASE }), demo: null };
 
 function RequireSession({ children, role }: { children: React.ReactNode; role: "patient" | "clinician" }) {
-  const { session } = useApp();
+  const { session, restoring } = useApp();
+  if (restoring) return <Loading />;
   if (!session) return <Navigate to={`/sign-in?next=${encodeURIComponent(location.hash.slice(1) || (role === "clinician" ? "/clinic" : "/app"))}&role=${role}`} replace />;
   if (session.role !== role) return <Navigate to={session.role === "clinician" ? "/clinic" : "/app"} replace />;
   return <>{children}</>;
@@ -83,10 +91,10 @@ createRoot(document.getElementById("root")!).render(
               </RequireSession>
             }
           >
-            <Route index element={<PatientHome />} />
+            <Route index element={DEMO ? <PatientHome /> : S(<GatewayHome />)} />
             <Route path="now" element={<Overview />} />
-            <Route path="trends" element={S(<Trends />)} />
-            <Route path="checkins" element={S(<CheckIns />)} />
+            <Route path="trends" element={DEMO ? S(<Trends />) : S(<GatewayTrends />)} />
+            <Route path="checkins" element={DEMO ? S(<CheckIns />) : S(<GatewayCheckIns />)} />
             <Route path="live" element={S(<Live />)} />
             <Route path="dashboard" element={S(<LiveDashboard />)} />
             <Route path="recording" element={S(<Recording />)} />
@@ -99,6 +107,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="research" element={S(<Research />)} />
             <Route path="settings" element={S(<Settings />)} />
           </Route>
+          {DEMO ? (
           <Route
             path="/clinic"
             element={
@@ -115,6 +124,11 @@ createRoot(document.getElementById("root")!).render(
             <Route path="research" element={S(<Research />)} />
             <Route path="settings" element={S(<Settings />)} />
           </Route>
+          ) : (
+          // The gateway has no clinician role, account or patient association (ADR-B11: one local identity), so in
+          // backend mode every doctor-portal address opens the doctor sign-in, which grants nothing by itself.
+          <Route path="/clinic/*" element={<DoctorSignIn />} />
+          )}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         )}

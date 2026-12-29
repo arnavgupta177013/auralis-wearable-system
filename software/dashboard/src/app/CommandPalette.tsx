@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { CornerDownLeft, Search } from "lucide-react";
 import { useApp, useDemo } from "../state/context";
 import { useCohort } from "../data/cohort/hooks";
+import { DEMO } from "./dataMode";
 import { SCENARIOS } from "../data/mock/scenarios";
 import { cx } from "../components/ui";
 
@@ -34,7 +35,10 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       { id: "trends", group: "Go to", label: "Trends", run: go("/app/trends") },
       { id: "checkins", group: "Go to", label: "Check-ins", run: go("/app/checkins") },
       { id: "ov", group: "Go to", label: "Right now", run: go("/app/now") },
+      { id: "dash", group: "Go to", label: "Live dashboard", run: go("/app/dashboard") },
       { id: "live", group: "Go to", label: "Live monitoring", run: go("/app/live") },
+      { id: "rec", group: "Go to", label: "Latest recording", run: go("/app/recording") },
+      { id: "con", group: "Go to", label: "Consent and privacy", run: go("/app/consent") },
       { id: "dev", group: "Go to", label: "Device and connection", run: go("/app/device") },
       { id: "cal", group: "Go to", label: "Calibration and readiness", run: go("/app/calibration") },
       { id: "al", group: "Go to", label: "Alerts and events", run: go("/app/alerts") },
@@ -49,7 +53,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       { id: "c-pt", group: "Go to", label: "Patients", run: go("/clinic/patients") },
       { id: "c-al", group: "Go to", label: "Alert inbox", run: go("/clinic/alerts") },
       { id: "c-rp", group: "Go to", label: "Reports", run: go("/clinic/reports") },
-      ...cohort.patients.map((p) => ({ id: `pt-${p.id}`, group: "Patients", label: `${p.name}`, hint: `${p.id}, ${p.age} ${p.sex === "Female" ? "F" : "M"}`, run: go(`/clinic/patients/${p.id}`) })),
+      ...(DEMO ? cohort.patients : []).map((p) => ({ id: `pt-${p.id}`, group: "Patients", label: `${p.name}`, hint: `${p.id}, ${p.age} ${p.sex === "Female" ? "F" : "M"}`, run: go(`/clinic/patients/${p.id}`) })),
     ];
     const reviewScreens: Cmd[] = [
       { id: "r-live", group: "Go to", label: "Live dashboard", run: go("/app/live") },
@@ -59,7 +63,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     ];
     const list: Cmd[] = [
       ...(REVIEW ? reviewScreens : role === "clinician" ? clinicScreens : patientScreens),
-      ...(REVIEW ? [] : [{ id: "role", group: "Actions", label: role === "clinician" ? "Switch to patient view" : "Switch to clinician view", run: () => { const r = role === "clinician" ? "patient" : "clinician"; switchRole(r); nav(r === "clinician" ? "/clinic" : "/app"); } }]),
+      ...(REVIEW || !DEMO ? [] : [{ id: "role", group: "Actions", label: role === "clinician" ? "Switch to patient view" : "Switch to clinician view", run: () => { const r = role === "clinician" ? "patient" : "clinician"; switchRole(r); nav(r === "clinician" ? "/clinic" : "/app"); } }]),
       { id: "theme", group: "Actions", label: resolvedTheme === "dark" ? "Switch to light theme" : "Switch to dark theme", run: () => setPrefs({ theme: resolvedTheme === "dark" ? "light" : "dark" }) },
       { id: "out", group: "Actions", label: "Sign out", run: () => signOut("user") },
     ];
@@ -137,10 +141,10 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
                 aria-selected={k === i}
                 onMouseEnter={() => setI(k)}
                 onClick={() => run(c)}
-                className={cx("flex cursor-pointer items-center justify-between gap-3 rounded-[var(--radius-sm)] px-3 py-2.5 text-[14px]", k === i ? "bg-ink text-paper" : "text-ink")}
+                className={cx("flex cursor-pointer items-center justify-between gap-3 rounded-[var(--radius-sm)] px-3 py-2.5 text-[14px]", k === i ? "bg-brand-soft text-ink" : "text-ink")}
               >
                 <span>{c.label}</span>
-                <span className={cx("flex items-center gap-2 text-[12px]", k === i ? "text-paper/70" : "text-ink-3")}>
+                <span className={cx("flex items-center gap-2 text-[12px]", k === i ? "text-ink-2" : "text-ink-3")}>
                   {c.hint}
                   {k === i && <CornerDownLeft className="size-3.5" aria-hidden />}
                 </span>

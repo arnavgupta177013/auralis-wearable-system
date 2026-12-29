@@ -100,3 +100,78 @@ class FeatureAvailability(ContractModel):
     feature: str = Field(pattern=r"^[a-z_.]+$")
     status: Literal["available", "requires_backend", "requires_firmware", "requires_physical_verification", "roadmap"]
     detail: str
+
+
+# -------------------------------------------------------------------------- USB bench link (bench mode only)
+class UsbPortProbe(ContractModel):
+    outcome: Literal["auralis", "busy", "not_auralis"] = Field(
+        description=(
+            "auralis: the port answered with the bench firmware's DEVICE_INFO; busy: it could not be opened (another "
+            "program holds it, or it vanished); not_auralis: it opened but did not answer as the bench link."
+        )
+    )
+    at: UtcTimestamp
+
+
+class UsbPort(ContractModel):
+    """A serial port as the operating system lists it, with what the USB bench transport knows about it. Listing
+    opens nothing; a port is probed only by a discovery scan."""
+
+    device: str = Field(min_length=1, max_length=64, description="The OS name of the port, for example COM5.")
+    description: str | None = Field(max_length=120)
+    manufacturer: str | None = Field(max_length=120)
+    serial_number: str | None = Field(max_length=120)
+    vid: int | None = Field(ge=0, le=0xFFFF)
+    pid: int | None = Field(ge=0, le=0xFFFF)
+    espressif: bool = Field(description="USB vendor 0x303A (the XIAO ESP32-C3's own USB): probed by a scan.")
+    selected: bool = Field(description="Discovery is restricted to this port.")
+    in_use_by_gateway: bool = Field(description="The gateway holds the port open for a connection.")
+    last_probe: UsbPortProbe | None
+
+
+class UsbPortList(ContractModel):
+    enabled: bool = Field(description="False unless the gateway runs the USB bench link (bench mode).")
+    selected_port: str | None = Field(description="null: a scan probes every Espressif USB port.")
+    ports: list[UsbPort]
+    guidance: list[str]
+
+
+class UsbPortSelection(ContractModel):
+    port: str | None = Field(
+        min_length=1,
+        max_length=64,
+        description="A port from the list, or null to probe every Espressif USB port again. Not kept across restarts.",
+    )
+
+
+class UsbRawSample(ContractModel):
+    """One bench raw-sample line of the diagnostic firmware (serial_link_codec.h ``AURL R``): the latest values its
+    acquisition already held, once a second. Diagnostic copies for the bench operator: never part of a record, never
+    stored, never a model input. null: a value the firmware did not hold."""
+
+    received_at: UtcTimestamp
+    uptime_ms: int = Field(ge=0)
+    ir_last: int = Field(ge=0, le=0xFFFF, description="MAX30100 infrared raw count; 0 when no sample arrived.")
+    ir_min: int = Field(ge=0, le=0xFFFF)
+    ir_max: int = Field(ge=0, le=0xFFFF)
+    ir_samples: int = Field(ge=0, description="Infrared samples since the previous line. No red value is acquired.")
+    node_v: float | None = Field(description="ADS1115 EDA node voltage of the last frame (V).")
+    ref_v: float | None = Field(description="ADS1115 reference (AIN3) voltage of the last frame (V).")
+    raw_us: float | None = Field(description="Divider conductance before the zero step (uS).")
+    eda_us: float | None = Field(
+        description="Skin conductance as fed to the model (uS); null when the frame is invalid."
+    )
+    eda_invalid: int = Field(ge=0, description="EDA_INVALID_* bits of the last frame; 0: valid.")
+    eda_frames: int = Field(ge=0)
+    temp_c: float | None = Field(description="NTC thermistor temperature, uncalibrated beta (degrees C).")
+    supply_v: float | None = Field(description="Supply voltage on AIN3 (V).")
+    motion_g: float | None = Field(description="Accelerometer magnitude (g). No axis or gyroscope value is acquired.")
+    motion_samples: int = Field(ge=0)
+
+
+class UsbRawSamples(ContractModel):
+    enabled: bool = Field(description="False unless the gateway runs the USB bench link (bench mode).")
+    connected: bool = Field(description="The gateway holds the port open for a connection now.")
+    synthetic: bool = Field(description="The device declared SYNTHETIC data (an emulator or test firmware).")
+    port: str | None = Field(max_length=64)
+    samples: list[UsbRawSample] = Field(description="The current connection's lines, oldest first (at most 120).")

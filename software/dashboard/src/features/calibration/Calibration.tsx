@@ -46,7 +46,7 @@ export function Calibration() {
                 const isCurrent = p === state;
                 const isPast = mainIdx > i || (state === "monitoring_ready" && i < PATH.length - 1);
                 return (
-                  <li key={p} aria-current={isCurrent ? "step" : undefined} className={cx("relative rounded-[var(--radius-sm)] border px-3 py-3", isCurrent ? "border-ink bg-ink text-paper" : isPast ? "border-teal/40 bg-teal-soft text-teal-ink" : "border-line text-ink-3")}>
+                  <li key={p} aria-current={isCurrent ? "step" : undefined} className={cx("relative rounded-[var(--radius-sm)] border px-3 py-3", isCurrent ? "border-brand bg-brand-soft text-ink" : isPast ? "border-teal/40 bg-teal-soft text-teal-ink" : "border-line text-ink-3")}>
                     <div className="text-[11.5px] tabular">Step {i + 1}</div>
                     <div className="text-[13.5px] font-medium">{RELIABILITY_STATES[p].label}</div>
                   </li>

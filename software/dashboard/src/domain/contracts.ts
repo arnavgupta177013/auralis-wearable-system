@@ -150,6 +150,8 @@ export const DeviceStatus = z.looseObject({
       pin_profile: z.string(),
       pins_confirmed: z.boolean(),
       physical_verification: z.string(),
+      /** bench_only: the resistor-fixture bench configuration (never a person). Optional: older records lack it. */
+      permissions: z.looseObject({ bench_only: z.boolean().optional() }).optional(),
       power: z.looseObject({
         sensed: z.boolean(),
         battery_mv: z.number().int().nullable(),
@@ -343,23 +345,78 @@ export interface DeviceInfo {
 }
 export interface RegisteredDevice {
   device_id: string;
-  display_name: string;
-  hardware_line: string;
+  display_name: string | null;
+  hardware_line: string | null;
   registered_at: string;
   last_seen_at: string | null;
   revoked: boolean;
   last_device_info: DeviceInfo | null;
+  connection_state: ConnectionState;
+  data_origin: DataOrigin;
+  last_compatibility: CompatibilityReport | null;
+  reauthorisation_required: boolean;
 }
 export interface CapabilityView {
+  device_id: string;
   declared: string[];
-  supported_by_gateway: string[];
+  supported_by_gateway: Record<string, "mandatory" | "optional" | "state_command" | "not_supported" | "provenance">;
   refused: { capability: string; reason: string }[];
   record_types: string[];
-  negotiated: false;
+  negotiated: boolean;
+  assessed_at: string | null;
+}
+/** get_device_health (served). */
+export interface DeviceHealth {
+  device_id: string;
+  connection_state: ConnectionState;
+  freshness: Freshness;
+  last_seen_at: string | null;
+  status: DeviceStatus | null;
+  status_received_at: string | null;
+  battery_mv_uncalibrated: number | null;
+  compatibility: CompatibilityReport | null;
+}
+/** get_live_snapshot (served): the latest window and status of the current session, with the backend's freshness. */
+export const LiveSnapshot = z.looseObject({
+  device_id: z.string(),
+  session_id: z.string().nullable(),
+  connection_state: ConnectionState,
+  inference: InferenceWindow.nullable(),
+  inference_received_at: isoUtc.nullable(),
+  inference_freshness: Freshness,
+  status: DeviceStatus.nullable(),
+  status_freshness: Freshness,
+  open_gap: DataGap.nullable(),
+});
+export type LiveSnapshot = z.infer<typeof LiveSnapshot>;
+/** get_discovery / start_scan (served). */
+export interface DiscoveredCandidate {
+  candidate_id: string;
+  advertised_name: string;
+  service_uuid_present: boolean;
+  rssi_dbm: number | null;
+  already_registered_device_id: string | null;
+  reauthorisation_required: boolean;
+  first_seen_at: string;
+}
+export interface DiscoveryState {
+  scanning: boolean;
+  scan_ends_at: string | null;
+  adapter: string;
+  candidates: DiscoveredCandidate[];
+  guidance: string[];
+}
+/** request_connection (served): what the gateway did with the request. */
+export interface ConnectionAttempt {
+  device_id: string;
+  accepted: boolean;
+  state: ConnectionState;
+  /** Why the attempt was not started (or, for a disconnection, why it has not ended yet). Open: show unknown ones generically. */
+  reason: "busy" | "reconnect_scheduled" | "cooldown" | "still_closing" | (string & {}) | null;
 }
 export interface FeatureAvailability {
   feature: string;
-  status: "available" | "diagnostic_only" | "unsupported" | "requires_physical_verification";
+  status: "available" | "requires_backend" | "requires_firmware" | "requires_physical_verification" | "roadmap";
   detail: string;
 }
 export interface LinkDiagnostics {
@@ -432,9 +489,8 @@ export interface DeletionRequest {
 export interface LocalIdentity {
   mode: "local_single_user";
   authenticated: boolean;
-  subject: string;
   scopes: ("read" | "write" | "export" | "admin")[];
-  token_expires_at: string;
+  token_expires_at: string | null;
 }
 export interface ErrorResponse {
   error: { code: string; message: string; correlation_id: string; retryable: boolean };
@@ -477,4 +533,75 @@ export interface SessionTimeline {
   session_id: string;
   step_ms: number;
   points: TimelinePoint[];
+}
+
+/* ------------------------------ annotations and clients (served; application-api-contract.md) ------------------------------ */
+export type Scope = LocalIdentity["scopes"][number];
+/** A user annotation of a session: context the user entered, never a label for the model and never a diagnosis. */
+export interface UserAnnotation {
+  annotation_id: string;
+  session_id: string | null;
+  created_at: string;
+  occurred_at: string | null;
+  category: "note" | "activity" | "context";
+  text: string;
+}
+/** An application client enrolled with the gateway (administration; needs the admin scope). */
+export interface AuthClient {
+  client_id: string;
+  label: string;
+  scopes: Scope[];
+  origin: string;
+  created_at: string;
+  refreshed_at: string;
+  refresh_expires_at: string;
+  state: "active" | "revoked" | "expired";
+  revoke_reason: string | null;
+}
+
+/* ------------------------------ USB bench link (bench mode; served from 0.6.0 of the dashboard) ------------------------------ */
+export interface UsbPort {
+  device: string;
+  description: string | null;
+  manufacturer: string | null;
+  serial_number: string | null;
+  vid: number | null;
+  pid: number | null;
+  /** USB vendor 0x303A: the XIAO ESP32-C3's own USB, probed by a scan. */
+  espressif: boolean;
+  selected: boolean;
+  in_use_by_gateway: boolean;
+  last_probe: { outcome: "auralis" | "busy" | "not_auralis"; at: string } | null;
+}
+export interface UsbPortList {
+  enabled: boolean;
+  selected_port: string | null;
+  ports: UsbPort[];
+  guidance: string[];
+}
+/** One bench raw-sample line of the diagnostic firmware: copies of what its acquisition held, memory only, never a model input. */
+export interface UsbRawSample {
+  received_at: string;
+  uptime_ms: number;
+  ir_last: number;
+  ir_min: number;
+  ir_max: number;
+  ir_samples: number;
+  node_v: number | null;
+  ref_v: number | null;
+  raw_us: number | null;
+  eda_us: number | null;
+  eda_invalid: number;
+  eda_frames: number;
+  temp_c: number | null;
+  supply_v: number | null;
+  motion_g: number | null;
+  motion_samples: number;
+}
+export interface UsbRawSamples {
+  enabled: boolean;
+  connected: boolean;
+  synthetic: boolean;
+  port: string | null;
+  samples: UsbRawSample[];
 }

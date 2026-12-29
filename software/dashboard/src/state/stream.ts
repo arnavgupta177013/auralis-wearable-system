@@ -77,6 +77,10 @@ export interface StreamState {
   events: EventRow[];
   gaps: GapRow[];
   origin: DataOrigin | null;
+  /** The records come from the diagnostic firmware build (provenance.diagnostic_build). */
+  diagnosticBuild: boolean;
+  /** The device reports its bench-only configuration (status.hardware.permissions.bench_only): fixtures, never a person. */
+  benchOnly: boolean;
   bootId: string | null;
   resyncRequired: string | null;
   counters: { accepted: number; duplicates: number; reordered: number; rejected: number; foreign: number; bootChanges: number };
@@ -105,6 +109,8 @@ export function initialState(deviceId: string | null = null): StreamState {
     events: [],
     gaps: [],
     origin: null,
+    diagnosticBuild: false,
+    benchOnly: false,
     bootId: null,
     resyncRequired: null,
     counters: { accepted: 0, duplicates: 0, reordered: 0, rejected: 0, foreign: 0, bootChanges: 0 },
@@ -187,6 +193,7 @@ export function ingest(s: StreamState, raw: unknown, nowMs: number): StreamState
         origin: provenance.origin,
         window,
       };
+      next = provenance.diagnostic_build === next.diagnosticBuild ? next : { ...next, diagnosticBuild: provenance.diagnostic_build };
       const last = next.windows[next.windows.length - 1];
       let windows: WindowRow[];
       let reordered = 0;
@@ -214,6 +221,7 @@ export function ingest(s: StreamState, raw: unknown, nowMs: number): StreamState
       const keys = new Set(next.keys).add(provenance.record_key);
       // keep the status with the highest window index (late status never overwrites newer)
       const newer = !next.status || status.window_index >= next.status.window_index;
+      if (newer) next = { ...next, diagnosticBuild: provenance.diagnostic_build, benchOnly: status.hardware?.permissions?.bench_only === true };
       return {
         ...next,
         keys,

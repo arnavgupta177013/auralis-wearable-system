@@ -222,7 +222,7 @@ export function ErrorNotice({ error, onRetry }: { error: unknown; onRetry?: () =
   return (
     <Notice tone={code === "consent_required" ? "amber" : "red"} title={t.title} action={onRetry && <Button size="sm" onClick={onRetry}>Try again</Button>}>
       {t.detail}
-      {error instanceof ApiError && <span className="ml-1 opacity-70">Reference {error.correlationId}.</span>}
+      {error instanceof ApiError && <span className="ml-1">Reference {error.correlationId}.</span>}
     </Notice>
   );
 }

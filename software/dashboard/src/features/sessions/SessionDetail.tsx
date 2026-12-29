@@ -35,10 +35,11 @@ export function SessionDetail() {
             lede={`${clock(s.first_received_at, prefs.timeFormat)} to ${clock(s.last_received_at, prefs.timeFormat)}, ${duration(Date.parse(s.last_received_at) - Date.parse(s.first_received_at))}.${s.open ? " Still recording." : ""}`}
             actions={
               <>
-                <Pill tone="amber">{s.origin === "simulated" ? "Simulated record set" : humanize(s.origin)}</Pill>
-                <Button onClick={() => setExporting(true)}>
+                <Pill tone={s.origin === "device_live" ? "teal" : "amber"}>{s.origin === "simulated" ? "Simulated record set" : s.origin === "device_synthetic" ? "Synthetic test records" : "Device records"}</Pill>
+                {/* Exports are a planned gateway operation, not served yet: the button says so instead of failing. */}
+                <Button onClick={() => setExporting(true)} disabled={source.kind === "http"} title={source.kind === "http" ? "Export is not served by the gateway yet" : undefined}>
                   <Download className="size-4" aria-hidden />
-                  Export
+                  {source.kind === "http" ? "Export (not served yet)" : "Export"}
                 </Button>
               </>
             }

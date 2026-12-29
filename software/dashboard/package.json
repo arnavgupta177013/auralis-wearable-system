@@ -1,9 +1,9 @@
 {
   "name": "auralis-frontend",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.6.0",
   "type": "module",
-  "description": "Auralis web dashboard: Phase-I review build (login, live dashboard, device, one recording, consent) on simulated data for the as-built P4 perfboard",
+  "description": "Auralis web application: patient and doctor portals in one build; backend mode on the local gateway (USB bench link included) and an explicit, labelled demonstration on synthetic data",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
@@ -12,8 +12,11 @@
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "dev:full": "vite --mode full",
-    "build:full": "tsc -b && vite build --mode full"
+    "dev:demo": "vite --mode demo",
+    "build:demo": "tsc -b && vite build --mode demo",
+    "start": "vite preview --port 5173",
+    "dev:review": "vite --mode review",
+    "build:review": "tsc -b && vite build --mode review"
   },
   "dependencies": {
     "@fontsource-variable/geist": "5.3.1",

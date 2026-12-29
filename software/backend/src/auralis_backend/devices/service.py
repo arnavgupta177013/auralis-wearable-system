@@ -53,6 +53,10 @@ from ..contracts.device_models import (
     DiscoveredCandidate,
     DiscoveryState,
     FeatureAvailability,
+    UsbPort,
+    UsbPortList,
+    UsbRawSample,
+    UsbRawSamples,
 )
 from ..domain.application import ConsentPurpose, DeviceHealth, LiveSnapshot
 from ..domain.common import DataOrigin, Freshness
@@ -108,6 +112,8 @@ DEVICE_COUNTERS: Final = (
     "connection_requests_accepted",
     "connection_requests_refused",
     "connection_requests_deferred",
+    "disconnections",
+    "bench_port_selections",
     "idempotency_replays",
     "idempotency_conflicts",
     "idempotency_records_purged",
@@ -203,6 +209,7 @@ class DeviceService:
         *,
         transport: BleTransport | None = None,
         storage_enabled: bool,
+        bench_usb_serial: bool = False,
         gateway_config: GatewayConfig | None = None,
         gate_limits: GateLimits | None = None,
         monotonic: Callable[[], float] = time.monotonic,
@@ -210,6 +217,7 @@ class DeviceService:
     ) -> None:
         self.transport = transport
         self.storage_enabled = storage_enabled
+        self.bench_usb_serial = bench_usb_serial
         self.gateway_config = gateway_config
         self.gate_limits = gate_limits
         self._mono = monotonic
@@ -254,6 +262,7 @@ class DeviceService:
                 limits=self.gate_limits,
                 monotonic=self._mono,
                 utc_now=self._utc,
+                bench_authorised=self.bench_usb_serial,
             )
             self.gateway.start()
 
@@ -330,7 +339,13 @@ class DeviceService:
         if self.gateway is None:
             detail = "registry available; no BLE transport (discovery and connections unavailable)"
             return "ready", detail, "no_transport"
+        if self._link() == "usb_serial_bench":
+            return "ready", "registry and gateway available; BENCH: USB serial bench link (never a person)", "ready"
         return "ready", "registry and gateway available", "ready"
+
+    def _link(self) -> str | None:
+        link = getattr(self.transport, "link", None)
+        return link if isinstance(link, str) else None
 
     @property
     def in_flight(self) -> int:
@@ -518,7 +533,9 @@ class DeviceService:
         facts = DeploymentFacts(
             storage_enabled=self.storage_enabled,
             store_open=self.store is not None and self.store.is_open and self.ingestion is not None,
-            transport="simulated" if self.transport is not None else "none",
+            transport=("usb_serial_bench" if self._link() == "usb_serial_bench" else "simulated")
+            if self.transport is not None
+            else "none",
             storage_consent=self._storage_consent(),
             analytics_consent=analytics_consent,
         )
@@ -557,7 +574,7 @@ class DeviceService:
             scan_ends_at=snap.scan_ends_at,
             candidates=candidates,
             adapter=snap.adapter,
-            guidance=list(GUIDANCE),
+            guidance=list(getattr(self.transport, "guidance", GUIDANCE)),
         )
 
     async def start_scan(
@@ -813,6 +830,97 @@ class DeviceService:
             self.counters.add("connection_requests_accepted")
             log_event(_log, OperationalEvent.DEVICE_CONNECTION_REQUESTED, device_id=row.device_id, accepted=True)
             return attempt
+
+    async def disconnect(self, principal: Principal, device_id: str) -> ConnectionAttempt:
+        """Close the gateway's connection to the device and stop managing it until a connection is requested again.
+        Nothing reconnects by itself afterwards. The registration, records and consent are unchanged; the time while
+        disconnected is a gap like any other. Idempotent: a device that is not connected answers the same."""
+        async with self._operation():
+            row = await self._visible(principal, device_id, "disconnect_device")
+            async with self._device_locks.hold(row.device_id):
+                ended = await self._withdraw(row, "user_disconnected")
+                self._last_manual.pop(row.device_id, None)  # a deliberate disconnect may be followed by Connect at once
+            self.counters.add("disconnections")
+            log_event(_log, OperationalEvent.DEVICE_DISCONNECTED, device_id=row.device_id, ended=ended)
+            current = await self._read(self._registry()[0].get, row.device_id) or row
+            return ConnectionAttempt(
+                device_id=row.device_id,
+                accepted=ended,
+                state=self.connection_state(current).value,
+                reason=None if ended else "still_closing",
+            )
+
+    # ------------------------------------------------------------------------------- USB bench link ports
+    def _usb_bench(self) -> Any | None:
+        """The USB serial bench transport, when the gateway runs it (bench mode); otherwise None."""
+        t = self.transport
+        if not self.bench_usb_serial or t is None or getattr(type(t), "bench_usb_serial", False) is not True:
+            return None
+        return t
+
+    def usb_ports(self, principal: Principal) -> UsbPortList:
+        """Every serial port of this computer, for choosing the wearable's port. Reads the OS list; opens nothing."""
+        del principal  # ports are not devices: the read scope is the whole guard
+        t = self._usb_bench()
+        if t is None:
+            return UsbPortList(
+                enabled=False,
+                selected_port=None,
+                ports=[],
+                guidance=["The gateway is not in bench mode, so it does not use USB serial ports."],
+            )
+        ports = [UsbPort.model_validate(p) for p in t.ports()]
+        guidance = [
+            "Close any serial monitor first: the gateway needs the wearable's port to itself.",
+            "Scan for devices probes every Espressif USB port (vendor 0x303A), or only the port you select.",
+            "Only the diagnostic bench firmware answers. Bench only: connect test fixtures, never a person.",
+        ]
+        return UsbPortList(enabled=True, selected_port=t.selected_port, ports=ports, guidance=guidance)
+
+    def usb_raw_samples(self, principal: Principal) -> UsbRawSamples:
+        """The bench raw-sample lines of the current USB connection (memory only; empty outside bench mode)."""
+        del principal
+        t = self._usb_bench()
+        if t is None:
+            return UsbRawSamples(enabled=False, connected=False, synthetic=False, port=None, samples=[])
+        port, connected, synthetic, raw = t.raw_samples()
+        samples = [
+            UsbRawSample(
+                received_at=r["received_at"],
+                uptime_ms=r["ms"],
+                ir_last=r["ir"],
+                ir_min=r["ir_min"],
+                ir_max=r["ir_max"],
+                ir_samples=r["ir_n"],
+                node_v=r["node_v"],
+                ref_v=r["ref_v"],
+                raw_us=r["raw_us"],
+                eda_us=r["eda_us"],
+                eda_invalid=r["eda_inv"],
+                eda_frames=r["eda_n"],
+                temp_c=r["temp_c"],
+                supply_v=r["supply_v"],
+                motion_g=r["motion_g"],
+                motion_samples=r["motion_n"],
+            )
+            for r in raw
+        ]
+        return UsbRawSamples(enabled=True, connected=connected, synthetic=synthetic, port=port, samples=samples)
+
+    def select_usb_port(self, principal: Principal, port: str | None) -> UsbPortList:
+        """Restrict discovery to one listed port (None: every Espressif USB port). Refused outside bench mode and
+        for a port the operating system does not list."""
+        t = self._usb_bench()
+        if t is None:
+            if port is None:  # "probe every Espressif port": outside bench mode there is nothing to restrict
+                return self.usb_ports(principal)
+            raise DeviceConflictError("bench_mode_off")
+        if port is not None and port not in {p["device"] for p in t.ports()}:
+            raise DeviceNotFoundError("port_not_found")
+        t.select_port(port)
+        self.counters.add("bench_port_selections")
+        log_event(_log, OperationalEvent.BENCH_PORT_SELECTED, automatic=port is None)
+        return self.usb_ports(principal)
 
     def _storage_admission(self) -> Admission:
         """The consent to local storage an operation begins under: taken before the operation waits for anything."""

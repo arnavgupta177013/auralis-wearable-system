@@ -21,14 +21,14 @@ const TINT: Record<Metric | "pattern", { bg: string; ink: string }> = {
   pattern: { bg: "bg-sand-soft", ink: "text-sand" },
 };
 
-export function MetricTile({ kind, title, value, unit, note, tone, icon, children, to }: { kind: Metric | "pattern"; title: string; value: string; unit?: string; note: string; tone?: "usual" | "higher" | "lower" | "none"; icon: ReactNode; children?: ReactNode; to?: string }) {
+export function MetricTile({ kind, title, value, unit, note, tone, icon, children, to, simTag = true }: { kind: Metric | "pattern"; title: string; value: string; unit?: string; note: string; tone?: "usual" | "higher" | "lower" | "none"; icon: ReactNode; children?: ReactNode; to?: string; /** Backend mode shows no value it would tag as simulated. */ simTag?: boolean }) {
   const t = TINT[kind];
   const body = (
     <div className={cx("relative flex h-full flex-col justify-between overflow-hidden rounded-[20px] p-4 sm:p-5", t.bg)}>
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-1.5 text-[13.5px] font-medium text-ink">
           {title}
-          {kind !== "pattern" && METRICS[kind].simulated && <SimTag />}
+          {simTag && kind !== "pattern" && METRICS[kind].simulated && <SimTag />}
         </div>
         <span className={cx("opacity-80", t.ink)}>{icon}</span>
       </div>

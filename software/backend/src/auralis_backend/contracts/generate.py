@@ -58,6 +58,9 @@ from .device_models import (
     DiscoveryState,
     FeatureAvailability,
     ScanRequest,
+    UsbPortList,
+    UsbPortSelection,
+    UsbRawSamples,
 )
 from .examples import build_examples
 from .planned_api import planned_openapi
@@ -113,6 +116,9 @@ SCHEMA_MODELS: tuple[type[BaseModel], ...] = (
     DeviceUpdate,
     ConnectionAttempt,
     CapabilityView,
+    UsbPortList,
+    UsbPortSelection,
+    UsbRawSamples,
     AnnotationCreate,
     ConsentChange,
 )

@@ -2,23 +2,28 @@ import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useApp } from "../../state/context";
+import { useHistoryOrigin } from "../../data/gatewayHistory";
 import { ErrorNotice, PageHeader, Panel, PanelHeader, Pill, Skeleton, ButtonLink, cx } from "../../components/ui";
 import type { Coverage, TrendBucket } from "../../domain/contracts";
 import { DASH, clock, date, duration, share } from "../../lib/format";
 
 export function Sessions() {
-  const { source, prefs } = useApp();
-  const list = useQuery({ queryKey: ["sessions"], queryFn: () => source.rest.list_sessions(), refetchInterval: 15000 });
-  const trends = useQuery({ queryKey: ["trends", 14], queryFn: () => source.rest.get_trends({ days: 14 }) });
+  const { source, prefs, deviceId } = useApp();
+  // Backend mode: the sessions of the origin on screen (the gateway lists device_live unless another is named).
+  const origin = useHistoryOrigin();
+  const named = source.kind === "http" && origin !== "device_live" ? origin : undefined;
+  const list = useQuery({ queryKey: ["sessions", named ?? "default"], queryFn: () => source.rest.list_sessions(named ? { origin: named } : {}), refetchInterval: 15000 });
+  const trends = useQuery({ queryKey: ["trends", 14, deviceId, origin], queryFn: () => source.rest.get_trends({ days: 14, device_id: deviceId ?? undefined, origin }), enabled: source.kind === "mock" || Boolean(deviceId) });
+  const historyLabel = source.kind === "mock" ? "Synthetic history" : origin === "device_live" ? "Device records" : origin === "device_synthetic" ? "Synthetic test records" : "Simulated records";
 
   return (
     <div>
       <PageHeader title="Sessions" lede="Each recording session is one continuous boot of the wearable. Shares are always of valid windows; windows that were withheld, not ready or never received are counted separately, not as calm." />
 
       <Panel className="mb-5" aria-labelledby="tr">
-        <PanelHeader id="tr" title="Last 14 days" sub="Valid wear time per day, and the share of valid windows that were part of a smoothed pattern." aside={<Pill tone="amber">Synthetic history</Pill>} />
+        <PanelHeader id="tr" title="Last 14 days" sub="Valid wear time per day, and the share of valid windows that were part of a smoothed pattern." aside={<Pill tone={source.kind === "http" && origin === "device_live" ? "teal" : "amber"}>{historyLabel}</Pill>} />
         <div className="px-5 pb-5">
-          {trends.isLoading ? <Skeleton className="h-56" /> : trends.error ? <ErrorNotice error={trends.error} onRetry={() => trends.refetch()} /> : trends.data ? <TrendChart buckets={trends.data} goalHours={prefs.wearGoalHours} /> : null}
+          {source.kind === "http" && !deviceId ? <p className="text-[13.5px] text-ink-3">The trend appears once a wearable is registered.</p> : trends.isLoading ? <Skeleton className="h-56" /> : trends.error ? <ErrorNotice error={trends.error} onRetry={() => trends.refetch()} /> : trends.data ? <TrendChart buckets={trends.data} goalHours={prefs.wearGoalHours} /> : null}
         </div>
       </Panel>
 
@@ -47,7 +52,7 @@ export function Sessions() {
                     <span className="text-[13px] text-ink-3 tabular">{duration(Date.parse(s.last_received_at) - Date.parse(s.first_received_at))}</span>
                   </div>
                   <div className="mt-2.5"><CoverageBar c={s.coverage} /></div>
-                  <div className="mt-2 text-[12.5px] text-ink-3 tabular">{clock(s.first_received_at, prefs.timeFormat)}. Valid {share(s.coverage.valid_fraction_of_observed)} of observed windows. Simulated.</div>
+                  <div className="mt-2 text-[12.5px] text-ink-3 tabular">{clock(s.first_received_at, prefs.timeFormat)}. Valid {share(s.coverage.valid_fraction_of_observed)} of observed windows.{s.origin === "device_live" ? "" : s.origin === "device_synthetic" ? " Synthetic test." : " Simulated."}</div>
                 </Link>
               </li>
             ))}

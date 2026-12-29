@@ -9,8 +9,12 @@ import { AppFooter, Logo } from "../../app/Shell";
 import { Button, Notice, cx } from "../../components/ui";
 import { ApiError } from "../../data/adapter";
 import type { EnrolmentCodeReceipt } from "../../domain/contracts";
+import { ERROR_CODES, describe } from "../../domain/codes";
 import type { ConsoleLine } from "../../data/mock/mockSource";
 import { bpm, clock, microSiemens } from "../../lib/format";
+import { Link } from "react-router-dom";
+import { MODE_SWITCHABLE, enterDemo } from "../../app/dataMode";
+import { REVIEW } from "../../app/scope";
 
 const LABEL_RULE = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/;
 
@@ -26,6 +30,7 @@ export function EnrolSignIn() {
   const labelId = useId();
   const codeId = useId();
   const [label, setLabel] = useState("Review laptop");
+  const [admin, setAdmin] = useState(false);
   const [receipt, setReceipt] = useState<EnrolmentCodeReceipt | null>(null);
   const [code, setCode] = useState("");
   const [consoleLine, setConsoleLine] = useState<ConsoleLine | null>(null);
@@ -36,7 +41,7 @@ export function EnrolSignIn() {
 
   if (session) {
     const next = params.get("next");
-    return <Navigate to={next && next.startsWith("/app") ? next : "/app/live"} replace />;
+    return <Navigate to={next && next.startsWith("/app") ? next : REVIEW ? "/app/live" : "/app"} replace />;
   }
 
   const labelOk = LABEL_RULE.test(label);
@@ -48,9 +53,9 @@ export function EnrolSignIn() {
     setError(null);
     setCode("");
     try {
-      setReceipt(await source.rest.request_enrolment_code({ label }));
-    } catch {
-      setError("The gateway did not issue a code. Check that it is running, then try again.");
+      setReceipt(await source.rest.request_enrolment_code(admin ? { label, scopes: ["read", "write", "export", "admin"] } : { label }));
+    } catch (e) {
+      setError(e instanceof ApiError && e.status > 0 ? `${describe(ERROR_CODES, e.code).title}: ${describe(ERROR_CODES, e.code).detail}` : "The gateway did not issue a code. Check that it is running, then try again.");
     } finally {
       setBusy(null);
     }
@@ -62,7 +67,13 @@ export function EnrolSignIn() {
       await source.rest.enrol_client({ code });
       await signIn("patient", label);
     } catch (e) {
-      setError(e instanceof ApiError && e.status === 401 ? "That code was not accepted. It may be mistyped, used already or expired. Request a new code." : "The gateway did not respond. Try again.");
+      setError(
+        e instanceof ApiError && e.status === 401
+          ? "That code was not accepted. It may be mistyped, used already or expired. Request a new code."
+          : e instanceof ApiError && e.status > 0
+            ? `${describe(ERROR_CODES, e.code).title}: ${describe(ERROR_CODES, e.code).detail}`
+            : "The gateway did not respond. Try again.",
+      );
     } finally {
       setBusy(null);
     }
@@ -73,9 +84,9 @@ export function EnrolSignIn() {
       <div className="sticky top-0 z-30 flex h-9 items-center gap-3 border-b border-sand/20 bg-sand-soft px-4 text-[12.5px] sm:px-6">
         <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2.5 py-0.5 font-semibold text-sand">
           <span className="size-1.5 rounded-full bg-current" aria-hidden />
-          Simulated data
+          {source.kind === "mock" ? "Simulated data" : "Local gateway"}
         </span>
-        <p className="min-w-0 truncate text-ink-2">The backend cannot reach the prototype yet, so the gateway and every value in this build are simulated.</p>
+        <p className="min-w-0 truncate text-ink-2">{source.kind === "mock" ? "The backend cannot reach the prototype yet, so the gateway and every value in this build are simulated." : "Enrolment runs on the local gateway: its console prints the one-time code."}</p>
       </div>
       <div className="mx-auto grid max-w-[1240px] gap-8 px-4 py-8 sm:px-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] lg:gap-12 lg:py-14">
         <main className="order-2 lg:order-1">
@@ -108,6 +119,15 @@ export function EnrolSignIn() {
               <p id={`${labelId}-hint`} className={cx("mt-1.5 text-[12.5px]", labelOk ? "text-ink-3" : "text-red")}>
                 Letters, digits, spaces and . _ - only, starting with a letter or digit.
               </p>
+              {source.kind === "http" && (
+                <label className="mt-4 flex items-start gap-2.5 text-[13px] leading-5 text-ink-2">
+                  <input type="checkbox" checked={admin} onChange={(e) => setAdmin(e.target.checked)} className="mt-0.5 size-4 shrink-0 accent-[var(--color-brand-deep,#2d2a52)]" />
+                  <span>
+                    Also let this browser administer the gateway: remove devices, revoke other browsers and change how long records are kept.
+                    <span className="block text-[12px] text-ink-3">The console shows this request beside the code, so check it there before you type the code.</span>
+                  </span>
+                </label>
+              )}
               <Button variant={receipt ? "secondary" : "primary"} className="mt-4" disabled={!labelOk || busy !== null} onClick={request}>
                 {busy === "request" ? "Requesting…" : receipt ? "Request a new code" : "Request a code"}
               </Button>
@@ -143,24 +163,52 @@ export function EnrolSignIn() {
             )}
 
             {consoleLine && receipt && consoleLine.code_ref === receipt.code_ref && (
-              <section aria-labelledby="sim-console" className="rounded-[var(--radius-md)] bg-brand-deep p-5 text-white">
+              <section aria-labelledby="sim-console" className="rounded-[var(--radius-md)] bg-surface-2 p-5 text-ink ring-1 ring-inset ring-line">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 id="sim-console" className="flex items-center gap-2 text-[13.5px] font-medium">
                     <Terminal className="size-4" aria-hidden /> Gateway console
                   </h2>
-                  <span className="rounded-full bg-white/12 px-2.5 py-0.5 text-[11.5px] font-medium">Simulated</span>
+                  <span className="rounded-full bg-sand-soft px-2.5 py-0.5 text-[11.5px] font-medium text-sand">Simulated</span>
                 </div>
-                <p className="mt-3 font-mono text-[12.5px] leading-6 break-all text-white/85">
+                <p className="mt-3 font-mono text-[12.5px] leading-6 break-all text-ink-2">
                   {clock(new Date(now).toISOString(), prefs.timeFormat, true)} enrolment code for “{consoleLine.label}”, reference {consoleLine.code_ref}:<br />
-                  <span className="text-[15px] text-white">{consoleLine.code}</span>
+                  <span className="text-[15px] text-ink">{consoleLine.code}</span>
                 </p>
-                <p className="mt-3 text-[12.5px] leading-5 text-white/75">On a real gateway this line appears only in the terminal where the backend runs, never in the browser.</p>
-                <button type="button" onClick={() => setCode(consoleLine.code)} className="mt-3 inline-flex h-9 items-center rounded-full bg-white px-4 text-[13px] font-medium text-brand-deep hover:bg-white/90">
+                <p className="mt-3 text-[12.5px] leading-5 text-ink-3">On a real gateway this line appears only in the terminal where the backend runs, never in the browser.</p>
+                <button type="button" onClick={() => setCode(consoleLine.code)} className="mt-3 inline-flex h-9 items-center rounded-full bg-brand-deep px-4 text-[13px] font-medium text-white hover:bg-brand-deep/90">
                   Copy the code into the form
                 </button>
               </section>
             )}
-            <p className="text-[12.5px] leading-5 text-ink-3">Credentials stay in memory only, so reloading the page signs you out. Signing in is not consent; recording needs your consent on the Consent screen.</p>
+            <p className="text-[12.5px] leading-5 text-ink-3">
+              {source.kind === "mock"
+                ? "Credentials stay in memory only, so reloading the page signs you out."
+                : "The access credential stays in memory only; after a reload the gateway restores the session from its HttpOnly cookie, or asks you to enrol again."}{" "}
+              Signing in is not consent; recording needs your consent on the Consent screen.
+            </p>
+            {!REVIEW && source.kind === "http" && (
+              <section className="rounded-[var(--radius-md)] border border-line p-5" aria-labelledby="enrol-other">
+                <h2 id="enrol-other" className="text-[14px] font-semibold text-ink">
+                  Not the participant?
+                </h2>
+                <ul className="mt-2 space-y-1.5 text-[13.5px] leading-5 text-ink-2">
+                  <li>
+                    <Link to="/clinic" className="font-medium text-teal-ink hover:underline">
+                      Doctor sign-in
+                    </Link>{" "}
+                    explains what the gateway needs before a doctor can see a patient's records.
+                  </li>
+                  {MODE_SWITCHABLE && (
+                    <li>
+                      <button type="button" onClick={() => enterDemo("/app")} className="font-medium text-teal-ink hover:underline">
+                        Explore the demonstration
+                      </button>{" "}
+                      opens the patient and doctor portals on synthetic data, labelled on every screen. Nothing there comes from a gateway or a person.
+                    </li>
+                  )}
+                </ul>
+              </section>
+            )}
           </div>
         </main>
         <SignInVisual />
@@ -189,13 +237,13 @@ function SignInVisual() {
   return (
     <aside aria-label="Preview of the live dashboard" className="card order-1 hidden rounded-[32px] p-6 sm:p-8 lg:sticky lg:top-16 lg:order-2 lg:block lg:self-start">
       <p className="max-w-[18ch] font-serif text-[34px] leading-[1.08] tracking-[-0.01em] text-ink">Your wearable's record, with every gap shown.</p>
-      <div className="mt-7 rounded-[24px] bg-brand-deep p-6 text-white">
+      <div className="mt-7 rounded-[24px] bg-surface-2 p-6 text-ink ring-1 ring-inset ring-line">
         <div className="flex items-center justify-between gap-3 text-[12.5px]">
-          <span className="rounded-full bg-white/12 px-2.5 py-0.5 font-medium">Simulated stream</span>
-          <span className="text-white/70 tabular">{v.window ? `Window ${v.window.seq}` : "Connecting"}</span>
+          <span className="rounded-full bg-sand-soft px-2.5 py-0.5 font-medium text-sand">Simulated stream</span>
+          <span className="text-ink-3 tabular">{v.window ? `Window ${v.window.seq}` : "Connecting"}</span>
         </div>
         <p className="mt-4 font-serif text-[28px] leading-tight">{v.headline}</p>
-        <div className="mt-5 rounded-[16px] bg-white/[0.06] p-3" data-theme="dark">
+        <div className="mt-5 rounded-[16px] bg-surface p-3">
           <Ribbon windows={state.windows} slots={72} height={64} label="Simulated windows" />
         </div>
       </div>

@@ -1,0 +1,1787 @@
+{
+ "live_snapshot": {
+  "device_id": "dev_dd5fb67c9a869c36cbb07a85",
+  "session_id": "ses_dd94143114293016f463c294",
+  "connection_state": "reconnecting",
+  "inference": {
+   "device_seq": 4,
+   "window_index": 4,
+   "window_end_device_ms": 26000,
+   "phase": "running",
+   "calibration": {
+    "state": "valid",
+    "flags": [],
+    "flags_raw": 0
+   },
+   "inference": {
+    "state": "valid",
+    "reasons": [],
+    "reasons_raw": 0
+   },
+   "score": {
+    "logit": -0.75,
+    "threshold": 0.06438760459423065,
+    "kind": "uncalibrated_logit"
+   },
+   "features": {
+    "hr_mean_bpm": 71.5,
+    "eda_slope_rel": 0.009999999776482582,
+    "scr_count_rel": 1.0
+   },
+   "decision": {
+    "window_alert": true,
+    "smoothed_alert": false
+   },
+   "alert": {
+    "state": "none",
+    "actuator_requested": false
+   },
+   "signal": {
+    "ppg_quality": 0.8999999761581421,
+    "ppg_beats": 35,
+    "ppg_rate_hz": 99.80000305175781,
+    "eda_mean_us": 2.0,
+    "eda_range_us": 0.10000000149011612,
+    "motion_sd_g": 0.009999999776482582
+   },
+   "health": {
+    "windows_total": 50,
+    "windows_valid": 42,
+    "windows_withheld": 3,
+    "windows_not_ready": 5,
+    "alerts_raised": 0,
+    "ppg_invalid_samples": 0,
+    "eda_invalid_samples": 0,
+    "bvp_filter_resets": 0,
+    "eda_filter_resets": 0,
+    "cal_attempts": 0,
+    "cal_rejections": 0,
+    "cal_interruptions": 0
+   }
+  },
+  "inference_received_at": "2026-12-29T07:03:16.282265Z",
+  "inference_freshness": "stale",
+  "status": {
+   "build": "normal",
+   "window_index": 36,
+   "reliability": {
+    "state": "startup",
+    "state_ms": 250,
+    "inference_eligible": false,
+    "faults": [
+     "power_interlock"
+    ],
+    "faults_raw": 128,
+    "transitions": 3,
+    "illegal_transitions": 0
+   },
+   "calibration": {
+    "valid": false,
+    "progress_permille": 502,
+    "warmup_permille": 1000,
+    "last_outcome": "none",
+    "last_rejection_flags_raw": 0,
+    "last_invalidation": "none",
+    "accepted": 0,
+    "rejected": 0,
+    "interrupted": 0,
+    "invalidations": 0,
+    "recal_requests": 0
+   },
+   "sensors": {
+    "ppg": {
+     "status": "ok",
+     "attempts": 0,
+     "recoveries": 0,
+     "faults": 0,
+     "comm_errors": 0
+    },
+    "eda": {
+     "status": "ok",
+     "attempts": 0,
+     "recoveries": 0,
+     "faults": 0,
+     "comm_errors": 0
+    },
+    "imu": {
+     "status": "present_unvalidated",
+     "read_errors": 0
+    }
+   },
+   "motion_quality": "unvalidated",
+   "alert": {
+    "state": "idle",
+    "inhibit": [
+     "not_ready",
+     "invalid_window",
+     "not_calibrated",
+     "no_active_alert",
+     "power_interlock"
+    ],
+    "inhibit_raw": 684,
+    "actuator_permitted": false,
+    "policy_output": false,
+    "actuator_commanded": false,
+    "cooldown_remaining_ms": null,
+    "fresh_valid_windows": 0,
+    "started": 0,
+    "ended": 0,
+    "dismissals": 0,
+    "rate_limited": 0,
+    "budget_exhausted": 0,
+    "fault_inhibitions": 0,
+    "activations": 0,
+    "max_on_trips": 0
+   },
+   "watchdog": {
+    "subscribed": true,
+    "timeout_s": 5,
+    "stale_limit_ms": 2500,
+    "feeds": 0,
+    "withheld": 0,
+    "stall_events": 0,
+    "max_gap_ppg_ms": 0,
+    "max_gap_eda_ms": 0
+   },
+   "reset": {
+    "reason": "power_on",
+    "class": "power_on",
+    "consecutive_abnormal": 0,
+    "latched": false
+   },
+   "hardware": {
+    "board": "xiao_esp32c3_p4_as_built",
+    "hw_revision": "perfboard_p4_as_built",
+    "pin_profile": "perfboard_p4_as_built_wiring_confirmed",
+    "pins_confirmed": true,
+    "physical_verification": "not_verified_by_firmware",
+    "permissions": {
+     "eda_excitation": true,
+     "finger_eda": false,
+     "power_sense": true,
+     "status_led": true,
+     "motor": true,
+     "bench_only": false
+    },
+    "eda": {
+     "topology": "switched",
+     "excitation": "idle",
+     "excitation_fault": "none",
+     "selects": 3,
+     "discarded_conversions": 17,
+     "wrist_last_valid": false,
+     "finger": "not_permitted"
+    },
+    "power": {
+     "sensed": true,
+     "usb": "absent",
+     "battery_mv": null,
+     "battery_state": "not_fitted",
+     "interlock_active": true,
+     "interlock": [
+      "battery_not_fitted"
+     ],
+     "interlock_raw": 64,
+     "interlock_epoch": 2
+    },
+    "actuator": {
+     "backend": "pwm",
+     "configured": true,
+     "fault": "none",
+     "cap_trips": 1,
+     "stale_callbacks": 0,
+     "output_basis": "commanded_not_measured"
+    },
+    "status_led": "power_inhibit",
+    "event_button": {
+     "events": 4,
+     "stuck": false
+    }
+   },
+   "diagnostic_measurements": {
+    "skin_temp_c": 31.25,
+    "skin_temp_status": "uncalibrated_beta",
+    "supply_v": 3.299999952316284
+   }
+  },
+  "status_freshness": "stale",
+  "open_gap": null
+ },
+ "device": {
+  "device_id": "dev_dd5fb67c9a869c36cbb07a85",
+  "display_name": null,
+  "hardware_line": "perfboard_p4_as_built",
+  "connection_state": "reconnecting",
+  "data_origin": "simulated",
+  "last_device_info": {
+   "protocol_major": 1,
+   "protocol_minor": 3,
+   "build": "normal",
+   "security_level": "lesc_just_works_bonded",
+   "capabilities": [
+    "inference",
+    "device_status",
+    "hardware_status",
+    "events",
+    "comm_diag",
+    "cmd_query",
+    "skin_temperature_uncalibrated",
+    "motion_diagnostic",
+    "event_button",
+    "le_secure_connections",
+    "bonding_window"
+   ],
+   "capabilities_raw": 52031,
+   "max_message": 320,
+   "max_fragments": 20,
+   "source_digest32": "2dc81df1",
+   "model_digest": "f52d357a",
+   "boot_id": "00000003",
+   "reset_reason": "power_on",
+   "board": "xiao_esp32c3_p4_as_built",
+   "hw_revision": "perfboard_p4_as_built",
+   "window_s": 30,
+   "step_s": 5,
+   "status_period_s": 10,
+   "diag_period_s": 30,
+   "calibration_duration_s": 300,
+   "fw_name": "auralis_model_d",
+   "fw_version": "0.7.0",
+   "model_config": "D",
+   "feature_spec": "stepc-1",
+   "pin_profile": "perfboard_p4_as_built_wiring_confirmed",
+   "synthetic_flag": true,
+   "diagnostic_flag": false
+  },
+  "last_compatibility": {
+   "verdict": "compatible",
+   "negotiated": false,
+   "findings": [],
+   "hardware_line": "perfboard_p4_as_built",
+   "data_origin": "simulated",
+   "physical_verification": "not_verified",
+   "boot_transition": "device_rebooted",
+   "assessed_at": "2026-12-29T07:03:03.160916Z"
+  },
+  "registered_at": "2026-12-29T06:57:56.388689Z",
+  "last_seen_at": "2026-12-29T07:03:16.282265Z",
+  "revoked": false,
+  "reauthorisation_required": false
+ },
+ "capabilities": {
+  "device_id": "dev_dd5fb67c9a869c36cbb07a85",
+  "negotiated": false,
+  "declared": [
+   "inference",
+   "device_status",
+   "hardware_status",
+   "events",
+   "comm_diag",
+   "cmd_query",
+   "skin_temperature_uncalibrated",
+   "motion_diagnostic",
+   "event_button",
+   "le_secure_connections",
+   "bonding_window"
+  ],
+  "supported_by_gateway": {
+   "inference": "mandatory",
+   "device_status": "mandatory",
+   "hardware_status": "optional",
+   "events": "mandatory",
+   "comm_diag": "optional",
+   "cmd_query": "optional",
+   "skin_temperature_uncalibrated": "optional",
+   "motion_diagnostic": "optional",
+   "event_button": "optional",
+   "le_secure_connections": "mandatory",
+   "bonding_window": "optional"
+  },
+  "refused": [],
+  "record_types": [
+   "inference",
+   "device_status",
+   "event",
+   "comm_diag",
+   "cmd_response"
+  ],
+  "assessed_at": "2026-12-29T07:03:03.160916Z"
+ },
+ "compatibility": {
+  "verdict": "compatible",
+  "negotiated": false,
+  "findings": [],
+  "hardware_line": "perfboard_p4_as_built",
+  "data_origin": "simulated",
+  "physical_verification": "not_verified",
+  "boot_transition": "device_rebooted",
+  "assessed_at": "2026-12-29T07:03:03.160916Z"
+ },
+ "device_health": {
+  "device_id": "dev_dd5fb67c9a869c36cbb07a85",
+  "connection_state": "reconnecting",
+  "freshness": "stale",
+  "last_seen_at": "2026-12-29T07:03:16.282265Z",
+  "status": {
+   "build": "normal",
+   "window_index": 36,
+   "reliability": {
+    "state": "startup",
+    "state_ms": 250,
+    "inference_eligible": false,
+    "faults": [
+     "power_interlock"
+    ],
+    "faults_raw": 128,
+    "transitions": 3,
+    "illegal_transitions": 0
+   },
+   "calibration": {
+    "valid": false,
+    "progress_permille": 502,
+    "warmup_permille": 1000,
+    "last_outcome": "none",
+    "last_rejection_flags_raw": 0,
+    "last_invalidation": "none",
+    "accepted": 0,
+    "rejected": 0,
+    "interrupted": 0,
+    "invalidations": 0,
+    "recal_requests": 0
+   },
+   "sensors": {
+    "ppg": {
+     "status": "ok",
+     "attempts": 0,
+     "recoveries": 0,
+     "faults": 0,
+     "comm_errors": 0
+    },
+    "eda": {
+     "status": "ok",
+     "attempts": 0,
+     "recoveries": 0,
+     "faults": 0,
+     "comm_errors": 0
+    },
+    "imu": {
+     "status": "present_unvalidated",
+     "read_errors": 0
+    }
+   },
+   "motion_quality": "unvalidated",
+   "alert": {
+    "state": "idle",
+    "inhibit": [
+     "not_ready",
+     "invalid_window",
+     "not_calibrated",
+     "no_active_alert",
+     "power_interlock"
+    ],
+    "inhibit_raw": 684,
+    "actuator_permitted": false,
+    "policy_output": false,
+    "actuator_commanded": false,
+    "cooldown_remaining_ms": null,
+    "fresh_valid_windows": 0,
+    "started": 0,
+    "ended": 0,
+    "dismissals": 0,
+    "rate_limited": 0,
+    "budget_exhausted": 0,
+    "fault_inhibitions": 0,
+    "activations": 0,
+    "max_on_trips": 0
+   },
+   "watchdog": {
+    "subscribed": true,
+    "timeout_s": 5,
+    "stale_limit_ms": 2500,
+    "feeds": 0,
+    "withheld": 0,
+    "stall_events": 0,
+    "max_gap_ppg_ms": 0,
+    "max_gap_eda_ms": 0
+   },
+   "reset": {
+    "reason": "power_on",
+    "class": "power_on",
+    "consecutive_abnormal": 0,
+    "latched": false
+   },
+   "hardware": {
+    "board": "xiao_esp32c3_p4_as_built",
+    "hw_revision": "perfboard_p4_as_built",
+    "pin_profile": "perfboard_p4_as_built_wiring_confirmed",
+    "pins_confirmed": true,
+    "physical_verification": "not_verified_by_firmware",
+    "permissions": {
+     "eda_excitation": true,
+     "finger_eda": false,
+     "power_sense": true,
+     "status_led": true,
+     "motor": true,
+     "bench_only": false
+    },
+    "eda": {
+     "topology": "switched",
+     "excitation": "idle",
+     "excitation_fault": "none",
+     "selects": 3,
+     "discarded_conversions": 17,
+     "wrist_last_valid": false,
+     "finger": "not_permitted"
+    },
+    "power": {
+     "sensed": true,
+     "usb": "absent",
+     "battery_mv": null,
+     "battery_state": "not_fitted",
+     "interlock_active": true,
+     "interlock": [
+      "battery_not_fitted"
+     ],
+     "interlock_raw": 64,
+     "interlock_epoch": 2
+    },
+    "actuator": {
+     "backend": "pwm",
+     "configured": true,
+     "fault": "none",
+     "cap_trips": 1,
+     "stale_callbacks": 0,
+     "output_basis": "commanded_not_measured"
+    },
+    "status_led": "power_inhibit",
+    "event_button": {
+     "events": 4,
+     "stuck": false
+    }
+   },
+   "diagnostic_measurements": {
+    "skin_temp_c": 31.25,
+    "skin_temp_status": "uncalibrated_beta",
+    "supply_v": 3.299999952316284
+   }
+  },
+  "status_received_at": "2026-12-29T07:03:11.284336Z",
+  "battery_mv_uncalibrated": null,
+  "compatibility": {
+   "verdict": "compatible",
+   "negotiated": false,
+   "findings": [],
+   "hardware_line": "perfboard_p4_as_built",
+   "data_origin": "simulated",
+   "physical_verification": "not_verified",
+   "boot_transition": "device_rebooted",
+   "assessed_at": "2026-12-29T07:03:03.160916Z"
+  }
+ },
+ "features": [
+  {
+   "feature": "devices.discovery",
+   "status": "available",
+   "detail": "Runs over a synthetic transport: every record is labelled simulated, never device data."
+  },
+  {
+   "feature": "devices.registration",
+   "status": "available",
+   "detail": "Served; registered devices are kept in the encrypted gateway store."
+  },
+  {
+   "feature": "devices.management",
+   "status": "available",
+   "detail": "Served; registered devices are kept in the encrypted gateway store."
+  },
+  {
+   "feature": "devices.revocation",
+   "status": "available",
+   "detail": "Served; registered devices are kept in the encrypted gateway store."
+  },
+  {
+   "feature": "devices.connection",
+   "status": "available",
+   "detail": "Runs over a synthetic transport: every record is labelled simulated, never device data."
+  },
+  {
+   "feature": "devices.health",
+   "status": "available",
+   "detail": "Served; registered devices are kept in the encrypted gateway store."
+  },
+  {
+   "feature": "devices.capabilities",
+   "status": "available",
+   "detail": "Served; registered devices are kept in the encrypted gateway store."
+  },
+  {
+   "feature": "devices.compatibility",
+   "status": "available",
+   "detail": "Served; registered devices are kept in the encrypted gateway store."
+  },
+  {
+   "feature": "live.snapshot",
+   "status": "available",
+   "detail": "Served (polling). Values are model outputs of a research prototype, not a diagnosis."
+  },
+  {
+   "feature": "sessions.history",
+   "status": "available",
+   "detail": "Served: recording sessions and the inference, status and event records stored for them."
+  },
+  {
+   "feature": "sessions.gaps",
+   "status": "available",
+   "detail": "Served: what the gateway did not observe, as recorded; never filled or interpolated."
+  },
+  {
+   "feature": "sessions.annotations",
+   "status": "available",
+   "detail": "Served: user notes on a session; they cannot be changed or deleted singly."
+  },
+  {
+   "feature": "analytics.session_summary",
+   "status": "requires_backend",
+   "detail": "Served, but refused with consent_required until the user consents to analytics (grant_consent)."
+  },
+  {
+   "feature": "analytics.trends",
+   "status": "requires_backend",
+   "detail": "Served, but refused with consent_required until the user consents to analytics (grant_consent)."
+  },
+  {
+   "feature": "privacy.summary",
+   "status": "available",
+   "detail": "Served: what the gateway holds, its encryption at rest, and the retention settings."
+  },
+  {
+   "feature": "privacy.consent",
+   "status": "available",
+   "detail": "Served: the user's consent to local storage, analytics and export, each on its own."
+  },
+  {
+   "feature": "sync.changes",
+   "status": "requires_backend",
+   "detail": "Incremental change feed (planned: get_sync_changes; the internal feed exists)."
+  },
+  {
+   "feature": "sync.status",
+   "status": "requires_backend",
+   "detail": "Synchronisation status of a device (planned: get_sync_status)."
+  },
+  {
+   "feature": "realtime.stream",
+   "status": "requires_backend",
+   "detail": "WebSocket stream (planned; tickets are served, the stream is not)."
+  },
+  {
+   "feature": "preferences",
+   "status": "requires_backend",
+   "detail": "Display and notification preferences (planned)."
+  },
+  {
+   "feature": "notifications",
+   "status": "requires_backend",
+   "detail": "Application notifications (planned)."
+  },
+  {
+   "feature": "privacy.export",
+   "status": "requires_backend",
+   "detail": "Exports of personal data (planned)."
+  },
+  {
+   "feature": "privacy.deletion",
+   "status": "requires_backend",
+   "detail": "Deletion requests (planned)."
+  },
+  {
+   "feature": "simulator",
+   "status": "requires_backend",
+   "detail": "Simulator profile (planned)."
+  },
+  {
+   "feature": "device.battery_voltage",
+   "status": "roadmap",
+   "detail": "Not available on the as-built P4 perfboard: it has no battery divider (battery_state not_fitted). Never shown as a percentage, zero or full."
+  },
+  {
+   "feature": "device.monitoring",
+   "status": "requires_physical_verification",
+   "detail": "On the as-built P4 perfboard monitoring, normal-build excitation and the motor are held by the battery_not_fitted interlock; nothing has been flashed or measured on hardware."
+  },
+  {
+   "feature": "device.haptic_alert",
+   "status": "requires_physical_verification",
+   "detail": "Motor operation is not confirmed on the P4 perfboard; the backend never controls the actuator."
+  },
+  {
+   "feature": "device.finger_eda",
+   "status": "roadmap",
+   "detail": "Finger EDA is refused by the gateway policy and not fitted on P4."
+  },
+  {
+   "feature": "device.raw_ppg_stream",
+   "status": "requires_firmware",
+   "detail": "Raw signals are not transmitted (no record contract)."
+  },
+  {
+   "feature": "device.hrv",
+   "status": "requires_firmware",
+   "detail": "Heart-rate variability is not computed or transmitted."
+  },
+  {
+   "feature": "device.oxygen_saturation",
+   "status": "requires_firmware",
+   "detail": "Blood oxygen saturation is not computed or transmitted."
+  },
+  {
+   "feature": "device.history_recovery",
+   "status": "requires_firmware",
+   "detail": "Protocol v1 devices keep no history while disconnected: intervals without a session are permanent gaps."
+  }
+ ],
+ "discovery": {
+  "scanning": false,
+  "scan_ends_at": null,
+  "candidates": [],
+  "adapter": "available",
+  "guidance": [
+   "Open the pairing window on the wearable and keep it within about one metre of this computer.",
+   "The operating system shows the pairing request; AURALIS pairing needs no PIN (Just Works).",
+   "A device that is listed has only been seen advertising: it is not registered, paired or checked yet."
+  ]
+ },
+ "sessions": [
+  {
+   "session_id": "ses_dd94143114293016f463c294",
+   "device_id": "dev_dd5fb67c9a869c36cbb07a85",
+   "boot_id": "00000003",
+   "boot_generation": 0,
+   "origin": "simulated",
+   "firmware_version": "0.7.0",
+   "protocol_version": "1.3",
+   "hardware_line": "perfboard_p4_as_built",
+   "model_identity": "D/stepc-1/f52d357a",
+   "first_received_at": "2026-12-29T07:03:03.161868Z",
+   "last_received_at": "2026-12-29T07:03:16.282265Z",
+   "local_utc_offset_minutes": null,
+   "connections": 1,
+   "open": true,
+   "coverage": {
+    "windows": {
+     "observed": 3,
+     "valid": 3,
+     "withheld": 0,
+     "not_ready": 0
+    },
+    "expected_windows": 3,
+    "missing_windows_reported": 2,
+    "unobserved_ms": null,
+    "valid_fraction_of_observed": 1.0
+   }
+  },
+  {
+   "session_id": "ses_00f67879884484fa6ccaf717",
+   "device_id": "dev_dd5fb67c9a869c36cbb07a85",
+   "boot_id": "00000002",
+   "boot_generation": 0,
+   "origin": "simulated",
+   "firmware_version": "0.7.0",
+   "protocol_version": "1.3",
+   "hardware_line": "perfboard_p4_as_built",
+   "model_identity": "D/stepc-1/f52d357a",
+   "first_received_at": "2026-12-29T07:01:31.817128Z",
+   "last_received_at": "2026-12-29T07:02:31.264462Z",
+   "local_utc_offset_minutes": null,
+   "connections": 2,
+   "open": false,
+   "coverage": {
+    "windows": {
+     "observed": 6,
+     "valid": 6,
+     "withheld": 0,
+     "not_ready": 0
+    },
+    "expected_windows": 12,
+    "missing_windows_reported": 10,
+    "unobserved_ms": 30000,
+    "valid_fraction_of_observed": 1.0
+   }
+  },
+  {
+   "session_id": "ses_bf0c0914aa96b5c4f1275b31",
+   "device_id": "dev_dd5fb67c9a869c36cbb07a85",
+   "boot_id": "b0071d01",
+   "boot_generation": 1,
+   "origin": "simulated",
+   "firmware_version": "0.7.0",
+   "protocol_version": "1.3",
+   "hardware_line": "perfboard_p4_as_built",
+   "model_identity": "D/stepc-1/f52d357a",
+   "first_received_at": "2026-12-29T06:59:48.421901Z",
+   "last_received_at": "2026-12-29T07:01:01.235449Z",
+   "local_utc_offset_minutes": null,
+   "connections": 2,
+   "open": false,
+   "coverage": {
+    "windows": {
+     "observed": 10,
+     "valid": 10,
+     "withheld": 0,
+     "not_ready": 0
+    },
+    "expected_windows": 15,
+    "missing_windows_reported": 8,
+    "unobserved_ms": 25000,
+    "valid_fraction_of_observed": 1.0
+   }
+  },
+  {
+   "session_id": "ses_75a65de8ce8f657934cc2bd3",
+   "device_id": "dev_dd5fb67c9a869c36cbb07a85",
+   "boot_id": "b0071d01",
+   "boot_generation": 0,
+   "origin": "simulated",
+   "firmware_version": "0.7.0",
+   "protocol_version": "1.3",
+   "hardware_line": "perfboard_p4_as_built",
+   "model_identity": "D/stepc-1/f52d357a",
+   "first_received_at": "2026-12-29T06:57:56.401813Z",
+   "last_received_at": "2026-12-29T06:58:57.355154Z",
+   "local_utc_offset_minutes": null,
+   "connections": 2,
+   "open": false,
+   "coverage": {
+    "windows": {
+     "observed": 8,
+     "valid": 8,
+     "withheld": 0,
+     "not_ready": 0
+    },
+    "expected_windows": 13,
+    "missing_windows_reported": 10,
+    "unobserved_ms": 25000,
+    "valid_fraction_of_observed": 1.0
+   }
+  }
+ ],
+ "inferences": {
+  "items": [
+   {
+    "record": "inference_window",
+    "provenance": {
+     "origin": "simulated",
+     "record_type": "inference",
+     "record_key": "inf:b0071d01:5",
+     "boot_id": "b0071d01",
+     "boot_generation": 0,
+     "connection_id": "con_e9abc6f2db73e81f21d08110",
+     "ble_session_id": 1,
+     "transport_seq": 1,
+     "protocol_minor": 3,
+     "device_built_ms": 31000,
+     "received_at": "2026-12-29T06:57:57.335055Z",
+     "snapshot": false,
+     "diagnostic_build": false
+    },
+    "window": {
+     "device_seq": 5,
+     "window_index": 5,
+     "window_end_device_ms": 31000,
+     "phase": "running",
+     "calibration": {
+      "state": "valid",
+      "flags": [],
+      "flags_raw": 0
+     },
+     "inference": {
+      "state": "valid",
+      "reasons": [],
+      "reasons_raw": 0
+     },
+     "score": {
+      "logit": -0.75,
+      "threshold": 0.06438760459423065,
+      "kind": "uncalibrated_logit"
+     },
+     "features": {
+      "hr_mean_bpm": 71.5,
+      "eda_slope_rel": 0.009999999776482582,
+      "scr_count_rel": 1.0
+     },
+     "decision": {
+      "window_alert": true,
+      "smoothed_alert": false
+     },
+     "alert": {
+      "state": "none",
+      "actuator_requested": false
+     },
+     "signal": {
+      "ppg_quality": 0.8999999761581421,
+      "ppg_beats": 35,
+      "ppg_rate_hz": 99.80000305175781,
+      "eda_mean_us": 2.0,
+      "eda_range_us": 0.10000000149011612,
+      "motion_sd_g": 0.009999999776482582
+     },
+     "health": {
+      "windows_total": 50,
+      "windows_valid": 42,
+      "windows_withheld": 3,
+      "windows_not_ready": 5,
+      "alerts_raised": 0,
+      "ppg_invalid_samples": 0,
+      "eda_invalid_samples": 0,
+      "bvp_filter_resets": 0,
+      "eda_filter_resets": 0,
+      "cal_attempts": 0,
+      "cal_rejections": 0,
+      "cal_interruptions": 0
+     }
+    },
+    "window_end": {
+     "earliest": "2026-12-29T06:57:42.335102Z",
+     "latest": "2026-12-29T06:57:57.335102Z",
+     "method": "receipt_bounded_provisional_delivery_limit"
+    }
+   },
+   {
+    "record": "inference_window",
+    "provenance": {
+     "origin": "simulated",
+     "record_type": "inference",
+     "record_key": "inf:b0071d01:6",
+     "boot_id": "b0071d01",
+     "boot_generation": 0,
+     "connection_id": "con_e9abc6f2db73e81f21d08110",
+     "ble_session_id": 1,
+     "transport_seq": 4,
+     "protocol_minor": 3,
+     "device_built_ms": 36000,
+     "received_at": "2026-12-29T06:58:02.335897Z",
+     "snapshot": false,
+     "diagnostic_build": false
+    },
+    "window": {
+     "device_seq": 6,
+     "window_index": 6,
+     "window_end_device_ms": 36000,
+     "phase": "running",
+     "calibration": {
+      "state": "valid",
+      "flags": [],
+      "flags_raw": 0
+     },
+     "inference": {
+      "state": "valid",
+      "reasons": [],
+      "reasons_raw": 0
+     },
+     "score": {
+      "logit": -0.75,
+      "threshold": 0.06438760459423065,
+      "kind": "uncalibrated_logit"
+     },
+     "features": {
+      "hr_mean_bpm": 71.5,
+      "eda_slope_rel": 0.009999999776482582,
+      "scr_count_rel": 1.0
+     },
+     "decision": {
+      "window_alert": true,
+      "smoothed_alert": false
+     },
+     "alert": {
+      "state": "none",
+      "actuator_requested": false
+     },
+     "signal": {
+      "ppg_quality": 0.8999999761581421,
+      "ppg_beats": 35,
+      "ppg_rate_hz": 99.80000305175781,
+      "eda_mean_us": 2.0,
+      "eda_range_us": 0.10000000149011612,
+      "motion_sd_g": 0.009999999776482582
+     },
+     "health": {
+      "windows_total": 50,
+      "windows_valid": 42,
+      "windows_withheld": 3,
+      "windows_not_ready": 5,
+      "alerts_raised": 0,
+      "ppg_invalid_samples": 0,
+      "eda_invalid_samples": 0,
+      "bvp_filter_resets": 0,
+      "eda_filter_resets": 0,
+      "cal_attempts": 0,
+      "cal_rejections": 0,
+      "cal_interruptions": 0
+     }
+    },
+    "window_end": {
+     "earliest": "2026-12-29T06:57:47.335927Z",
+     "latest": "2026-12-29T06:58:02.335927Z",
+     "method": "receipt_bounded_provisional_delivery_limit"
+    }
+   },
+   {
+    "record": "inference_window",
+    "provenance": {
+     "origin": "simulated",
+     "record_type": "inference",
+     "record_key": "inf:b0071d01:7",
+     "boot_id": "b0071d01",
+     "boot_generation": 0,
+     "connection_id": "con_e9abc6f2db73e81f21d08110",
+     "ble_session_id": 1,
+     "transport_seq": 5,
+     "protocol_minor": 3,
+     "device_built_ms": 41000,
+     "received_at": "2026-12-29T06:58:07.339627Z",
+     "snapshot": false,
+     "diagnostic_build": false
+    },
+    "window": {
+     "device_seq": 7,
+     "window_index": 7,
+     "window_end_device_ms": 41000,
+     "phase": "running",
+     "calibration": {
+      "state": "valid",
+      "flags": [],
+      "flags_raw": 0
+     },
+     "inference": {
+      "state": "valid",
+      "reasons": [],
+      "reasons_raw": 0
+     },
+     "score": {
+      "logit": -0.75,
+      "threshold": 0.06438760459423065,
+      "kind": "uncalibrated_logit"
+     },
+     "features": {
+      "hr_mean_bpm": 71.5,
+      "eda_slope_rel": 0.009999999776482582,
+      "scr_count_rel": 1.0
+     },
+     "decision": {
+      "window_alert": true,
+      "smoothed_alert": false
+     },
+     "alert": {
+      "state": "none",
+      "actuator_requested": false
+     },
+     "signal": {
+      "ppg_quality": 0.8999999761581421,
+      "ppg_beats": 35,
+      "ppg_rate_hz": 99.80000305175781,
+      "eda_mean_us": 2.0,
+      "eda_range_us": 0.10000000149011612,
+      "motion_sd_g": 0.009999999776482582
+     },
+     "health": {
+      "windows_total": 50,
+      "windows_valid": 42,
+      "windows_withheld": 3,
+      "windows_not_ready": 5,
+      "alerts_raised": 0,
+      "ppg_invalid_samples": 0,
+      "eda_invalid_samples": 0,
+      "bvp_filter_resets": 0,
+      "eda_filter_resets": 0,
+      "cal_attempts": 0,
+      "cal_rejections": 0,
+      "cal_interruptions": 0
+     }
+    },
+    "window_end": {
+     "earliest": "2026-12-29T06:57:52.339667Z",
+     "latest": "2026-12-29T06:58:07.339667Z",
+     "method": "receipt_bounded_provisional_delivery_limit"
+    }
+   },
+   {
+    "record": "inference_window",
+    "provenance": {
+     "origin": "simulated",
+     "record_type": "inference",
+     "record_key": "inf:b0071d01:8",
+     "boot_id": "b0071d01",
+     "boot_generation": 0,
+     "connection_id": "con_e9abc6f2db73e81f21d08110",
+     "ble_session_id": 1,
+     "transport_seq": 8,
+     "protocol_minor": 3,
+     "device_built_ms": 46000,
+     "received_at": "2026-12-29T06:58:12.340703Z",
+     "snapshot": false,
+     "diagnostic_build": false
+    },
+    "window": {
+     "device_seq": 8,
+     "window_index": 8,
+     "window_end_device_ms": 46000,
+     "phase": "running",
+     "calibration": {
+      "state": "valid",
+      "flags": [],
+      "flags_raw": 0
+     },
+     "inference": {
+      "state": "valid",
+      "reasons": [],
+      "reasons_raw": 0
+     },
+     "score": {
+      "logit": -0.75,
+      "threshold": 0.06438760459423065,
+      "kind": "uncalibrated_logit"
+     },
+     "features": {
+      "hr_mean_bpm": 71.5,
+      "eda_slope_rel": 0.009999999776482582,
+      "scr_count_rel": 1.0
+     },
+     "decision": {
+      "window_alert": true,
+      "smoothed_alert": false
+     },
+     "alert": {
+      "state": "none",
+      "actuator_requested": false
+     },
+     "signal": {
+      "ppg_quality": 0.8999999761581421,
+      "ppg_beats": 35,
+      "ppg_rate_hz": 99.80000305175781,
+      "eda_mean_us": 2.0,
+      "eda_range_us": 0.10000000149011612,
+      "motion_sd_g": 0.009999999776482582
+     },
+     "health": {
+      "windows_total": 50,
+      "windows_valid": 42,
+      "windows_withheld": 3,
+      "windows_not_ready": 5,
+      "alerts_raised": 0,
+      "ppg_invalid_samples": 0,
+      "eda_invalid_samples": 0,
+      "bvp_filter_resets": 0,
+      "eda_filter_resets": 0,
+      "cal_attempts": 0,
+      "cal_rejections": 0,
+      "cal_interruptions": 0
+     }
+    },
+    "window_end": {
+     "earliest": "2026-12-29T06:57:57.340741Z",
+     "latest": "2026-12-29T06:58:12.340741Z",
+     "method": "receipt_bounded_provisional_delivery_limit"
+    }
+   },
+   {
+    "record": "inference_window",
+    "provenance": {
+     "origin": "simulated",
+     "record_type": "inference",
+     "record_key": "inf:b0071d01:14",
+     "boot_id": "b0071d01",
+     "boot_generation": 0,
+     "connection_id": "con_aa6479c73c592061e88b6c10",
+     "ble_session_id": 2,
+     "transport_seq": 1,
+     "protocol_minor": 3,
+     "device_built_ms": 76000,
+     "received_at": "2026-12-29T06:58:42.348051Z",
+     "snapshot": false,
+     "diagnostic_build": false
+    },
+    "window": {
+     "device_seq": 14,
+     "window_index": 14,
+     "window_end_device_ms": 76000,
+     "phase": "running",
+     "calibration": {
+      "state": "valid",
+      "flags": [],
+      "flags_raw": 0
+     },
+     "inference": {
+      "state": "valid",
+      "reasons": [],
+      "reasons_raw": 0
+     },
+     "score": {
+      "logit": -0.75,
+      "threshold": 0.06438760459423065,
+      "kind": "uncalibrated_logit"
+     },
+     "features": {
+      "hr_mean_bpm": 71.5,
+      "eda_slope_rel": 0.009999999776482582,
+      "scr_count_rel": 1.0
+     },
+     "decision": {
+      "window_alert": true,
+      "smoothed_alert": false
+     },
+     "alert": {
+      "state": "none",
+      "actuator_requested": false
+     },
+     "signal": {
+      "ppg_quality": 0.8999999761581421,
+      "ppg_beats": 35,
+      "ppg_rate_hz": 99.80000305175781,
+      "eda_mean_us": 2.0,
+      "eda_range_us": 0.10000000149011612,
+      "motion_sd_g": 0.009999999776482582
+     },
+     "health": {
+      "windows_total": 50,
+      "windows_valid": 42,
+      "windows_withheld": 3,
+      "windows_not_ready": 5,
+      "alerts_raised": 0,
+      "ppg_invalid_samples": 0,
+      "eda_invalid_samples": 0,
+      "bvp_filter_resets": 0,
+      "eda_filter_resets": 0,
+      "cal_attempts": 0,
+      "cal_rejections": 0,
+      "cal_interruptions": 0
+     }
+    },
+    "window_end": {
+     "earliest": "2026-12-29T06:58:27.348090Z",
+     "latest": "2026-12-29T06:58:42.348090Z",
+     "method": "receipt_bounded_provisional_delivery_limit"
+    }
+   }
+  ],
+  "page": {
+   "next_cursor": "Abat67jKrDRrAAAAAA4AAAAAAAAACgAAAAAAAABmlZiBpG9-cAh6lUvvikPN4tssSbRNuG1dZ1KMYcVzuQ",
+   "has_more": true,
+   "limit": 5
+  }
+ },
+ "device_status": {
+  "items": [
+   {
+    "record": "device_status",
+    "provenance": {
+     "origin": "simulated",
+     "record_type": "device_status",
+     "record_key": "sts:b0071d01:31000:12b886d976bda28a",
+     "boot_id": "b0071d01",
+     "boot_generation": 0,
+     "connection_id": "con_e9abc6f2db73e81f21d08110",
+     "ble_session_id": 1,
+     "transport_seq": 2,
+     "protocol_minor": 3,
+     "device_built_ms": 31000,
+     "received_at": "2026-12-29T06:57:57.336491Z",
+     "snapshot": false,
+     "diagnostic_build": false
+    },
+    "status": {
+     "build": "normal",
+     "window_index": 36,
+     "reliability": {
+      "state": "startup",
+      "state_ms": 250,
+      "inference_eligible": false,
+      "faults": [
+       "power_interlock"
+      ],
+      "faults_raw": 128,
+      "transitions": 3,
+      "illegal_transitions": 0
+     },
+     "calibration": {
+      "valid": false,
+      "progress_permille": 502,
+      "warmup_permille": 1000,
+      "last_outcome": "none",
+      "last_rejection_flags_raw": 0,
+      "last_invalidation": "none",
+      "accepted": 0,
+      "rejected": 0,
+      "interrupted": 0,
+      "invalidations": 0,
+      "recal_requests": 0
+     },
+     "sensors": {
+      "ppg": {
+       "status": "ok",
+       "attempts": 0,
+       "recoveries": 0,
+       "faults": 0,
+       "comm_errors": 0
+      },
+      "eda": {
+       "status": "ok",
+       "attempts": 0,
+       "recoveries": 0,
+       "faults": 0,
+       "comm_errors": 0
+      },
+      "imu": {
+       "status": "present_unvalidated",
+       "read_errors": 0
+      }
+     },
+     "motion_quality": "unvalidated",
+     "alert": {
+      "state": "idle",
+      "inhibit": [
+       "not_ready",
+       "invalid_window",
+       "not_calibrated",
+       "no_active_alert",
+       "power_interlock"
+      ],
+      "inhibit_raw": 684,
+      "actuator_permitted": false,
+      "policy_output": false,
+      "actuator_commanded": false,
+      "cooldown_remaining_ms": null,
+      "fresh_valid_windows": 0,
+      "started": 0,
+      "ended": 0,
+      "dismissals": 0,
+      "rate_limited": 0,
+      "budget_exhausted": 0,
+      "fault_inhibitions": 0,
+      "activations": 0,
+      "max_on_trips": 0
+     },
+     "watchdog": {
+      "subscribed": true,
+      "timeout_s": 5,
+      "stale_limit_ms": 2500,
+      "feeds": 0,
+      "withheld": 0,
+      "stall_events": 0,
+      "max_gap_ppg_ms": 0,
+      "max_gap_eda_ms": 0
+     },
+     "reset": {
+      "reason": "power_on",
+      "class": "power_on",
+      "consecutive_abnormal": 0,
+      "latched": false
+     },
+     "hardware": {
+      "board": "xiao_esp32c3_p4_as_built",
+      "hw_revision": "perfboard_p4_as_built",
+      "pin_profile": "perfboard_p4_as_built_wiring_confirmed",
+      "pins_confirmed": true,
+      "physical_verification": "not_verified_by_firmware",
+      "permissions": {
+       "eda_excitation": true,
+       "finger_eda": false,
+       "power_sense": true,
+       "status_led": true,
+       "motor": true,
+       "bench_only": false
+      },
+      "eda": {
+       "topology": "switched",
+       "excitation": "idle",
+       "excitation_fault": "none",
+       "selects": 3,
+       "discarded_conversions": 17,
+       "wrist_last_valid": false,
+       "finger": "not_permitted"
+      },
+      "power": {
+       "sensed": true,
+       "usb": "absent",
+       "battery_mv": null,
+       "battery_state": "not_fitted",
+       "interlock_active": true,
+       "interlock": [
+        "battery_not_fitted"
+       ],
+       "interlock_raw": 64,
+       "interlock_epoch": 2
+      },
+      "actuator": {
+       "backend": "pwm",
+       "configured": true,
+       "fault": "none",
+       "cap_trips": 1,
+       "stale_callbacks": 0,
+       "output_basis": "commanded_not_measured"
+      },
+      "status_led": "power_inhibit",
+      "event_button": {
+       "events": 4,
+       "stuck": false
+      }
+     },
+     "diagnostic_measurements": {
+      "skin_temp_c": 31.25,
+      "skin_temp_status": "uncalibrated_beta",
+      "supply_v": 3.299999952316284
+     }
+    },
+    "built": {
+     "earliest": "2026-12-29T06:57:42.336518Z",
+     "latest": "2026-12-29T06:57:57.336518Z",
+     "method": "receipt_bounded_provisional_delivery_limit"
+    }
+   },
+   {
+    "record": "device_status",
+    "provenance": {
+     "origin": "simulated",
+     "record_type": "device_status",
+     "record_key": "sts:b0071d01:41000:12b886d976bda28a",
+     "boot_id": "b0071d01",
+     "boot_generation": 0,
+     "connection_id": "con_e9abc6f2db73e81f21d08110",
+     "ble_session_id": 1,
+     "transport_seq": 6,
+     "protocol_minor": 3,
+     "device_built_ms": 41000,
+     "received_at": "2026-12-29T06:58:07.340289Z",
+     "snapshot": false,
+     "diagnostic_build": false
+    },
+    "status": {
+     "build": "normal",
+     "window_index": 36,
+     "reliability": {
+      "state": "startup",
+      "state_ms": 250,
+      "inference_eligible": false,
+      "faults": [
+       "power_interlock"
+      ],
+      "faults_raw": 128,
+      "transitions": 3,
+      "illegal_transitions": 0
+     },
+     "calibration": {
+      "valid": false,
+      "progress_permille": 502,
+      "warmup_permille": 1000,
+      "last_outcome": "none",
+      "last_rejection_flags_raw": 0,
+      "last_invalidation": "none",
+      "accepted": 0,
+      "rejected": 0,
+      "interrupted": 0,
+      "invalidations": 0,
+      "recal_requests": 0
+     },
+     "sensors": {
+      "ppg": {
+       "status": "ok",
+       "attempts": 0,
+       "recoveries": 0,
+       "faults": 0,
+       "comm_errors": 0
+      },
+      "eda": {
+       "status": "ok",
+       "attempts": 0,
+       "recoveries": 0,
+       "faults": 0,
+       "comm_errors": 0
+      },
+      "imu": {
+       "status": "present_unvalidated",
+       "read_errors": 0
+      }
+     },
+     "motion_quality": "unvalidated",
+     "alert": {
+      "state": "idle",
+      "inhibit": [
+       "not_ready",
+       "invalid_window",
+       "not_calibrated",
+       "no_active_alert",
+       "power_interlock"
+      ],
+      "inhibit_raw": 684,
+      "actuator_permitted": false,
+      "policy_output": false,
+      "actuator_commanded": false,
+      "cooldown_remaining_ms": null,
+      "fresh_valid_windows": 0,
+      "started": 0,
+      "ended": 0,
+      "dismissals": 0,
+      "rate_limited": 0,
+      "budget_exhausted": 0,
+      "fault_inhibitions": 0,
+      "activations": 0,
+      "max_on_trips": 0
+     },
+     "watchdog": {
+      "subscribed": true,
+      "timeout_s": 5,
+      "stale_limit_ms": 2500,
+      "feeds": 0,
+      "withheld": 0,
+      "stall_events": 0,
+      "max_gap_ppg_ms": 0,
+      "max_gap_eda_ms": 0
+     },
+     "reset": {
+      "reason": "power_on",
+      "class": "power_on",
+      "consecutive_abnormal": 0,
+      "latched": false
+     },
+     "hardware": {
+      "board": "xiao_esp32c3_p4_as_built",
+      "hw_revision": "perfboard_p4_as_built",
+      "pin_profile": "perfboard_p4_as_built_wiring_confirmed",
+      "pins_confirmed": true,
+      "physical_verification": "not_verified_by_firmware",
+      "permissions": {
+       "eda_excitation": true,
+       "finger_eda": false,
+       "power_sense": true,
+       "status_led": true,
+       "motor": true,
+       "bench_only": false
+      },
+      "eda": {
+       "topology": "switched",
+       "excitation": "idle",
+       "excitation_fault": "none",
+       "selects": 3,
+       "discarded_conversions": 17,
+       "wrist_last_valid": false,
+       "finger": "not_permitted"
+      },
+      "power": {
+       "sensed": true,
+       "usb": "absent",
+       "battery_mv": null,
+       "battery_state": "not_fitted",
+       "interlock_active": true,
+       "interlock": [
+        "battery_not_fitted"
+       ],
+       "interlock_raw": 64,
+       "interlock_epoch": 2
+      },
+      "actuator": {
+       "backend": "pwm",
+       "configured": true,
+       "fault": "none",
+       "cap_trips": 1,
+       "stale_callbacks": 0,
+       "output_basis": "commanded_not_measured"
+      },
+      "status_led": "power_inhibit",
+      "event_button": {
+       "events": 4,
+       "stuck": false
+      }
+     },
+     "diagnostic_measurements": {
+      "skin_temp_c": 31.25,
+      "skin_temp_status": "uncalibrated_beta",
+      "supply_v": 3.299999952316284
+     }
+    },
+    "built": {
+     "earliest": "2026-12-29T06:57:52.340305Z",
+     "latest": "2026-12-29T06:58:07.340305Z",
+     "method": "receipt_bounded_provisional_delivery_limit"
+    }
+   },
+   {
+    "record": "device_status",
+    "provenance": {
+     "origin": "simulated",
+     "record_type": "device_status",
+     "record_key": "sts:b0071d01:81000:12b886d976bda28a",
+     "boot_id": "b0071d01",
+     "boot_generation": 0,
+     "connection_id": "con_aa6479c73c592061e88b6c10",
+     "ble_session_id": 2,
+     "transport_seq": 3,
+     "protocol_minor": 3,
+     "device_built_ms": 81000,
+     "received_at": "2026-12-29T06:58:47.351044Z",
+     "snapshot": false,
+     "diagnostic_build": false
+    },
+    "status": {
+     "build": "normal",
+     "window_index": 36,
+     "reliability": {
+      "state": "startup",
+      "state_ms": 250,
+      "inference_eligible": false,
+      "faults": [
+       "power_interlock"
+      ],
+      "faults_raw": 128,
+      "transitions": 3,
+      "illegal_transitions": 0
+     },
+     "calibration": {
+      "valid": false,
+      "progress_permille": 502,
+      "warmup_permille": 1000,
+      "last_outcome": "none",
+      "last_rejection_flags_raw": 0,
+      "last_invalidation": "none",
+      "accepted": 0,
+      "rejected": 0,
+      "interrupted": 0,
+      "invalidations": 0,
+      "recal_requests": 0
+     },
+     "sensors": {
+      "ppg": {
+       "status": "ok",
+       "attempts": 0,
+       "recoveries": 0,
+       "faults": 0,
+       "comm_errors": 0
+      },
+      "eda": {
+       "status": "ok",
+       "attempts": 0,
+       "recoveries": 0,
+       "faults": 0,
+       "comm_errors": 0
+      },
+      "imu": {
+       "status": "present_unvalidated",
+       "read_errors": 0
+      }
+     },
+     "motion_quality": "unvalidated",
+     "alert": {
+      "state": "idle",
+      "inhibit": [
+       "not_ready",
+       "invalid_window",
+       "not_calibrated",
+       "no_active_alert",
+       "power_interlock"
+      ],
+      "inhibit_raw": 684,
+      "actuator_permitted": false,
+      "policy_output": false,
+      "actuator_commanded": false,
+      "cooldown_remaining_ms": null,
+      "fresh_valid_windows": 0,
+      "started": 0,
+      "ended": 0,
+      "dismissals": 0,
+      "rate_limited": 0,
+      "budget_exhausted": 0,
+      "fault_inhibitions": 0,
+      "activations": 0,
+      "max_on_trips": 0
+     },
+     "watchdog": {
+      "subscribed": true,
+      "timeout_s": 5,
+      "stale_limit_ms": 2500,
+      "feeds": 0,
+      "withheld": 0,
+      "stall_events": 0,
+      "max_gap_ppg_ms": 0,
+      "max_gap_eda_ms": 0
+     },
+     "reset": {
+      "reason": "power_on",
+      "class": "power_on",
+      "consecutive_abnormal": 0,
+      "latched": false
+     },
+     "hardware": {
+      "board": "xiao_esp32c3_p4_as_built",
+      "hw_revision": "perfboard_p4_as_built",
+      "pin_profile": "perfboard_p4_as_built_wiring_confirmed",
+      "pins_confirmed": true,
+      "physical_verification": "not_verified_by_firmware",
+      "permissions": {
+       "eda_excitation": true,
+       "finger_eda": false,
+       "power_sense": true,
+       "status_led": true,
+       "motor": true,
+       "bench_only": false
+      },
+      "eda": {
+       "topology": "switched",
+       "excitation": "idle",
+       "excitation_fault": "none",
+       "selects": 3,
+       "discarded_conversions": 17,
+       "wrist_last_valid": false,
+       "finger": "not_permitted"
+      },
+      "power": {
+       "sensed": true,
+       "usb": "absent",
+       "battery_mv": null,
+       "battery_state": "not_fitted",
+       "interlock_active": true,
+       "interlock": [
+        "battery_not_fitted"
+       ],
+       "interlock_raw": 64,
+       "interlock_epoch": 2
+      },
+      "actuator": {
+       "backend": "pwm",
+       "configured": true,
+       "fault": "none",
+       "cap_trips": 1,
+       "stale_callbacks": 0,
+       "output_basis": "commanded_not_measured"
+      },
+      "status_led": "power_inhibit",
+      "event_button": {
+       "events": 4,
+       "stuck": false
+      }
+     },
+     "diagnostic_measurements": {
+      "skin_temp_c": 31.25,
+      "skin_temp_status": "uncalibrated_beta",
+      "supply_v": 3.299999952316284
+     }
+    },
+    "built": {
+     "earliest": "2026-12-29T06:58:32.351065Z",
+     "latest": "2026-12-29T06:58:47.351065Z",
+     "method": "receipt_bounded_provisional_delivery_limit"
+    }
+   }
+  ],
+  "page": {
+   "next_cursor": "Abat67jKrDRrAAAAAGg8AQAAAAAADAAAAAAAAABqndH5oRND59WpdLh7OXXfEpTIVCzE1yL8Fylc2QrfTQ",
+   "has_more": true,
+   "limit": 3
+  }
+ },
+ "gaps": {
+  "items": [
+   {
+    "kind": "device_reported_missed",
+    "boot_id": "00000003",
+    "boot_generation": 0,
+    "connection_id": "con_5ba3d4f0a96f9d9d8ffe12c1",
+    "records_missing": 2,
+    "record_type": "inference",
+    "first_missing_seq": null,
+    "last_missing_seq": null,
+    "device_duration_ms": null,
+    "interval": null,
+    "detected_at": "2026-12-29T07:03:03.161731Z",
+    "detail": "inference windows produced but not delivered"
+   },
+   {
+    "kind": "device_reported_missed",
+    "boot_id": "00000002",
+    "boot_generation": 0,
+    "connection_id": "con_982c52de6401bcacf39dd8e9",
+    "records_missing": 4,
+    "record_type": "inference",
+    "first_missing_seq": null,
+    "last_missing_seq": null,
+    "device_duration_ms": null,
+    "interval": null,
+    "detected_at": "2026-12-29T07:01:31.817083Z",
+    "detail": "inference windows produced but not delivered"
+   },
+   {
+    "kind": "device_reported_missed",
+    "boot_id": "00000002",
+    "boot_generation": 0,
+    "connection_id": "con_73b21e1e5b85d6a77a05438a",
+    "records_missing": 6,
+    "record_type": "inference",
+    "first_missing_seq": null,
+    "last_missing_seq": null,
+    "device_duration_ms": null,
+    "interval": null,
+    "detected_at": "2026-12-29T07:02:19.393857Z",
+    "detail": "inference windows produced but not delivered"
+   }
+  ]
+ },
+ "identity": {
+  "mode": "local_single_user",
+  "authenticated": true,
+  "token_expires_at": "2026-12-29T07:18:38.255295Z",
+  "scopes": [
+   "export",
+   "read",
+   "write"
+  ]
+ },
+ "consents": [
+  {
+   "purpose": "local_storage",
+   "status": "granted",
+   "policy_version": "local-storage-1",
+   "changed_at": "2026-12-29T06:57:40.235515Z"
+  },
+  {
+   "purpose": "analytics",
+   "status": "not_asked",
+   "policy_version": "analytics-1",
+   "changed_at": null
+  },
+  {
+   "purpose": "export",
+   "status": "not_asked",
+   "policy_version": "export-1",
+   "changed_at": null
+  }
+ ],
+ "privacy": {
+  "devices": 1,
+  "sessions": 4,
+  "records": 52,
+  "oldest_record_at": "2026-12-29T06:57:56.401813Z",
+  "storage_bytes": 2659392,
+  "retention": {
+   "records_days": null,
+   "logs_days": 14
+  },
+  "encryption_at_rest": "application_encrypted",
+  "consents": [
+   {
+    "purpose": "local_storage",
+    "status": "granted",
+    "policy_version": "local-storage-1",
+    "changed_at": "2026-12-29T06:57:40.235515Z"
+   },
+   {
+    "purpose": "analytics",
+    "status": "not_asked",
+    "policy_version": "analytics-1",
+    "changed_at": null
+   },
+   {
+    "purpose": "export",
+    "status": "not_asked",
+    "policy_version": "export-1",
+    "changed_at": null
+   }
+  ]
+ }
+}

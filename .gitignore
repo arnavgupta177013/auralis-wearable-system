@@ -65,3 +65,9 @@ credentials*.json
 # Raw serial logs from the diagnostic firmware and the parser's summaries stay local (they may contain bench
 # readings). Review an aggregate summary before publishing it, then add that one file with `git add -f`.
 firmware/esp32/evidence/
+
+# ---------------------------------------------------------------- Windows start scripts
+# Process ids and the website log written by scripts/windows/Start-Auralis.ps1, and the machine's own settings file
+# (mode, optional COM port). Neither belongs in the repository; auralis.env.example is the committed template.
+.auralis-run/
+scripts/windows/auralis.local.env

@@ -187,14 +187,15 @@ def test_invalid_session_filters_are_reported_as_before(tmp_path, query, paramet
 
 # -------------------------------------------------------------------------------------------- the contract
 def test_the_matrix_is_the_published_contract():
-    """36 operations, each with exactly the declared names, and 422 among its documented answers."""
+    """40 operations (36 before the four of the USB bench link), each with exactly the declared names, and 422
+    among its documented answers."""
     published: dict[str, dict[str, Any]] = {
         op["operationId"]: op | {"at": (method.upper(), path)}
         for path, methods in json.loads(CONTRACT.read_text(encoding="utf-8"))["paths"].items()
         for method, op in methods.items()
         if path.startswith("/api/")
     }
-    assert len(published) == 36
+    assert len(published) == 40
     assert set(published) == set(SERVED)
     assert set(QUERY) <= set(SERVED)
     for name, op in published.items():

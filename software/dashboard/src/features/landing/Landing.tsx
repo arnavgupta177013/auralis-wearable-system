@@ -33,7 +33,7 @@ export function Landing() {
 
   return (
     <div className="min-h-dvh bg-paper text-ink">
-      <div data-theme="dark" className="relative overflow-hidden bg-paper text-ink">
+      <div className="relative overflow-hidden bg-paper text-ink">
         <div aria-hidden className="pointer-events-none absolute inset-0 opacity-[0.35] [background-image:radial-gradient(var(--line-strong)_1px,transparent_1.2px)] [background-size:22px_22px] [mask-image:radial-gradient(ellipse_at_70%_40%,black,transparent_70%)]" />
         <div aria-hidden className="pointer-events-none absolute -top-40 right-[-10%] h-[560px] w-[760px] rounded-full bg-teal/20 blur-[120px]" />
       <header className="relative mx-auto flex h-16 max-w-[1200px] items-center justify-between px-5 sm:px-8">
@@ -169,7 +169,7 @@ export function Landing() {
         </div>
       </section>
 
-      <section id="evidence" className="bg-ink text-paper">
+      <section id="evidence" className="bg-surface-2 text-ink">
         <div className="mx-auto max-w-[1200px] px-5 py-16 sm:px-8 lg:py-20">
           <h2 className="max-w-[26ch] text-[30px] leading-[1.1] font-semibold tracking-[-0.03em] sm:text-[38px]">Where it stands, December 2026</h2>
           <div className="mt-10 grid gap-x-10 gap-y-8 sm:grid-cols-2 lg:grid-cols-4">
@@ -179,14 +179,14 @@ export function Landing() {
               ["Gateway", "Contracts for 44 operations and 21 realtime messages are designed. Health endpoints are served; the rest are in progress."],
               ["Bill of materials", "About ₹5,164 for the prototype build, from the ESP32 board to the strap."],
             ].map(([t, d]) => (
-              <div key={t} className="border-t border-paper/20 pt-4">
+              <div key={t} className="border-t border-line-strong pt-4">
                 <h3 className="text-[15px] font-semibold">{t}</h3>
-                <p className="mt-2 text-[14px] leading-6 text-paper/75">{d}</p>
+                <p className="mt-2 text-[14px] leading-6 text-ink-2">{d}</p>
               </div>
             ))}
           </div>
           <div className="mt-12">
-            <Link to="/sign-in" className="inline-flex h-11 items-center gap-2 rounded-[var(--radius-sm)] bg-paper px-4 text-[14px] font-medium text-ink hover:bg-paper/90">
+            <Link to="/sign-in" className="inline-flex h-11 items-center gap-2 rounded-[var(--radius-sm)] bg-brand-deep px-4 text-[14px] font-medium text-white hover:bg-brand-deep/90">
               Explore the companion app <ArrowRight className="size-4" aria-hidden />
             </Link>
           </div>
@@ -254,15 +254,15 @@ function TwoViews() {
               </li>
             ))}
           </ul>
-          <div className="mt-3 flex items-center gap-4 rounded-[18px] bg-[#16263a] px-4 py-3.5 text-white">
+          <div className="mt-3 flex items-center gap-4 rounded-[18px] bg-surface px-4 py-3.5 text-ink ring-1 ring-inset ring-line">
             <div className="min-w-0 flex-1">
-              <p className="text-[12.5px] text-white/70">Monitoring today</p>
+              <p className="text-[12.5px] text-ink-3">Monitoring today</p>
               <p className="mt-0.5 font-serif text-[22px] leading-none tabular">
-                {todayH.toFixed(1)} <span className="font-sans text-[12.5px] text-white/70">h of {goal} h goal</span>
+                {todayH.toFixed(1)} <span className="font-sans text-[12.5px] text-ink-3">h of {goal} h goal</span>
               </p>
             </div>
-            <div className="h-1.5 w-28 overflow-hidden rounded-full bg-white/15 sm:w-40" role="img" aria-label={`${Math.round(Math.min(1, todayH / goal) * 100)}% of the daily wear goal`}>
-              <div className="h-full rounded-full bg-[#5fd0c6]" style={{ width: `${Math.min(1, todayH / goal) * 100}%` }} />
+            <div className="h-1.5 w-28 overflow-hidden rounded-full bg-line sm:w-40" role="img" aria-label={`${Math.round(Math.min(1, todayH / goal) * 100)}% of the daily wear goal`}>
+              <div className="h-full rounded-full bg-teal" style={{ width: `${Math.min(1, todayH / goal) * 100}%` }} />
             </div>
           </div>
           <ul className="mt-6 space-y-2 text-[14.5px] leading-6 text-ink-2">

@@ -31,6 +31,9 @@ from ..contracts.device_models import (
     DiscoveryState,
     FeatureAvailability,
     ScanRequest,
+    UsbPortList,
+    UsbPortSelection,
+    UsbRawSamples,
 )
 from ..devices.service import (
     AssessmentMissingError,
@@ -90,6 +93,7 @@ _CONFLICTS: Final[dict[str, str]] = {
     "device_already_added": "The gateway is already managing this device.",
     "gateway_not_running": "The gateway is not running.",
     "reauthorisation_required": "A restore brought this registration back; scan and register the device again.",
+    "bench_mode_off": "The gateway is not in bench mode, so it does not use USB serial ports.",
 }
 
 
@@ -391,6 +395,103 @@ async def request_connection(
     (the gateway's backoff is running) or ``cooldown`` (a request within the last 5 s) leaves the gateway as it is."""
     try:
         return await _service(request).request_connection(principal, device_id)
+    except DeviceError as e:
+        raise _fail(e) from None
+
+
+@router.post(
+    "/devices/{device_id}/disconnection",
+    operation_id="disconnect_device",
+    summary="Close the connection and stop managing the device until a connection is requested again",
+    tags=["devices"],
+    response_model=ConnectionAttempt,
+    responses=_responses(_NOT_FOUND),
+    openapi_extra=openapi_extra("disconnect_device"),
+)
+async def disconnect_device(
+    request: Request,
+    device_id: DevicePath,
+    principal: Annotated[Principal, Depends(authorized("disconnect_device"))],
+    _known: KnownParameters,
+) -> ConnectionAttempt:
+    """Idempotent. Nothing reconnects by itself afterwards: ``request_connection`` starts the gateway's connection
+    again. The registration, stored records and consent are unchanged; the time while disconnected is a gap.
+    ``accepted: false`` with ``reason`` ``still_closing``: the connection is ending but has not ended yet."""
+    try:
+        return await _service(request).disconnect(principal, device_id)
+    except DeviceError as e:
+        raise _fail(e) from None
+
+
+# ------------------------------------------------------------------------------- USB bench link (bench mode)
+@router.get(
+    "/bench/usb/ports",
+    operation_id="list_usb_ports",
+    summary="The serial ports of this computer, for the USB bench link",
+    tags=["bench"],
+    response_model=UsbPortList,
+    responses=_responses(),
+    openapi_extra=openapi_extra("list_usb_ports"),
+)
+async def list_usb_ports(
+    request: Request,
+    principal: Annotated[Principal, Depends(authorized("list_usb_ports"))],
+    _known: KnownParameters,
+) -> UsbPortList:
+    """Reads the operating system's port list; opens no port. Outside bench mode ``enabled`` is false and the list is
+    empty. ``last_probe`` is the outcome of the last discovery scan on that port."""
+    return _service(request).usb_ports(principal)
+
+
+@router.get(
+    "/bench/usb/raw",
+    operation_id="list_usb_raw_samples",
+    summary="The bench firmware's raw sensor values of the current USB connection (memory only)",
+    tags=["bench"],
+    response_model=UsbRawSamples,
+    responses=_responses(),
+    openapi_extra=openapi_extra("list_usb_raw_samples"),
+)
+async def list_usb_raw_samples(
+    request: Request,
+    principal: Annotated[Principal, Depends(authorized("list_usb_raw_samples"))],
+    _known: KnownParameters,
+) -> UsbRawSamples:
+    """The diagnostic firmware sends one raw-sample line a second while the gateway is subscribed. They are kept in
+    memory for the current connection only (the last 120), never stored and never passed to the gate or the model.
+    Outside bench mode ``enabled`` is false and the list is empty."""
+    return _service(request).usb_raw_samples(principal)
+
+
+@router.put(
+    "/bench/usb/port",
+    operation_id="select_usb_port",
+    summary="Restrict discovery to one serial port, or probe every Espressif USB port",
+    tags=["bench"],
+    response_model=UsbPortList,
+    responses=_responses(
+        {
+            404: {"model": ErrorResponse, "description": "not_found (the port is not in the operating system's list)"},
+            409: {
+                "model": ErrorResponse,
+                "description": "conflict (a port was named, but the gateway is not in bench mode)",
+            },
+        }
+    ),
+    openapi_extra=openapi_extra("select_usb_port"),
+)
+async def select_usb_port(
+    request: Request,
+    body: UsbPortSelection,
+    principal: Annotated[Principal, Depends(authorized("select_usb_port"))],
+    _known: KnownParameters,
+) -> UsbPortList:
+    """Takes effect at the next discovery scan. A registered device keeps its own port reference. The choice is not
+    kept across a restart of the gateway (the bench port setting applies again)."""
+    try:
+        return _service(request).select_usb_port(principal, body.port)
+    except DeviceNotFoundError:
+        raise ApiError(404, ErrorCode.NOT_FOUND, "No such serial port; refresh the list.") from None
     except DeviceError as e:
         raise _fail(e) from None
 

@@ -143,6 +143,8 @@ class OperationalEvent(StrEnum):
     DEVICE_REVOKED = "device.revoked"
     DEVICE_CONNECTION_REQUESTED = "device.connection_requested"
     DEVICE_CONNECTION_REFUSED = "device.connection_refused"
+    DEVICE_DISCONNECTED = "device.disconnected"
+    BENCH_PORT_SELECTED = "bench.port_selected"
     DEVICE_ACCESS_DENIED = "device.access_denied"
     DEVICE_PERSISTENCE_FAILED = "device.persistence_failed"
     DEVICE_SERVICE_STOPPED = "device.service_stopped"
