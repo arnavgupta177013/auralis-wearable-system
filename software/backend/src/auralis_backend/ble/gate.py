@@ -270,6 +270,7 @@ class DeviceLink:
         transport: TransportKind,
         policy: CompatibilityPolicy | None = None,
         limits: GateLimits | None = None,
+        wired_bench: bool = False,
         utc_now: Callable[[], datetime],
         id_factory: Callable[[str], str] = _new_id,
     ) -> None:
@@ -277,6 +278,8 @@ class DeviceLink:
         self.transport = transport
         self.policy = policy or CompatibilityPolicy()
         self.limits = limits or GateLimits()
+        #: The authorised USB bench link: a cable without BLE encryption. Every other link must report encryption.
+        self.wired_bench = wired_bench
         self._utc_now = utc_now
         self._new_id = id_factory
         self.state = ConnectionState.DISCOVERED
@@ -817,7 +820,7 @@ class DeviceLink:
             )
         if rtype is RecordType.COMM_DIAG:
             diag = M.to_link_diagnostics(d)
-            if not diag.encrypted:
+            if not diag.encrypted and not self.wired_bench:
                 self._fault(FaultReason.LINK_NOT_ENCRYPTED, "the device reports an unencrypted link", r)
                 return None
             return LinkDiagnosticsRecord(

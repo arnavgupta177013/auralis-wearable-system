@@ -63,6 +63,8 @@ class BenchFirmware:
         self.wearable = _Wearable(info=W.Info(diagnostic=1 if diagnostic else 0, boot_id=boot_id), att_mtu=247)
         # Every message carries DIAG_BUILD in the diagnostic build, as DEVICE_INFO does (ble_link.h diag_build).
         self.wearable.record_flags = (SYN if synthetic else 0) | (P.F_DIAG_BUILD if diagnostic else 0)
+        # The cable is never BLE-encrypted and the firmware says so in COMM_DIAG, also right after SUB (ble_link.h).
+        self.wearable.link_encrypted = False
         self.diagnostic = diagnostic
         self.synthetic = synthetic
         self.out = bytearray()
@@ -119,6 +121,7 @@ class BenchFirmware:
             self.subscribed = True
             self._send("AURL S sub\n*** USB bench link: live run while the gateway is subscribed. ***\n")
             self._frags(self.wearable.subscribe())
+            self._frags(self.wearable.comm_diag())
         elif word == "UNSUB":
             self.subscribed = False
             self.wearable.unsubscribe()

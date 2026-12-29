@@ -61,6 +61,7 @@ class SyntheticWearable:
     att_mtu: int = 185
     tx_seq: int = 0
     subscribed: bool = False
+    link_encrypted: bool = True  # what COMM_DIAG reports
 
     # ---------------------------------------------------------------------------------------- framing
     def _frags(self, type_: int, body: bytes, *, flags: int = SYN) -> list[bytes]:
@@ -137,8 +138,11 @@ class SyntheticWearable:
             if self.status_every and seq % self.status_every == self.status_every - 1:
                 out += self._frags(P.T_DEVICE_STATUS, W.status_body())
             if self.diag_every and seq % self.diag_every == self.diag_every - 1:
-                out += self._frags(P.T_COMM_DIAG, W.comm_diag_body(mtu=self.att_mtu))
+                out += self._frags(P.T_COMM_DIAG, W.comm_diag_body(mtu=self.att_mtu, encrypted=self.link_encrypted))
         return out
+
+    def comm_diag(self) -> list[bytes]:
+        return self._frags(P.T_COMM_DIAG, W.comm_diag_body(mtu=self.att_mtu, encrypted=self.link_encrypted))
 
     def malformed(self) -> list[bytes]:
         """A frame with a corrupted body CRC (rejected by the gate as a protocol error)."""

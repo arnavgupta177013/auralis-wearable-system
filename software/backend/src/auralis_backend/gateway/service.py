@@ -649,6 +649,7 @@ class GatewayService:
             raise GatewayRefusedError(
                 "physical_collection_not_authorised", "physical BLE collection is not authorised in this release"
             )
+        self.wired_bench = bench
         self.transport = transport
         self.store = store
         self.ingestion = ingestion
@@ -707,7 +708,12 @@ class GatewayService:
         if len(self.workers) >= self.config.max_devices:
             raise GatewayRefusedError("device_limit_reached", "the gateway manages the maximum number of devices")
         link = DeviceLink(
-            peer_ref, transport=self.transport.kind, policy=self.policy, limits=self.limits, utc_now=self.utc_now
+            peer_ref,
+            transport=self.transport.kind,
+            policy=self.policy,
+            limits=self.limits,
+            wired_bench=self.wired_bench,
+            utc_now=self.utc_now,
         )
         if reg.boots or reg.last_identity is not None:
             link.restore(

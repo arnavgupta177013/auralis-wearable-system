@@ -63,6 +63,7 @@ static int serHalNotify(void *, uint16_t conn, const uint8_t *d, uint16_t n) {
   serPost(BLK_EV_TX_DONE, 0, 1);                       // written synchronously: the credit comes back at once
   return 0;
 }
+#define SER_USB_GONE_MS 2000u
 static void serRelease(const char *why) {
   if (serOpen) serPost(BLK_EV_DISCONNECT, 0, 0);
   serOpen = 0; serSubscribed = 0; serLiveRequested = 0;
@@ -126,7 +127,12 @@ static int serLine(const char *line) {
 
 // Every loop pass (from bleService): host presence, then the link's own bounded service, then the raw-sample line.
 static void serService(uint32_t ms) {
-  if (serOpen && ((uint32_t)(ms - serLastHostMs) > SLK_HOST_TIMEOUT_MS || !Serial)) serRelease("host silent or USB gone");
+  // "Serial" reads false for a moment when the host is slow to collect a burst (HWCDC clears its flag on a transmit
+  // timeout). Only an absence that lasts is an unplugged cable.
+  static uint32_t usbSeenMs = 0;
+  if (!serOpen || Serial) usbSeenMs = ms;
+  if (serOpen && (uint32_t)(ms - serLastHostMs) > SLK_HOST_TIMEOUT_MS) serRelease("host silent");
+  else if (serOpen && (uint32_t)(ms - usbSeenMs) > SER_USB_GONE_MS) serRelease("USB gone");
   blk_service(&SER_LINK, ms);
   if (serOpen && serSubscribed && (uint32_t)(ms - serRawLastMs) >= 1000u) {
     serRawLastMs = ms;
