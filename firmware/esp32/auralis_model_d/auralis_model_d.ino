@@ -1111,7 +1111,9 @@ static void bleStart(uint32_t bootId) {
   uint8_t body[BLP_MAX_BODY], msg[BLP_MAX_MESSAGE];
   uint16_t n = blr_info_body(body, sizeof body, &d);
   uint16_t mlen = n ? blp_msg_build(msg, sizeof msg, BLP_T_DEVICE_INFO, AURALIS_DIAGNOSTIC_BUILD ? BLP_F_DIAG_BUILD : 0, millis(), body, n) : 0;
-  bool ok = mlen != 0 && bleTransportInit(msg, mlen);
+  // USB bench link builds never start the radio: the gateway takes this build over the cable only, and the radio's
+  // start-up current browned out the P4 perfboard on USB (restart loop inside bleTransportInit, 29 Dec 2026).
+  bool ok = mlen != 0 && !AURALIS_SERIAL_LINK && bleTransportInit(msg, mlen);
   blk_hal hal = {};
   hal.adv_start = bleHalAdvStart; hal.notify = bleHalNotify; hal.disconnect = bleHalDisconnect;
   hal.clear_subscription = bleHalClearSubscription; hal.lock = bleLock; hal.unlock = bleUnlock;
@@ -1120,6 +1122,10 @@ static void bleStart(uint32_t bootId) {
   BLE_LINK.diag_build = AURALIS_DIAGNOSTIC_BUILD ? 1 : 0;   // records carry DIAG_BUILD like DEVICE_INFO (diag build)
   if (ok) blk_set_info(&BLE_LINK, body, n, millis());
   SER_ONLY(serStart(body, n, bleStates, millis()));   // independent of the BLE stack: works when BLE failed
+#if AURALIS_SERIAL_LINK
+  Serial.println("BLE: radio off in the USB bench link build");
+  return;
+#endif
   Serial.printf("BLE: %s (protocol %d.%d, Bluedroid, core library BLE %s)%s\n", ok ? "advertising as \"" BLP_DEVICE_NAME "\"" : "INITIALISATION FAILED",
                 BLP_PROTO_MAJOR, BLP_PROTO_MINOR, ESP_ARDUINO_VERSION_STR,
                 ok ? "" : " - BLE stays off; monitoring and safety behaviour are unaffected");
